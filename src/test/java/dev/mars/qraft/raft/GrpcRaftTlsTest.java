@@ -19,12 +19,11 @@ package dev.mars.qraft.raft;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.common.tls.TlsMaterial;
 import dev.mars.qraft.common.tls.TlsSettings;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.testing.fault.IntentionalErrorFixture;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -115,7 +114,7 @@ class GrpcRaftTlsTest {
         assertInstanceOf(RaftCommandResult.Success.class, submit(leader, "replicated", "over-tls"));
         leader.timers().firePeriodic(HEARTBEAT_MS);
         for (Member member : cluster) {
-            awaitTrue(() -> "over-tls".equals(member.state().getMetadata("replicated")),
+            awaitTrue(() -> "over-tls".equals(RaftTestCommandsHelper.valueOf(member.state(), "replicated")),
                     member.id() + " applies the command replicated over mutual TLS");
         }
     }
@@ -166,7 +165,7 @@ class GrpcRaftTlsTest {
         Member leader = elect(cluster.get(0));
         assertInstanceOf(RaftCommandResult.Success.class, submit(leader, "replicated", "unchecked-host"));
         leader.timers().firePeriodic(HEARTBEAT_MS);
-        awaitTrue(() -> "unchecked-host".equals(cluster.get(2).state().getMetadata("replicated")),
+        awaitTrue(() -> "unchecked-host".equals(RaftTestCommandsHelper.valueOf(cluster.get(2).state(), "replicated")),
                 "node3 applies the command once hostnames are not checked");
     }
 
@@ -182,9 +181,9 @@ class GrpcRaftTlsTest {
             leader.timers().firePeriodic(HEARTBEAT_MS);
             Thread.sleep(100);
         }
-        awaitTrue(() -> "without-node3".equals(cluster.get(1).state().getMetadata("replicated")),
+        awaitTrue(() -> "without-node3".equals(RaftTestCommandsHelper.valueOf(cluster.get(1).state(), "replicated")),
                 "node2 applies the command");
-        assertNull(cluster.get(2).state().getMetadata("replicated"), "node3 received nothing");
+        assertNull(RaftTestCommandsHelper.valueOf(cluster.get(2).state(), "replicated"), "node3 received nothing");
         assertEquals(null, cluster.get(2).node().getLeaderId(), "node3 follows no leader");
     }
 
@@ -229,7 +228,7 @@ class GrpcRaftTlsTest {
     }
 
     private static RaftCommandResult<?> submit(Member leader, String key, String value) throws Exception {
-        return leader.node().submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put(key, value)))
+        return leader.node().submitCommand(RaftTestCommandsHelper.put(key, value))
                 .get(10, TimeUnit.SECONDS);
     }
 
