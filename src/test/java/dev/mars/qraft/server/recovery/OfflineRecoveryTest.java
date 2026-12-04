@@ -29,6 +29,7 @@ import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import dev.mars.raftlog.storage.RaftStorage;
 import dev.mars.raftlog.storage.RaftStorage.LogEntryData;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -132,8 +133,8 @@ class OfflineRecoveryTest {
             await(seed.start());
 
             assertEquals(result.recoveryIndex(), seed.getCommitIndex());
-            assertEquals("v1", store.getMetadata("k1"));
-            assertEquals("v2", store.getMetadata("k2"));
+            assertEquals("v1", RaftTestCommandsHelper.valueOf(store, "k1"));
+            assertEquals("v2", RaftTestCommandsHelper.valueOf(store, "k2"));
             cluster.elect(seed);
             assertEquals(result.recoveryTerm() + 1, seed.getCurrentTerm());
         } finally {
