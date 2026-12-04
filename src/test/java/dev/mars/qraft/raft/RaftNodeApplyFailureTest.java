@@ -25,12 +25,11 @@ import dev.mars.qraft.raft.grpc.LogEntry;
 import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.fault.InjectedFaultFixture;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -91,7 +90,7 @@ class RaftNodeApplyFailureTest {
         ExecutionException refused = assertThrows(ExecutionException.class,
                 () -> submit("after").get(10, TimeUnit.SECONDS));
         assertInstanceOf(RaftTransitionSequencer.FencedException.class, refused.getCause());
-        assertNull(state.store.getMetadata("after"));
+        assertNull(RaftTestCommandsHelper.valueOf(state.store, "after"));
     }
 
     @Test
@@ -111,8 +110,8 @@ class RaftNodeApplyFailureTest {
         assertTrue(status.fenced());
         assertEquals(PoisonedStateMachineFixture.FAILURE.toString(), status.fenceReason());
         assertEquals(2, status.lastApplied(), "the bootstrap configuration and the first command");
-        assertEquals("first", state.store.getMetadata("first"));
-        assertNull(state.store.getMetadata("third"), "nothing after the failed entry is applied");
+        assertEquals("first", RaftTestCommandsHelper.valueOf(state.store, "first"));
+        assertNull(RaftTestCommandsHelper.valueOf(state.store, "third"), "nothing after the failed entry is applied");
 
         AppendEntriesResponse later = node.handleAppendEntriesRequest(AppendEntriesRequest.newBuilder()
                         .setTerm(1).setLeaderId("leader").setPrevLogIndex(4).setPrevLogTerm(1).setLeaderCommit(4)
@@ -142,7 +141,7 @@ class RaftNodeApplyFailureTest {
     }
 
     private CompletableFuture<RaftCommandResult<?>> submit(String key) {
-        return node.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put(key, key)));
+        return node.submitCommand(RaftTestCommandsHelper.put(key, key));
     }
 
     private RaftStatus status() throws Exception {
@@ -150,7 +149,7 @@ class RaftNodeApplyFailureTest {
     }
 
     private static LogEntry entry(long index, String key) {
-        byte[] data = CODEC.serialize(new DistributedStateRaftCommand(DistributedStateCommand.put(key, key)));
+        byte[] data = CODEC.serialize(RaftTestCommandsHelper.put(key, key));
         return LogEntry.newBuilder().setIndex(index).setTerm(1).setData(ByteString.copyFrom(data)).build();
     }
 
@@ -168,8 +167,7 @@ class RaftNodeApplyFailureTest {
 
         @Override
         public RaftCommandResult<?> apply(RaftCommand command) {
-            if (command instanceof DistributedStateRaftCommand(DistributedStateCommand delegate)
-                    && POISON.equals(delegate.key())) {
+            if (RaftTestCommandsHelper.written(command).filter(put -> POISON.equals(put.key())).isPresent()) {
                 throw FAILURE;
             }
             return store.apply(command);
