@@ -35,8 +35,9 @@ carries write forwarding between servers (section 3), and, with telemetry enable
   `/v1/catalog/node/heartbeat`, `/v1/catalog/check/observe`), `/v1/acl/bootstrap`, and the auth method, binding rule,
   login and logout routes, apart from `GET /v1/acl/binding-rules`, which takes `authmethod` and refuses any other
   parameter. `/raft/status`, `/v1/operator/raft/configuration`, the autopilot, members, storage and configuration
-  reads (sections 4.9 and 4.10) and `/v1/internal/ui/audit` accept the read options of section 2.1 without applying
-  them. The client's own routes
+  reads (sections 4.9 and 4.10) and `/v1/internal/ui/audit` answer from the server asked and never wait: of the read
+  options of section 2.1 they take `stale` alone, which changes nothing, and refuse `consistent`, `index` and `wait`
+  with 400 `invalid_query`. The client's own routes
   (sections 5.2 and 5.3) ignore parameters they do not use, apart from `/v1/client/metrics`.
 
 ### 1.3 Request IDs
@@ -132,7 +133,8 @@ refused with 400 `invalid_scope`. The headers say where a request acts; they aut
 ### 2.1 Query parameters
 
 The catalog, health, key/value, session and tenancy reads, and the admin interface's services, locks, sessions and
-scopes reads, take these parameters:
+scopes reads, take these parameters. The reads that answer from the server asked and never wait take `stale` alone
+(section 1.2):
 
 | Parameter | Meaning |
 |---|---|
@@ -224,7 +226,7 @@ In the tables, "read options" means the parameters of section 2.1. A `{name}` in
 |---|---|---|---|---|
 | GET | `/health/live` | none | none | Answers 200 `{"status":"alive"}` whenever the process runs, draining included |
 | GET | `/health/ready` | none | none | Answers 200 `{"status":"ready"}`, or 503 `not_ready` naming the unmet conditions |
-| GET | `/raft/status` | none | `operator:read` | This server's Raft state: `nodeId`, `serverId`, `state`, `term`, `leaderId`, `commitIndex`, `lastApplied`, `lastLogIndex`, `snapshotLastIndex`, `fenced`, `fenceReason`, `removed`, and `storageBytes` and `snapshotAgeSeconds` when known |
+| GET | `/raft/status` | `stale` | `operator:read` | This server's Raft state: `nodeId`, `serverId`, `state`, `term`, `leaderId`, `commitIndex`, `lastApplied`, `lastLogIndex`, `snapshotLastIndex`, `fenced`, `fenceReason`, `removed`, and `storageBytes` and `snapshotAgeSeconds` when known |
 
 `/health/ready` answers 503 `not_ready` with a `conditions` list holding each unmet condition, in this order:
 
@@ -460,11 +462,11 @@ Codes: 404 `auth_method_not_found` and `binding_rule_not_found`, 409 `auth_metho
 
 | Method | Path | Parameters | ACL | Purpose |
 |---|---|---|---|---|
-| GET | `/v1/operator/raft/configuration` | none | `operator:read` | The Raft configuration this server holds: each server's `serverId`, `name`, `address`, `voter`, and `leader` |
+| GET | `/v1/operator/raft/configuration` | `stale` | `operator:read` | The Raft configuration this server holds: each server's `serverId`, `name`, `address`, `voter`, and `leader` |
 | DELETE | `/v1/operator/raft/peer` | `id` or `name`, exactly one | `operator:write`; with ACLs disabled, the operator token | Removes a server from the Raft configuration |
-| GET | `/v1/operator/raft/members` | none | `operator:read` | The membership as this server sees it |
-| GET | `/v1/operator/raft/storage` | none | `operator:read` | This server's log and snapshot state |
-| GET | `/v1/operator/autopilot/health` | none | `operator:read` | Each server's health, in Consul's field names; answered by the leader only |
+| GET | `/v1/operator/raft/members` | `stale` | `operator:read` | The membership as this server sees it |
+| GET | `/v1/operator/raft/storage` | `stale` | `operator:read` | This server's log and snapshot state |
+| GET | `/v1/operator/autopilot/health` | `stale` | `operator:read` | Each server's health, in Consul's field names; answered by the leader only |
 
 - `/v1/operator/raft/configuration` answers 503 `not_configured` before the server has a configuration.
 - `/v1/operator/raft/peer`: with ACLs disabled, the request must present `server.operator.token` as its token; with no
@@ -487,7 +489,7 @@ Codes: 404 `auth_method_not_found` and `binding_rule_not_found`, 409 `auth_metho
 
 | Method | Path | Parameters | ACL | Purpose |
 |---|---|---|---|---|
-| GET | `/v1/operator/configuration` | none | `operator:read` | This server's effective configuration, secrets withheld |
+| GET | `/v1/operator/configuration` | `stale` | `operator:read` | This server's effective configuration, secrets withheld |
 | GET | `/v1/operator/events` | `after`, `limit`, `category`, `type`, `tenant`, `namespace`, `service`, `key`, `session` | `operator:read` | A page of this server's event journal |
 | GET | `/v1/operator/events/watch` | the same, without `limit`, which is refused | `operator:read` | The journal's events as server-sent events, replayed then followed |
 
@@ -529,7 +531,7 @@ presenting token alone. All follow the rules of sections 1 and 2.
 | GET | `/v1/internal/ui/locks` | `session`, read options | filtered by `key:read` | `Held`: every key a session holds, in every scope, without its value; `Delays`: lock delays still running, with `Until`. `session` narrows `Held` |
 | GET | `/v1/internal/ui/sessions` | read options | filtered by `session:read` | `Sessions`, each with `RenewedAt` and `ExpiresAt` from the leader's timers, and `TtlKnown`, false on a server that does not lead |
 | GET | `/v1/internal/ui/scopes` | read options | `operator:read` | Every tenant with its namespaces, each with counts of its `Services`, `Instances`, `Keys` and `HeldKeys`, and the `Sessions` holding keys |
-| GET | `/v1/internal/ui/audit` | `limit`, `accessor`, `requestId`, `method`, `route`, `tenant`, `namespace`, `result`, `before`, `from` | `operator:read` | Reads this server's audit file backwards, newest first |
+| GET | `/v1/internal/ui/audit` | `limit`, `accessor`, `requestId`, `method`, `route`, `tenant`, `namespace`, `result`, `before`, `from`, `stale` | `operator:read` | Reads this server's audit file backwards, newest first |
 | GET | `/v1/internal/ui/acl/status` | none | `acl:read`; 401 `acl_disabled` with ACLs disabled | The security status: settings, transport, management tokens, what the anonymous token may write, tokens holding `acl:write` without an expiry, and tokens expiring within the hour |
 | POST | `/v1/internal/acl/authorize` | none; body a JSON array of up to 64 checks (`resource`, `segment`, `access`, `tenant`, `namespace`) | the presenting token only | Answers `allow` for each check, for the presenting token; 401 `acl_disabled` with ACLs disabled |
 | POST | `/v1/internal/acl/resolve` | none | the presenting token only | The presenting token with its policies and roles; clients in client mode resolve tokens through it; 401 `acl_disabled` with ACLs disabled |
