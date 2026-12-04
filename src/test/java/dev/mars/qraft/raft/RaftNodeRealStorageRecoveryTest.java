@@ -21,15 +21,14 @@ import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import dev.mars.qraft.testing.fault.SubprocessOutputAuditHelper;
 import dev.mars.raftlog.storage.FileRaftStorage;
 import dev.mars.raftlog.storage.RaftStorage;
 import dev.mars.raftlog.storage.RaftStorageConfig;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -153,9 +152,9 @@ class RaftNodeRealStorageRecoveryTest {
         assertTrue(node.isRunning());
         assertEquals(3, node.getLastApplied(),
                 "the bootstrap configuration and the two complete records are recovered and applied");
-        assertEquals("one", state.getMetadata("retained-1"));
-        assertEquals("two", state.getMetadata("retained-2"));
-        assertEquals(null, state.getMetadata("obsolete"), "the torn record is not applied");
+        assertEquals("one", RaftTestCommandsHelper.valueOf(state, "retained-1"));
+        assertEquals("two", RaftTestCommandsHelper.valueOf(state, "retained-2"));
+        assertEquals(null, RaftTestCommandsHelper.valueOf(state, "obsolete"), "the torn record is not applied");
     }
 
     /**
@@ -279,10 +278,10 @@ class RaftNodeRealStorageRecoveryTest {
         assertEquals(2, node.getCurrentTerm());
         assertEquals(0, node.getSnapshotLastIndex());
         assertEquals(expectedLastApplied, node.getLastApplied());
-        assertEquals("one", state.getMetadata("retained-1"));
-        assertEquals("two", state.getMetadata("retained-2"));
-        assertEquals(expectReplacement, "new".equals(state.getMetadata("replacement")));
-        assertNotEquals("old", state.getMetadata("obsolete"),
+        assertEquals("one", RaftTestCommandsHelper.valueOf(state, "retained-1"));
+        assertEquals("two", RaftTestCommandsHelper.valueOf(state, "retained-2"));
+        assertEquals(expectReplacement, "new".equals(RaftTestCommandsHelper.valueOf(state, "replacement")));
+        assertNotEquals("old", RaftTestCommandsHelper.valueOf(state, "obsolete"),
                 "the truncated suffix must never be resurrected");
     }
 
@@ -344,8 +343,7 @@ class RaftNodeRealStorageRecoveryTest {
     }
 
     private static byte[] encodePut(String key, String value) {
-        return CODEC.serialize(new DistributedStateRaftCommand(
-                DistributedStateCommand.put(key, value)));
+        return CODEC.serialize(RaftTestCommandsHelper.put(key, value));
     }
 
     private record ProcessResult(int exitCode, String output) {
