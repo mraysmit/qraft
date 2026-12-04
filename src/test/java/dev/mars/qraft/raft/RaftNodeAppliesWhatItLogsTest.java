@@ -75,10 +75,12 @@ class RaftNodeAppliesWhatItLogsTest {
                 .get(10, TimeUnit.SECONDS);
 
         cluster.heartbeatUntil(nodes.get(leader), () -> stores.values().stream()
-                .allMatch(store -> RaftTestCommandsHelper.find(store, "key").isPresent()), "every replica applies the command");
+                .allMatch(store -> RaftTestCommandsHelper.find(store, "key").isPresent()),
+                "every replica applies the command");
         assertEquals(Optional.of("value|decoded"), RaftTestCommandsHelper.find(stores.get(leader), "key"),
                 "the leader applies the command as decoded from its own log entry");
-        assertEquals(1, stores.values().stream().map(store -> RaftTestCommandsHelper.find(store, "key")).distinct().count(),
+        assertEquals(1, stores.values().stream().map(store -> RaftTestCommandsHelper.find(store, "key")).distinct()
+                        .count(),
                 "every replica holds the same value");
     }
 
