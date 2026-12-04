@@ -28,10 +28,9 @@ import dev.mars.qraft.raft.grpc.PreVoteRequest;
 import dev.mars.qraft.raft.grpc.PreVoteResponse;
 import dev.mars.qraft.raft.grpc.RemoveServerRequest;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -131,7 +130,7 @@ class GrpcRaftIntegrationTest {
         assertInstanceOf(RaftCommandResult.Success.class, result);
         leader.timers().firePeriodic(HEARTBEAT_MS); // carries the leader's commit index to the followers
         for (Member member : cluster) {
-            awaitTrue(() -> "over-grpc".equals(member.state().getMetadata("replicated")),
+            awaitTrue(() -> "over-grpc".equals(RaftTestCommandsHelper.valueOf(member.state(), "replicated")),
                     member.id() + " applies the committed command");
         }
     }
@@ -150,7 +149,7 @@ class GrpcRaftIntegrationTest {
 
             assertInstanceOf(RaftCommandResult.Success.class, result, "two of three members are a majority");
             leader.timers().firePeriodic(HEARTBEAT_MS);
-            awaitTrue(() -> "two-of-three".equals(cluster.get(1).state().getMetadata("after-stop")),
+            awaitTrue(() -> "two-of-three".equals(RaftTestCommandsHelper.valueOf(cluster.get(1).state(), "after-stop")),
                     "the remaining follower applies it");
             awaitError(log, leader, "Raft peer node3 became unreachable during AppendEntries");
         }
@@ -175,7 +174,7 @@ class GrpcRaftIntegrationTest {
                     "node3 follows the new leader in its term");
             // node2 held the entry but never heard it was committed; as leader it commits it together with the
             // no-op of its own term (Raft section 5.4.2), once node3 acknowledges.
-            awaitTrue(() -> "failover".equals(second.state().getMetadata("before")),
+            awaitTrue(() -> "failover".equals(RaftTestCommandsHelper.valueOf(second.state(), "before")),
                     "a committed entry survives the change of leader");
             // The failed vote request is logged by the transport's callback whatever node2 has become by then,
             // so the test must not end before it: it would otherwise be logged during a later test.
@@ -215,7 +214,7 @@ class GrpcRaftIntegrationTest {
         leader.timers().firePeriodic(HEARTBEAT_MS);
 
         Member late = cluster.get(2);
-        awaitTrue(() -> "before-node3".equals(late.state().getMetadata("early")),
+        awaitTrue(() -> "before-node3".equals(RaftTestCommandsHelper.valueOf(late.state(), "early")),
                 "the late member receives and applies the entries it missed");
         assertEquals("node1", late.node().getLeaderId());
     }
@@ -231,7 +230,7 @@ class GrpcRaftIntegrationTest {
         submit(leader, "k", "reached");
         leader.timers().firePeriodic(HEARTBEAT_MS);
 
-        awaitTrue(() -> "reached".equals(cluster.get(2).state().getMetadata("k")),
+        awaitTrue(() -> "reached".equals(RaftTestCommandsHelper.valueOf(cluster.get(2).state(), "k")),
                 "node3 is replicated to at its configured address");
     }
 
@@ -362,7 +361,7 @@ class GrpcRaftIntegrationTest {
     }
 
     private static RaftCommandResult<?> submit(Member leader, String key, String value) throws Exception {
-        return leader.node().submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put(key, value)))
+        return leader.node().submitCommand(RaftTestCommandsHelper.put(key, value))
                 .get(10, TimeUnit.SECONDS);
     }
 
