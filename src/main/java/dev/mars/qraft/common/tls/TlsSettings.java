@@ -60,7 +60,7 @@ public record TlsSettings(String location, Path caFile, Optional<Path> certFile,
      * reads from the same object, such as a server's {@code https}; any key outside both is refused.
      */
     public static Optional<TlsSettings> parse(JsonNode tls, String location, String... callerKeys) {
-        if (tls == null || tls.isNull()) return Optional.empty();
+        if (tls == null) return Optional.empty();
         if (!tls.isObject()) throw new IllegalArgumentException(location + " must be an object");
         JsonSettings.rejectUnknown(tls, location,
                 Stream.concat(Stream.of(MATERIAL_KEYS), Stream.of(callerKeys)).toArray(String[]::new));
@@ -69,7 +69,7 @@ public record TlsSettings(String location, Path caFile, Optional<Path> certFile,
         Optional<Path> certFile = file(tls, location, "certFile");
         Optional<Path> keyFile = file(tls, location, "keyFile");
         JsonNode version = tls.get("minVersion");
-        String minVersion = version == null || version.isNull() ? "TLSv1.2" : version.asText();
+        String minVersion = version == null ? "TLSv1.2" : version.isTextual() ? version.textValue() : "";
         List<String> protocols = switch (minVersion) {
             case "TLSv1.2" -> List.of("TLSv1.3", "TLSv1.2");
             case "TLSv1.3" -> List.of("TLSv1.3");
@@ -80,7 +80,7 @@ public record TlsSettings(String location, Path caFile, Optional<Path> certFile,
 
     private static Optional<Path> file(JsonNode tls, String location, String field) {
         JsonNode value = tls.get(field);
-        if (value == null || value.isNull()) return Optional.empty();
+        if (value == null) return Optional.empty();
         if (!value.isTextual()) throw new IllegalArgumentException(location + "." + field + " must be a string");
         if (value.asText().isBlank()) throw new IllegalArgumentException(location + "." + field + " must not be blank");
         return Optional.of(Path.of(value.asText()));
