@@ -25,10 +25,9 @@ import dev.mars.qraft.raft.grpc.LogEntry;
 import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -175,7 +174,7 @@ class RaftNodeLeaderCommitTest {
     }
 
     private CompletableFuture<RaftCommandResult<?>> submit(String key) {
-        return node.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put(key, key)));
+        return node.submitCommand(RaftTestCommandsHelper.put(key, key));
     }
 
     private RaftStatus status() throws Exception {
@@ -183,7 +182,7 @@ class RaftNodeLeaderCommitTest {
     }
 
     private static LogEntry entry(long index, long term, String key) {
-        byte[] data = CODEC.serialize(new DistributedStateRaftCommand(DistributedStateCommand.put(key, key)));
+        byte[] data = CODEC.serialize(RaftTestCommandsHelper.put(key, key));
         return LogEntry.newBuilder().setIndex(index).setTerm(term).setData(ByteString.copyFrom(data)).build();
     }
 
