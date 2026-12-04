@@ -22,12 +22,11 @@ import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import dev.mars.raftlog.storage.RaftStorage;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -326,7 +325,7 @@ class RaftNodeModelTest {
             assertEquals(entry.term(), persisted.get(entryIndex).term(), context);
         }
         expected.applied().forEach((key, value) ->
-                assertEquals(Optional.of(value), stateStore.findMetadata(key), context));
+                assertEquals(Optional.of(value), RaftTestCommandsHelper.find(stateStore, key), context));
     }
 
     private static AppendOperation validAppend(
@@ -349,8 +348,7 @@ class RaftNodeModelTest {
         for (ModelEntry entry : entries) {
             byte[] bytes = entry == ModelEntry.BOOTSTRAP
                     ? codec.serialize(new ConfigurationCommand(ManualRaftClusterFixture.configurationOf(MEMBERS)))
-                    : codec.serialize(new DistributedStateRaftCommand(
-                            DistributedStateCommand.put(entry.key(), entry.value())));
+                    : codec.serialize(RaftTestCommandsHelper.put(entry.key(), entry.value()));
             request.addEntries(dev.mars.qraft.raft.grpc.LogEntry.newBuilder()
                     .setTerm(entry.term())
                     .setData(ByteString.copyFrom(bytes))
