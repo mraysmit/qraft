@@ -24,11 +24,10 @@ import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
 import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import dev.mars.qraft.common.concurrent.Completions;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -128,7 +127,7 @@ class RaftNodeServerIdentityTest {
         startAll(leader, node2, node3);
         cluster.elect(leader);
         for (int i = 0; i < 8; i++) {
-            await(leader.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("k" + i, "v"))));
+            await(leader.submitCommand(RaftTestCommandsHelper.put("k" + i, "v")));
         }
         cluster.timers(leader).firePeriodic(SNAPSHOT_CHECK_MS);
         awaitTrue(() -> leader.getSnapshotLastIndex() >= SNAPSHOT_THRESHOLD, "the leader compacts its log");
