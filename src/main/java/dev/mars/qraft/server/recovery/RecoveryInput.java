@@ -49,7 +49,7 @@ public final class RecoveryInput {
         JsonNode root = JsonSettings.readDocument(document, "Recovery input");
         JsonSettings.rejectUnknown(root, "recovery input", "version", "source", "serverConfig");
         JsonSettings.requireFormatVersion(root);
-        JsonNode source = JsonSettings.requiredObject(root, "source");
+        JsonNode source = JsonSettings.requiredObject(root, "", "source");
         JsonSettings.rejectUnknown(source, "source", "path", "serverId");
         Path sourcePath = Path.of(requiredText(source, "path", "source.path"));
         String sourceServerId = requiredText(source, "serverId", "source.serverId");
