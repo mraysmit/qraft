@@ -1,3 +1,6 @@
+# Its own Compose project, so its volumes are its own (docker/README.md, "Data volumes").
+name: qraft-single-server
+
 networks:
   qraft-dev:
     driver: bridge
@@ -5,6 +8,7 @@ networks:
 services:
   server:
     command: ["server", "--config", "/etc/qraft/server.json"]
+    stop_grace_period: 40s
     build:
       context: ../..
       dockerfile: docker/Dockerfile
@@ -28,6 +32,7 @@ services:
 
   client:
     command: ["client"]
+    stop_grace_period: 40s
     build:
       context: ../..
       dockerfile: docker/Dockerfile
