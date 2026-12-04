@@ -22,9 +22,8 @@ import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
 import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -118,7 +117,7 @@ class RaftNodeServerIdCountingTest {
     void anAcknowledgementCountsOnlyFromTheServerConfiguredUnderThatName() throws Exception {
         elect();
         long index = node.getLastLogIndex() + 1;
-        CompletableFuture<?> write = node.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v")));
+        CompletableFuture<?> write = node.submitCommand(RaftTestCommandsHelper.put("k", "v"));
         awaitTrue(() -> transport.appendCarrying(index, "b") != null && transport.appendCarrying(index, "c") != null,
                 "the leader replicates the entry to both followers");
 
@@ -141,7 +140,7 @@ class RaftNodeServerIdCountingTest {
         long heartbeatMatch = transport.appends.stream()
                 .filter(held -> held.target().equals("b")).findFirst().orElseThrow().request().getPrevLogIndex();
         long index = node.getLastLogIndex() + 1;
-        CompletableFuture<?> write = node.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v")));
+        CompletableFuture<?> write = node.submitCommand(RaftTestCommandsHelper.put("k", "v"));
         awaitTrue(() -> transport.appendCarrying(index, "b") != null, "the entry is sent to b");
 
         transport.appendCarrying(index, "b").complete(ack(1, index, serverIdOf("b")));
@@ -183,7 +182,7 @@ class RaftNodeServerIdCountingTest {
         awaitTrue(() -> leader.getState() == RaftNode.State.LEADER, "x leads with y's vote");
         awaitTrue(() -> leader.getLastLogIndex() == 2, "leadership no-op appended before the tested write");
         long index = leader.getLastLogIndex() + 1;
-        CompletableFuture<?> write = leader.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v")));
+        CompletableFuture<?> write = leader.submitCommand(RaftTestCommandsHelper.put("k", "v"));
         awaitTrue(() -> held.appendCarrying(index, "z") != null && held.appendCarrying(index, "y") != null,
                 "the leader replicates to the voter and the non-voter");
 
@@ -271,7 +270,7 @@ class RaftNodeServerIdCountingTest {
         for (int i = 0; i < 4; i++) {
             long index = leader.getLastLogIndex() + 1;
             CompletableFuture<?> write = leader.submitCommand(
-                    new DistributedStateRaftCommand(DistributedStateCommand.put("k" + i, "v")));
+                    RaftTestCommandsHelper.put("k" + i, "v"));
             awaitTrue(() -> held.appendCarrying(index, "b") != null, "the entry is sent to b");
             held.appendCarrying(index, "b").complete(ack(1, index, serverIdOf("b")));
             await(write);
