@@ -15,6 +15,9 @@
 #   - Set server.telemetry.otlpEndpoint to http://localhost:4317 in each server's configuration
 #   - Prometheus scrapes server.telemetry.prometheusPort: 9464 for one server, 9471 to 9473 for three
 
+# Its own Compose project, so its volumes are its own (docker/README.md, "Data volumes").
+name: qraft-observability
+
 services:
   # ==========================================================
   # OpenTelemetry Collector - Central telemetry aggregation
