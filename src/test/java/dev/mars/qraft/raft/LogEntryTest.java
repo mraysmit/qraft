@@ -16,8 +16,7 @@
 
 package dev.mars.qraft.raft;
 
-import dev.mars.qraft.state.DistributedStateRaftCommand;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -38,7 +37,7 @@ class LogEntryTest {
 
     @Test
     void anEntryKeepsItsFieldsCopiesItsPayloadAndIsANoOpOnlyWithoutACommand() {
-        RaftCommand command = new DistributedStateRaftCommand(DistributedStateCommand.put("test", "value"));
+        RaftCommand command = RaftTestCommandsHelper.put("test", "value");
         LogEntry entry = new LogEntry(1, 5, command);
 
         assertEquals(1, entry.getTerm());
