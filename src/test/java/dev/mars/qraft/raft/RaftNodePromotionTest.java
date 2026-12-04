@@ -23,9 +23,8 @@ import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -312,7 +311,7 @@ class RaftNodePromotionTest {
         // before choosing the command's index, otherwise this helper can acknowledge the no-op.
         barrier();
         long index = leader.getLastLogIndex() + 1;
-        CompletableFuture<?> write = leader.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v")));
+        CompletableFuture<?> write = leader.submitCommand(RaftTestCommandsHelper.put("k", "v"));
         awaitTrue(() -> transport.appendCarrying(index, "b") != null, "the entry is sent to b");
         Held<AppendEntriesRequest, AppendEntriesResponse> held = transport.appends.stream()
                 .filter(candidate -> candidate.response() == transport.appendCarrying(index, "b"))
