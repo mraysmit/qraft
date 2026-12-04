@@ -27,10 +27,9 @@ import dev.mars.qraft.raft.RaftConfiguration;
 import dev.mars.qraft.raft.RaftNode;
 import dev.mars.qraft.raft.RaftNodeMode;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.server.ui.AdminUiConfig;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -86,7 +85,7 @@ class HttpApiServerOperatorTest {
         }
         ManualRaftClusterFixture.startAll(nodes.values().toArray(RaftNode[]::new));
         leader = cluster.elect(nodes.get("a"));
-        await(leader.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v"))));
+        await(leader.submitCommand(RaftTestCommandsHelper.put("k", "v")));
     }
 
     @AfterEach
