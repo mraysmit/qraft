@@ -490,12 +490,19 @@ no separate backup. Before restoring a backup, read
 
 **A server** stops on SIGTERM, which `docker stop` sends. It first drains: its readiness answers 503 `draining` and
 new writes are refused with 503 `draining`, retryable. Then it stops its expiry timers, closes its gRPC, DNS and HTTP
-listeners, then stops its Raft node, which closes its storage. Each step is bounded by `server.shutdown.timeoutMs`
-(30 seconds by default). It logs `Initiating graceful shutdown (drain=...ms, timeout=...ms)` and, at the end,
-`Graceful shutdown completed`.
+listeners, then stops its Raft node, which closes its storage. The whole stop, the drain included, is bounded by
+`server.shutdown.timeoutMs` (30 seconds by default): each step has what the steps before it left. It logs `Initiating
+graceful shutdown (drain=...ms, timeout=...ms)` and, at the end, `Graceful shutdown completed`. A step that runs out of
+time is logged as `... shutdown hook '<name>' timed out at the end of the <n> ms the shutdown may take`, or `timed out:
+the <n> ms the shutdown may take were spent before it ran` when nothing was left for it; a critical step, the Raft
+node's stop, then ends the stop with `Shutdown failed before resources could be closed safely`.
 
 - The drain does not wait for a load balancer to notice it: the server goes straight on to close its listeners. Take
-  it out of any load balancer before stopping it. `server.shutdown.drainTimeoutMs` bounds the drain step.
+  it out of any load balancer before stopping it. `server.shutdown.drainTimeoutMs` bounds the drain, within
+  `server.shutdown.timeoutMs`.
+- Give the supervisor a grace period longer than `server.shutdown.timeoutMs`, or it kills the server mid-stop:
+  `docker stop` waits 10 seconds unless told otherwise (`--time`, or `stop_grace_period` in Compose), and Kubernetes
+  waits `terminationGracePeriodSeconds`, 30 by default.
 - A stopped server remains a voter. Stopping more than a minority of voters stops the cluster from committing.
 - Stopping the leader is safe: the other servers elect a new one after an election timeout
   (`server.raft.electionTimeoutMs`, 5 seconds by default).
