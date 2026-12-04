@@ -559,7 +559,7 @@ public final class HttpApiServer implements AutoCloseable {
             respondError(exchange, 405, "method_not_allowed", "Method not allowed", false);
             return;
         }
-        if (refusedForItsQuery(exchange)) return;
+        if (refusedForItsQuery(exchange, STALE_ONLY)) return;
         AclPrincipal principal = principal(exchange);
         if (principal == null || refused(exchange, principal, OPERATOR_READ)) return;
         if (raftNode == null) {
@@ -604,7 +604,7 @@ public final class HttpApiServer implements AutoCloseable {
      */
     private void autopilotHealth(HttpExchange exchange) throws IOException {
         if (!prepareStateRequest(exchange, "GET")) return;
-        if (refusedForItsQuery(exchange)) return;
+        if (refusedForItsQuery(exchange, STALE_ONLY)) return;
         AclPrincipal principal = principal(exchange);
         if (principal == null || refused(exchange, principal, OPERATOR_READ)) return;
         Optional<dev.mars.qraft.raft.ClusterHealth> health;
@@ -654,7 +654,7 @@ public final class HttpApiServer implements AutoCloseable {
             respondError(exchange, 405, "method_not_allowed", "Method not allowed", false);
             return;
         }
-        if (refusedForItsQuery(exchange)) return;
+        if (refusedForItsQuery(exchange, STALE_ONLY)) return;
         AclPrincipal principal = principal(exchange);
         if (principal == null || refused(exchange, principal, OPERATOR_READ)) return;
         dev.mars.qraft.server.config.EffectiveConfiguration current = configuration;
@@ -687,7 +687,7 @@ public final class HttpApiServer implements AutoCloseable {
      * null progress. It needs {@code operator:read}, as the autopilot read does.
      */
     private void raftMembers(HttpExchange exchange) throws IOException {
-        if (!prepareStateRequest(exchange, "GET") || refusedForItsQuery(exchange)) return;
+        if (!prepareStateRequest(exchange, "GET") || refusedForItsQuery(exchange, STALE_ONLY)) return;
         AclPrincipal principal = principal(exchange);
         if (principal == null || refused(exchange, principal, OPERATOR_READ)) return;
         dev.mars.qraft.raft.RaftMembership membership;
@@ -741,7 +741,7 @@ public final class HttpApiServer implements AutoCloseable {
      * age where the server knows its storage directory. It needs {@code operator:read}.
      */
     private void raftStorage(HttpExchange exchange) throws IOException {
-        if (!prepareStateRequest(exchange, "GET") || refusedForItsQuery(exchange)) return;
+        if (!prepareStateRequest(exchange, "GET") || refusedForItsQuery(exchange, STALE_ONLY)) return;
         AclPrincipal principal = principal(exchange);
         if (principal == null || refused(exchange, principal, OPERATOR_READ)) return;
         dev.mars.qraft.raft.RaftStorageState state;
@@ -782,7 +782,7 @@ public final class HttpApiServer implements AutoCloseable {
      * does; with them disabled it is open, like {@code /raft/status}.
      */
     private void raftConfiguration(HttpExchange exchange) throws IOException {
-        if (!prepareStateRequest(exchange, "GET") || refusedForItsQuery(exchange)) return;
+        if (!prepareStateRequest(exchange, "GET") || refusedForItsQuery(exchange, STALE_ONLY)) return;
         AclPrincipal principal = principal(exchange);
         if (principal == null || refused(exchange, principal, OPERATOR_READ)) return;
         Optional<RaftConfiguration> configuration = raftNode.getConfiguration();
@@ -1591,10 +1591,15 @@ public final class HttpApiServer implements AutoCloseable {
      * Consul does a parameter it does not know, would answer another question than the one asked.
      */
     boolean refusedForItsQuery(HttpExchange exchange) throws IOException {
+        return refusedForItsQuery(exchange, READ_OPTIONS);
+    }
+
+    /** Answers {@code invalid_query} for any parameter but {@code taken}, which are read options. */
+    boolean refusedForItsQuery(HttpExchange exchange, Set<String> taken) throws IOException {
         String rawQuery = exchange.getRequestURI().getRawQuery();
         if (rawQuery == null || rawQuery.isEmpty()) return false;
         Optional<String> parameter = Arrays.stream(rawQuery.split("&")).filter(text -> !text.isEmpty())
-                .filter(text -> !READ_OPTIONS.contains(parameterName(text))).findFirst();
+                .filter(text -> !taken.contains(parameterName(text))).findFirst();
         if (parameter.isEmpty()) return false;
         respondError(exchange, 400, "invalid_query", "Unsupported query parameter: "
                 + URLDecoder.decode(parameter.get().split("=", 2)[0], StandardCharsets.UTF_8), false);
@@ -1627,6 +1632,13 @@ public final class HttpApiServer implements AutoCloseable {
 
     /** The query parameters every read takes: its consistency, and a blocking query's index and wait. */
     static final Set<String> READ_OPTIONS = Set.of("stale", "consistent", "index", "wait");
+    /**
+     * The one read option a read takes that answers from the server asked and never waits: {@code stale} asks no more
+     * than that, and Consul's {@code operator raft list-peers -stale} sends it. {@code consistent}, {@code index} and
+     * {@code wait} ask for a confirmed leader or a blocking query, and such a read refuses them rather than ignore
+     * them (defects before release, item 1).
+     */
+    static final Set<String> STALE_ONLY = Set.of("stale");
     private static final Duration DEFAULT_WAIT = Duration.ofMinutes(5);
     private static final Duration MAX_WAIT = Duration.ofMinutes(10);
     private static final java.util.regex.Pattern WAIT = java.util.regex.Pattern.compile("(\\d+)(ms|s|m|h)");
