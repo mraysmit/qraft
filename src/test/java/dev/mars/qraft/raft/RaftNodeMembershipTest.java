@@ -20,9 +20,8 @@ import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 
 import dev.mars.qraft.raft.RaftConfiguration.Server;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -206,7 +205,7 @@ class RaftNodeMembershipTest {
             assertEquals(term, b.getCurrentTerm());
         }
         assertTrue(a.isLeader());
-        await(a.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("after", "removal"))));
+        await(a.submitCommand(RaftTestCommandsHelper.put("after", "removal")));
     }
 
     @Test
@@ -286,7 +285,7 @@ class RaftNodeMembershipTest {
 
     private void leadWithACommit() throws Exception {
         cluster.elect(a);
-        await(a.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v"))));
+        await(a.submitCommand(RaftTestCommandsHelper.put("k", "v")));
         cluster.heartbeatUntil(a, () -> true, "replication replies settle");
     }
 
