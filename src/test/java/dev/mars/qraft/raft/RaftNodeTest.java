@@ -29,15 +29,13 @@ import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.qraft.raft.storage.snapshot.FileSnapshotStore;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.state.CatalogCommand;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
-import dev.mars.qraft.state.distributed.DistributedStateCommandCodec;
 import dev.mars.qraft.testing.fault.InjectedFaultFixture;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import dev.mars.raftlog.storage.RaftStorage;
 import dev.mars.raftlog.storage.RaftStorage.LogEntryData;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -247,7 +245,7 @@ class RaftNodeTest {
         RaftNode leader = elect(originals.getFirst());
         await(leader.submitCommand(distributedPut("restart-key", "durable-value")));
         heartbeatUntil(leader, () -> List.of(stateMachine1, stateMachine2, stateMachine3).stream()
-                .allMatch(store -> "durable-value".equals(store.getMetadata("restart-key"))));
+                .allMatch(store -> "durable-value".equals(RaftTestCommandsHelper.valueOf(store, "restart-key"))));
 
         for (RaftNode original : originals) await(original.stop());
         InMemoryTransportSimulatorFixture.clearAllTransports();
@@ -257,12 +255,13 @@ class RaftNodeTest {
                 durableNode("node2", members, recoveredStores.get(1), node2Directory),
                 durableNode("node3", members, recoveredStores.get(2), node3Directory));
         startAll(recovered.toArray(RaftNode[]::new));
-        assertTrue(recoveredStores.stream().allMatch(store -> store.getMetadata("restart-key") == null),
+        assertTrue(recoveredStores.stream()
+                        .allMatch(store -> RaftTestCommandsHelper.valueOf(store, "restart-key") == null),
                 "a multi-member node applies nothing before a leader establishes the commit");
 
         RaftNode newLeader = elect(recovered.getFirst());
         heartbeatUntil(newLeader, () -> recoveredStores.stream()
-                .allMatch(store -> "durable-value".equals(store.getMetadata("restart-key"))));
+                .allMatch(store -> "durable-value".equals(RaftTestCommandsHelper.valueOf(store, "restart-key"))));
     }
 
     @Test
@@ -271,8 +270,9 @@ class RaftNodeTest {
         RaftStorageFactory.DurableStorage writerStorage = awaitPersistence(storageDir);
         ServiceInstance instance = serviceInstance("mixed-1", 8080);
         try {
-            byte[] legacy = new DistributedStateCommandCodec()
-                    .serialize(DistributedStateCommand.put("legacy-key", "legacy-value"));
+            // A write to the retired metadata map in its older JSON form (defects before release, item 5).
+            byte[] legacy = "{\"type\":\"PUT\",\"key\":\"legacy-key\",\"value\":\"legacy-value\"}"
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
             byte[] protobuf = new ProtobufRaftCommandCodec().serialize(CatalogCommand.register(instance));
             writerStorage.wal().appendEntries(List.of(ManualRaftClusterFixture.bootstrapEntry(Set.of("catalog-mixed")),
                             new RaftStorage.LogEntryData(2, 1, legacy), new RaftStorage.LogEntryData(3, 1, protobuf)))
@@ -286,7 +286,7 @@ class RaftNodeTest {
         RaftNode recovered = durableSingleNode("catalog-mixed", recoveredStore, awaitPersistence(storageDir));
         await(recovered.start());
 
-        assertEquals("legacy-value", recoveredStore.getMetadata("legacy-key"));
+        assertEquals(3, recoveredStore.getLastAppliedIndex(), "the retired write is replayed as a no-op");
         assertEquals(List.of(instance), recoveredStore.getServiceCatalog().instances(ServiceKey.inDefaultScope("catalog")));
     }
 
@@ -345,7 +345,7 @@ class RaftNodeTest {
         await(recovered.start());
 
         // Recovery completes before start does, and no election runs, so nothing else can apply the tail.
-        assertNull(recoveredState.getMetadata("recovery-key"),
+        assertNull(RaftTestCommandsHelper.valueOf(recoveredState, "recovery-key"),
                 "a recovered follower must not apply an uncertain log tail before a leader commits it");
         assertEquals(2, recovered.getLastLogIndex(), "the tail is kept, only not applied");
     }
@@ -364,7 +364,7 @@ class RaftNodeTest {
 
         await(recovered.start());
 
-        assertEquals("single-value", recoveredState.getMetadata("single-recovery-key"),
+        assertEquals("single-value", RaftTestCommandsHelper.valueOf(recoveredState, "single-recovery-key"),
                 "a sole member's whole log is committed, so recovery applies it before start completes");
     }
 
@@ -392,8 +392,8 @@ class RaftNodeTest {
 
         await(recovered.start());
 
-        assertEquals("preserved", recoveredState.getMetadata("before-snapshot"));
-        assertEquals("replayed", recoveredState.getMetadata("after-snapshot"));
+        assertEquals("preserved", RaftTestCommandsHelper.valueOf(recoveredState, "before-snapshot"));
+        assertEquals("replayed", RaftTestCommandsHelper.valueOf(recoveredState, "after-snapshot"));
         assertEquals(2L, recovered.getSnapshotLastIndex());
     }
 
@@ -745,7 +745,7 @@ class RaftNodeTest {
     }
 
     private static RaftCommand distributedPut(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+        return RaftTestCommandsHelper.put(key, value);
     }
 
     private static dev.mars.qraft.raft.grpc.LogEntry grpcEntry(long term, byte[] data) {
