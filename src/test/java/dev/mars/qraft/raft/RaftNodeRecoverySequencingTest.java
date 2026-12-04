@@ -24,12 +24,11 @@ import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.common.async.RaftStateLoop;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.raft.api.SnapshotStore;
 import dev.mars.raftlog.storage.RaftStorage;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -76,7 +75,7 @@ class RaftNodeRecoverySequencingTest {
     @Test
     void fullLogRecoveryReentersStateLoopAfterEveryStorageCompletion() throws Exception {
         runtime = RaftExecutorsFixture.create();
-        DistributedStateRaftCommand command = put("recovered", "from-log");
+        RaftCommand command = put("recovered", "from-log");
         storage = new AsyncRecoveryStorageFixture(
                 new RaftStorage.PersistentMeta(7, Optional.of("node-1")),
                 Optional.empty(),
@@ -98,7 +97,7 @@ class RaftNodeRecoverySequencingTest {
         await(start);
 
         assertEquals(7, node.getCurrentTerm());
-        assertEquals("from-log", stateMachine.delegate.getMetadata("recovered"));
+        assertEquals("from-log", RaftTestCommandsHelper.valueOf(stateMachine.delegate, "recovered"));
         assertEquals(List.of(runtime.stateLoop()), stateMachine.resetContexts);
         assertEquals(List.of(runtime.stateLoop()), stateMachine.applyContexts);
         assertTrue(stateMachine.mutationContexts().stream().allMatch(context -> context == runtime.stateLoop()));
@@ -112,7 +111,7 @@ class RaftNodeRecoverySequencingTest {
         snapshotSource.setLastAppliedIndex(5);
         SnapshotStore.SnapshotData snapshot = new SnapshotStore.SnapshotData(
                 ManualRaftClusterFixture.snapshotOf(Set.of("node-1"), snapshotSource.takeSnapshot()), 5, 3, 1);
-        DistributedStateRaftCommand suffix = put("suffix", "replayed");
+        RaftCommand suffix = put("suffix", "replayed");
         storage = new AsyncRecoveryStorageFixture(
                 new RaftStorage.PersistentMeta(4, Optional.empty()),
                 Optional.of(snapshot),
@@ -132,8 +131,8 @@ class RaftNodeRecoverySequencingTest {
 
         assertEquals(5, node.getSnapshotLastIndex());
         assertEquals(6, node.getLastApplied());
-        assertEquals("restored", stateMachine.delegate.getMetadata("snapshot"));
-        assertEquals("replayed", stateMachine.delegate.getMetadata("suffix"));
+        assertEquals("restored", RaftTestCommandsHelper.valueOf(stateMachine.delegate, "snapshot"));
+        assertEquals("replayed", RaftTestCommandsHelper.valueOf(stateMachine.delegate, "suffix"));
         assertEquals(List.of(runtime.stateLoop()), stateMachine.restoreContexts);
         assertEquals(List.of(runtime.stateLoop()), stateMachine.applyContexts);
         assertTrue(stateMachine.mutationContexts().stream().allMatch(context -> context == runtime.stateLoop()));
@@ -194,8 +193,8 @@ class RaftNodeRecoverySequencingTest {
                 .build();
     }
 
-    private static DistributedStateRaftCommand put(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+    private static RaftCommand put(String key, String value) {
+        return RaftTestCommandsHelper.put(key, value);
     }
 
     private static void completeOffLoop(Runnable completion) throws Exception {
