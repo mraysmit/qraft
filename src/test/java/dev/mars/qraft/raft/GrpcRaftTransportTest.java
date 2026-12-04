@@ -16,7 +16,6 @@
 
 package dev.mars.qraft.raft;
 
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 
 import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
@@ -37,6 +36,7 @@ import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.common.concurrent.Completions;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import org.junit.jupiter.api.AfterEach;
@@ -170,8 +170,7 @@ class GrpcRaftTransportTest {
 
     private static dev.mars.qraft.raft.grpc.LogEntry encodedEntry(
             long index, long term, String key, String value) {
-        byte[] command = new ProtobufRaftCommandCodec().serialize(new DistributedStateRaftCommand(
-                dev.mars.qraft.state.distributed.DistributedStateCommand.put(key, value)));
+        byte[] command = new ProtobufRaftCommandCodec().serialize(RaftTestCommandsHelper.put(key, value));
         return dev.mars.qraft.raft.grpc.LogEntry.newBuilder()
                 .setIndex(index).setTerm(term).setData(com.google.protobuf.ByteString.copyFrom(command)).build();
     }
