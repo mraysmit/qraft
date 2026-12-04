@@ -45,7 +45,8 @@ These rules apply to both modes.
 | Unknown keys | Every object refuses a key it does not know, at every level: `Unknown server.raft setting: <name>`. |
 | No placeholders | Any string value or field name that contains `${` is refused, with its JSON path. A lone `$` is ordinary text. |
 | No environment variables | Qraft reads no setting from environment variables. The only input besides the file is the `qraft.config` JVM property, which only locates the file. |
-| Defaults | Leave a key out to take its default. Do not write `null`: it is treated as absent for text settings and for most objects, but refused for numbers and booleans, for `server.raft.membership`, `server.raft.membership.cleanup` and `server.ui.devAssetsDirectory`, and for the text settings under `server.dns` and `client.dns`. |
+| Defaults | Leave a key out to take its default. `null` is refused for every setting and every object, as any other value of the wrong type is, so that a template's mistake cannot quietly take a default. Consul reads a JSON `null` as absent; Qraft does not. The service definitions under `catalog.services` follow Consul's format, which the client's local API shares. |
+| Types | A value of the wrong type is refused with the setting's full key: `server.http.port must be an integer`, `server.tls must be an object`, `client.region must be a non-blank string`. A refusal inside a service definition names the service's place in the list: `catalog.services[1]: port must be an integer`. |
 | Text | Text settings are trimmed. A blank text setting is refused unless the table says blank is treated as absent. Tags and metadata values are kept as written. |
 | No reload | No setting changes while the process runs. A change needs a restart. TLS files are the exception: see `server.tls`. |
 
@@ -150,7 +151,7 @@ still sets one is refused like any unknown setting:
 | `storage` | object | | | See 2.4. |
 | `snapshot` | object | | | See 2.5. |
 | `io` | object | | | See 2.6. |
-| `membership` | object | | Present means an object; `null` is refused. | See 2.7 and 2.8. |
+| `membership` | object | | | See 2.7 and 2.8. |
 
 ### 2.4 `server.raft.storage`
 
@@ -184,7 +185,7 @@ interval at least 1000ms`.
 |---|---|---|---|---|
 | `promotionStabilizationMs` | integer | `10000` | Zero or more. | How long a non-voter must stay healthy before it is promoted to voter. |
 | `promotionMaxTrailingEntries` | integer | `250` | Zero or more. | The most log entries a non-voter may trail the leader by and still be promoted. |
-| `cleanup` | object | | Present means an object; `null` is refused. | See 2.8. |
+| `cleanup` | object | | | See 2.8. |
 
 ### 2.8 `server.raft.membership.cleanup`
 
@@ -211,8 +212,8 @@ The leader applies these settings. Followers apply the commands it commits.
 
 | Key | Type | Default | Rules | Meaning |
 |---|---|---|---|---|
-| `drainTimeoutMs` | integer | `5000` | 0 or more: `server.shutdown.drainTimeoutMs must not be negative, got: <n>`. | Time limit for each step of the drain phase, in which the HTTP API stops taking new work: readiness reports `draining` and new writes are refused with 503 `draining`. |
-| `timeoutMs` | integer | `30000` | 0 or more: `server.shutdown.timeoutMs must not be negative, got: <n>`. | Time limit for each step of the later phases: waiting for work in progress, stopping services, closing resources. |
+| `drainTimeoutMs` | integer | `5000` | 0 or more: `server.shutdown.drainTimeoutMs must not be negative, got: <n>`. | The longest the drain phase may take in all, within `timeoutMs`. In it the HTTP API stops taking new work: readiness reports `draining` and new writes are refused with 503 `draining`. |
+| `timeoutMs` | integer | `30000` | 0 or more: `server.shutdown.timeoutMs must not be negative, got: <n>`. | The longest the whole stop may take, the drain included: each step has what the steps before it left, and a step that starts with nothing left times out at once. A supervisor's grace period should be longer. |
 
 ### 2.11 `server.telemetry`
 
@@ -525,7 +526,7 @@ client's own `/health/live` route.
         "id": "web",
         "name": "web",
         "address": "client-example",
-        "port": 8080,
+        "port": 8000,
         "tags": ["http"],
         "metadata": { "owner": "platform" },
         "checks": [
