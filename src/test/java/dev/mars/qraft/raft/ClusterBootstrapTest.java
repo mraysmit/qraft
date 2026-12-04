@@ -19,11 +19,10 @@ package dev.mars.qraft.raft;
 import dev.mars.qraft.raft.ClusterBootstrap.Outcome;
 import dev.mars.qraft.raft.RaftConfiguration.Server;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -137,7 +136,7 @@ class ClusterBootstrapTest {
         configured("b", true);
         configured("c", true);
         cluster.elect(a);
-        await(a.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v"))));
+        await(a.submitCommand(RaftTestCommandsHelper.put("k", "v")));
         // d lists only b, a follower, which forwards the request to a.
         RaftNode d = fresh("d", Set.of("b", "d"));
 
@@ -156,7 +155,7 @@ class ClusterBootstrapTest {
         configured("b", false);
         RaftNode c = configured("c", true);
         cluster.elect(a);
-        await(a.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v"))));
+        await(a.submitCommand(RaftTestCommandsHelper.put("k", "v")));
         cluster.heartbeatUntil(a, () -> "a".equals(c.getLeaderId()), "c knows its leader");
         // d lists b before c, so it asks b first.
         RaftNode d = fresh("d", Set.of("b", "c", "d"));
