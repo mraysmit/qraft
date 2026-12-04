@@ -23,12 +23,11 @@ import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
 import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.raft.api.SnapshotStore;
 import dev.mars.raftlog.storage.RaftStorage;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -118,8 +117,7 @@ class RaftNodeTimerSequencingTest {
         transport.resetAppendCount();
 
         storage.blockNextSync();
-        node.submitCommand(new DistributedStateRaftCommand(
-                DistributedStateCommand.put("blocked", "value")));
+        node.submitCommand(RaftTestCommandsHelper.put("blocked", "value"));
         storage.awaitBlockedSync();
         transport.resetAppendCount();
         timers.firePeriodic(200);
@@ -142,8 +140,7 @@ class RaftNodeTimerSequencingTest {
                 Set.of("node-1"), 1_000, 10_000, true, 200);
         await(node.start());
         electLeader();
-        await(node.submitCommand(new DistributedStateRaftCommand(
-                DistributedStateCommand.put("snapshot", "candidate"))));
+        await(node.submitCommand(RaftTestCommandsHelper.put("snapshot", "candidate")));
 
         storage.blockNextMetadataUpdate();
         CompletableFuture<AppendEntriesResponse> vote = node.handleAppendEntriesRequest(AppendEntriesRequest.newBuilder()
