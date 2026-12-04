@@ -52,7 +52,8 @@ class DnsSettingsTest {
     @Test
     void isOffWithoutTheSection() throws Exception {
         assertEquals(Optional.empty(), parse(null, true));
-        assertEquals(Optional.empty(), parse("null", true));
+        assertEquals("server.dns must be an object", message("null", true),
+                "a null is refused, not read as absent (defects before release, item 4)");
     }
 
     @Test
