@@ -19,10 +19,9 @@ package dev.mars.qraft.server.recovery;
 import dev.mars.qraft.raft.ConfigurationCommand;
 import dev.mars.qraft.raft.ManualRaftClusterFixture;
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.raftlog.storage.RaftStorage.LogEntryData;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -84,7 +83,7 @@ public final class SurvivorDirectoryFixture {
 
     public static LogEntryData put(long index, long term, String key, String value) {
         return new LogEntryData(index, term,
-                CODEC.serialize(new DistributedStateRaftCommand(DistributedStateCommand.put(key, value))));
+                CODEC.serialize(RaftTestCommandsHelper.put(key, value)));
     }
 
     /** A configuration entry making {@code members} the voters, with the server IDs the cluster fixture gives. */
