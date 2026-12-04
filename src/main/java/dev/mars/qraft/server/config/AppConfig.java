@@ -59,7 +59,7 @@ import static dev.mars.qraft.common.config.JsonSettings.requiredObject;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-03-15
- * @version 2.1
+ * @version 2.2
  */
 public final class AppConfig {
     /** Loading and parsing configuration must not initialize Logback before its directory is selected. */
@@ -154,27 +154,27 @@ public final class AppConfig {
         rejectUnknown(root, "root", "version", "server", "logging");
         JsonSettings.requireFormatVersion(root);
 
-        JsonNode server = requiredObject(root, "server");
-        JsonNode http = optionalObject(server, "http");
-        JsonNode raft = optionalObject(server, "raft");
-        JsonNode storage = optionalObject(raft, "storage");
-        JsonNode snapshot = optionalObject(raft, "snapshot");
-        JsonNode io = optionalObject(raft, "io");
-        JsonNode telemetry = optionalObject(server, "telemetry");
-        JsonNode shutdown = optionalObject(server, "shutdown");
-        JsonNode health = optionalObject(server, "health");
-        JsonNode ui = optionalObject(server, "ui");
-        JsonNode operator = optionalObject(server, "operator");
-        JsonNode acl = optionalObject(server, "acl");
-        JsonNode security = optionalObject(server, "security");
-        JsonNode logging = optionalObject(root, "logging");
+        JsonNode server = requiredObject(root, "", "server");
+        JsonNode http = optionalObject(server, "server", "http");
+        JsonNode raft = optionalObject(server, "server", "raft");
+        JsonNode storage = optionalObject(raft, "server.raft", "storage");
+        JsonNode snapshot = optionalObject(raft, "server.raft", "snapshot");
+        JsonNode io = optionalObject(raft, "server.raft", "io");
+        JsonNode telemetry = optionalObject(server, "server", "telemetry");
+        JsonNode shutdown = optionalObject(server, "server", "shutdown");
+        JsonNode health = optionalObject(server, "server", "health");
+        JsonNode ui = optionalObject(server, "server", "ui");
+        JsonNode operator = optionalObject(server, "server", "operator");
+        JsonNode acl = optionalObject(server, "server", "acl");
+        JsonNode security = optionalObject(server, "server", "security");
+        JsonNode logging = optionalObject(root, "", "logging");
         rejectUnknown(server, "server", "id", "http",
                 "raft", "telemetry", "shutdown", "health", "ui", "operator", "acl", "security", "tls", "audit", "dns");
-        JsonNode audit = optionalObject(server, "audit");
+        JsonNode audit = optionalObject(server, "server", "audit");
         rejectUnknown(audit, "server.audit", "path", "rotateBytes", "maxFiles");
         // Consul's audit file sink example: 24 MiB a file and 15 files kept (open-items task list, decision 4).
-        AuditRotation auditRotation = new AuditRotation(optionalLong(audit, "rotateBytes", 25_165_824),
-                optionalInt(audit, "maxFiles", 15));
+        AuditRotation auditRotation = new AuditRotation(optionalLong(audit, "server.audit", "rotateBytes", 25_165_824),
+                optionalInt(audit, "server.audit", "maxFiles", 15));
         if (auditRotation.rotateBytes() <= 0) {
             throw new IllegalArgumentException("server.audit.rotateBytes must be positive");
         }
@@ -199,38 +199,42 @@ public final class AppConfig {
 
         // The settings are read in one fixed order, so that a document with several faults always reports
         // the same one first.
-        String id = optionalText(server, "id", "");
-        Http httpSettings = new Http(optionalText(http, "host", "0.0.0.0"), optionalInt(http, "port", 8080));
-        int raftPort = optionalInt(raft, "port", 9080);
+        String id = optionalText(server, "server", "id", "");
+        Http httpSettings = new Http(optionalText(http, "server.http", "host", "0.0.0.0"),
+                optionalInt(http, "server.http", "port", 8080));
+        int raftPort = optionalInt(raft, "server.raft", "port", 9080);
         Map<String, String> nodes = parseNodes(raft.get("nodes"));
-        long electionTimeoutMs = optionalLong(raft, "electionTimeoutMs", 5000);
-        long heartbeatIntervalMs = optionalLong(raft, "heartbeatIntervalMs", 1000);
+        long electionTimeoutMs = optionalLong(raft, "server.raft", "electionTimeoutMs", 5000);
+        long heartbeatIntervalMs = optionalLong(raft, "server.raft", "heartbeatIntervalMs", 1000);
         Membership membershipSettings = parseMembership(raft, electionTimeoutMs, heartbeatIntervalMs);
-        Storage storageSettings = new Storage(optionalText(storage, "type", "raftlog"),
-                optionalText(storage, "path", ""), optionalBoolean(storage, "fsync", true));
-        Snapshot snapshotSettings = new Snapshot(optionalBoolean(snapshot, "enabled", true),
-                optionalLong(snapshot, "threshold", 10_000), optionalLong(snapshot, "checkIntervalMs", 60_000));
-        long logHardLimit = optionalLong(raft, "logHardLimit", 100_000);
-        String operatorToken = optionalText(operator, "token", "");
-        Io ioSettings = new Io(optionalInt(io, "poolSize", 10), optionalInt(io, "queueSize", 1000));
-        Telemetry telemetrySettings = new Telemetry(optionalBoolean(telemetry, "enabled", true),
-                optionalText(telemetry, "otlpEndpoint", "http://localhost:4317"),
-                optionalInt(telemetry, "prometheusPort", 9464),
-                optionalText(telemetry, "serviceName", "qraft-server"));
-        Shutdown shutdownSettings = new Shutdown(optionalLong(shutdown, "drainTimeoutMs", 5000),
-                optionalLong(shutdown, "timeoutMs", 30_000));
-        long expiryIntervalMs = optionalLong(health, "expiryIntervalMs", 1_000);
+        Storage storageSettings = new Storage(optionalText(storage, "server.raft.storage", "type", "raftlog"),
+                optionalText(storage, "server.raft.storage", "path", ""),
+                optionalBoolean(storage, "server.raft.storage", "fsync", true));
+        Snapshot snapshotSettings = new Snapshot(optionalBoolean(snapshot, "server.raft.snapshot", "enabled", true),
+                optionalLong(snapshot, "server.raft.snapshot", "threshold", 10_000),
+                optionalLong(snapshot, "server.raft.snapshot", "checkIntervalMs", 60_000));
+        long logHardLimit = optionalLong(raft, "server.raft", "logHardLimit", 100_000);
+        String operatorToken = optionalText(operator, "server.operator", "token", "");
+        Io ioSettings = new Io(optionalInt(io, "server.raft.io", "poolSize", 10),
+                optionalInt(io, "server.raft.io", "queueSize", 1000));
+        Telemetry telemetrySettings = new Telemetry(optionalBoolean(telemetry, "server.telemetry", "enabled", true),
+                optionalText(telemetry, "server.telemetry", "otlpEndpoint", "http://localhost:4317"),
+                optionalInt(telemetry, "server.telemetry", "prometheusPort", 9464),
+                optionalText(telemetry, "server.telemetry", "serviceName", "qraft-server"));
+        Shutdown shutdownSettings = new Shutdown(optionalLong(shutdown, "server.shutdown", "drainTimeoutMs", 5000),
+                optionalLong(shutdown, "server.shutdown", "timeoutMs", 30_000));
+        long expiryIntervalMs = optionalLong(health, "server.health", "expiryIntervalMs", 1_000);
         if (expiryIntervalMs < 1) throw new IllegalArgumentException("server.health.expiryIntervalMs must be positive");
-        long nodeTtlMs = optionalLong(health, "nodeTtlMs", 90_000);
+        long nodeTtlMs = optionalLong(health, "server.health", "nodeTtlMs", 90_000);
         if (nodeTtlMs < 1) throw new IllegalArgumentException("server.health.nodeTtlMs must be positive");
-        long nodeReapAfterMs = optionalLong(health, "nodeReapAfterMs", DEFAULT_NODE_REAP_AFTER_MS);
+        long nodeReapAfterMs = optionalLong(health, "server.health", "nodeReapAfterMs", DEFAULT_NODE_REAP_AFTER_MS);
         if (nodeReapAfterMs < 0) throw new IllegalArgumentException("server.health.nodeReapAfterMs must not be negative");
         AdminUiConfig adminUi = parseAdminUi(ui);
-        Acl aclSettings = new Acl(optionalBoolean(acl, "enabled", false), defaultPolicy(acl),
-                optionalText(acl, "initialManagementTokenFile", ""));
+        Acl aclSettings = new Acl(optionalBoolean(acl, "server.acl", "enabled", false), defaultPolicy(acl),
+                optionalText(acl, "server.acl", "initialManagementTokenFile", ""));
         SecurityProfile profile = securityProfile(security);
         Tls tlsSettings = parseTls(server.get("tls"));
-        String loggingDirectory = optionalText(logging, "directory", "./logs");
+        String loggingDirectory = optionalText(logging, "logging", "directory", "./logs");
         Optional<dev.mars.qraft.common.dns.DnsSettings> dns = dev.mars.qraft.common.dns.DnsSettings.parse(
                 server.get("dns"), "server.dns", httpSettings.host(), true);
 
@@ -242,8 +246,8 @@ public final class AppConfig {
                         logHardLimit, ioSettings, membershipSettings),
                 operatorToken, telemetrySettings, shutdownSettings,
                 new Health(expiryIntervalMs, nodeTtlMs, nodeReapAfterMs), adminUi, aclSettings, profile,
-                loggingDirectory, tlsSettings, new Audit(optionalText(audit, "path", ""), auditRotation), dns),
-                configured, source);
+                loggingDirectory, tlsSettings,
+                new Audit(optionalText(audit, "server.audit", "path", ""), auditRotation), dns), configured, source);
     }
 
     /** Adds to {@code keys} the key of each setting {@code node}, at {@code key}, holds. */
@@ -343,13 +347,13 @@ public final class AppConfig {
     private static Tls parseTls(JsonNode tls) {
         Optional<TlsSettings> material = TlsSettings.parse(tls, "server.tls", "https", "raft");
         if (material.isEmpty()) return Tls.NONE;
-        JsonNode https = optionalObject(tls, "https");
-        JsonNode raft = optionalObject(tls, "raft");
+        JsonNode https = optionalObject(tls, "server.tls", "https");
+        JsonNode raft = optionalObject(tls, "server.tls", "raft");
         rejectUnknown(https, "server.tls.https", "enabled", "verifyIncoming");
         rejectUnknown(raft, "server.tls.raft", "enabled", "verifyServerHostname");
-        Listener httpsListener = new Listener(optionalBoolean(https, "enabled", false),
-                optionalBoolean(https, "verifyIncoming", true));
-        boolean raftEnabled = optionalBoolean(raft, "enabled", false);
+        Listener httpsListener = new Listener(optionalBoolean(https, "server.tls.https", "enabled", false),
+                optionalBoolean(https, "server.tls.https", "verifyIncoming", true));
+        boolean raftEnabled = optionalBoolean(raft, "server.tls.raft", "enabled", false);
         boolean[] enabled = {httpsListener.enabled(), raftEnabled};
         String[] names = {"https", "raft"};
         for (int index = 0; index < names.length; index++) {
@@ -359,7 +363,7 @@ public final class AppConfig {
             }
         }
         return new Tls(material.get(), httpsListener, raftEnabled,
-                optionalBoolean(raft, "verifyServerHostname", true));
+                optionalBoolean(raft, "server.tls.raft", "verifyServerHostname", true));
     }
 
     public synchronized String getNodeId() {
@@ -523,22 +527,22 @@ public final class AppConfig {
 
     /** Parses and validates membership settings before any runtime resource is opened. */
     private static Membership parseMembership(JsonNode raft, long electionTimeoutMs, long heartbeatIntervalMs) {
-        // An omitted object uses defaults; an explicit null is a malformed membership setting.
-        JsonNode membership = raft.has("membership")
-                ? requiredObject(raft, "membership") : optionalObject(raft, "membership");
+        // An omitted object uses defaults; an explicit null is refused, as for every setting.
+        JsonNode membership = optionalObject(raft, "server.raft", "membership");
         rejectUnknown(membership, "server.raft.membership",
                 "promotionStabilizationMs", "promotionMaxTrailingEntries", "cleanup");
-        JsonNode cleanup = membership.has("cleanup")
-                ? requiredObject(membership, "cleanup") : optionalObject(membership, "cleanup");
+        JsonNode cleanup = optionalObject(membership, "server.raft.membership", "cleanup");
         rejectUnknown(cleanup, "server.raft.membership.cleanup",
                 "enabled", "failureTimeoutMs", "intervalMs", "minVoters");
 
-        long stabilizationMs = optionalLong(membership, "promotionStabilizationMs", 10_000);
-        long trailingEntries = optionalLong(membership, "promotionMaxTrailingEntries", 250);
-        boolean enabled = optionalBoolean(cleanup, "enabled", true);
-        long failureTimeoutMs = optionalLong(cleanup, "failureTimeoutMs", Math.max(60_000, electionTimeoutMs));
-        long intervalMs = optionalLong(cleanup, "intervalMs", Math.max(10_000, heartbeatIntervalMs));
-        int minVoters = optionalInt(cleanup, "minVoters", 3);
+        String at = "server.raft.membership";
+        long stabilizationMs = optionalLong(membership, at, "promotionStabilizationMs", 10_000);
+        long trailingEntries = optionalLong(membership, at, "promotionMaxTrailingEntries", 250);
+        at = "server.raft.membership.cleanup";
+        boolean enabled = optionalBoolean(cleanup, at, "enabled", true);
+        long failureTimeoutMs = optionalLong(cleanup, at, "failureTimeoutMs", Math.max(60_000, electionTimeoutMs));
+        long intervalMs = optionalLong(cleanup, at, "intervalMs", Math.max(10_000, heartbeatIntervalMs));
+        int minVoters = optionalInt(cleanup, at, "minVoters", 3);
         if (stabilizationMs < 0) {
             throw new IllegalArgumentException("server.raft.membership.promotionStabilizationMs must not be negative");
         }
@@ -572,8 +576,8 @@ public final class AppConfig {
         if (directory != null && (!directory.isTextual() || directory.textValue().isBlank())) {
             throw new IllegalArgumentException("server.ui.devAssetsDirectory must be a non-blank path");
         }
-        return new AdminUiConfig(optionalBoolean(ui, "enabled", true),
-                optionalText(ui, "path", AdminUiConfig.DEFAULT_PATH),
+        return new AdminUiConfig(optionalBoolean(ui, "server.ui", "enabled", true),
+                optionalText(ui, "server.ui", "path", AdminUiConfig.DEFAULT_PATH),
                 directory == null ? Optional.empty() : Optional.of(Path.of(directory.textValue().trim())));
     }
 
@@ -767,7 +771,7 @@ public final class AppConfig {
 
     private static AclDefaultPolicy defaultPolicy(JsonNode acl) {
         JsonNode value = acl.get("defaultPolicy");
-        if (value == null || value.isNull()) return null;
+        if (value == null) return null;
         return switch (value.isTextual() ? value.textValue() : "") {
             case "allow" -> AclDefaultPolicy.ALLOW;
             case "deny" -> AclDefaultPolicy.DENY;
@@ -777,7 +781,7 @@ public final class AppConfig {
 
     private static SecurityProfile securityProfile(JsonNode security) {
         JsonNode value = security.get("profile");
-        if (value == null || value.isNull()) return SecurityProfile.DEVELOPMENT;
+        if (value == null) return SecurityProfile.DEVELOPMENT;
         return switch (value.isTextual() ? value.textValue() : "") {
             case "production" -> SecurityProfile.PRODUCTION;
             case "development" -> SecurityProfile.DEVELOPMENT;
@@ -810,7 +814,7 @@ public final class AppConfig {
 
     /** Reads {@code server.raft.nodes}: each member's name, trimmed, with its address, in the document's order. */
     private static Map<String, String> parseNodes(JsonNode nodes) {
-        if (nodes == null || nodes.isNull()) return Map.of();
+        if (nodes == null) return Map.of();
         if (!nodes.isObject()) throw new IllegalArgumentException("server.raft.nodes must be an object");
         Map<String, String> result = new LinkedHashMap<>();
         Iterator<Map.Entry<String, JsonNode>> fields = nodes.fields();
@@ -825,12 +829,15 @@ public final class AppConfig {
         return Collections.unmodifiableMap(result);
     }
 
-    /** A text setting of the server. A blank value is refused unless the setting may be left empty. */
-    private static String optionalText(JsonNode parent, String field, String fallback) {
+    /**
+     * A text setting of the server, at {@code location}. A blank value is refused unless the setting may be left
+     * empty, and {@code null} always (defects before release, item 4).
+     */
+    private static String optionalText(JsonNode parent, String location, String field, String fallback) {
         JsonNode value = parent.get(field);
-        if (value == null || value.isNull()) return fallback;
+        if (value == null) return fallback;
         if (!value.isTextual() || (value.textValue().isBlank() && !fallback.isEmpty())) {
-            throw new IllegalArgumentException(field + " must be a string");
+            throw new IllegalArgumentException(JsonSettings.key(location, field) + " must be a string");
         }
         return value.textValue().trim();
     }
