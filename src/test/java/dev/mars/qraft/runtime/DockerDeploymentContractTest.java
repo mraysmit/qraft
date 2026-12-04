@@ -367,7 +367,7 @@ class DockerDeploymentContractTest {
             assertTrue(compose.contains(":/app/data"), relativePath);
             assertTrue(compose.contains("volumes:"), relativePath);
         }
-        for (String profile : List.of("three-node-acceptance", "five-node-acceptance")) {
+        for (String profile : List.of("three-node-acceptance")) {
             try (var paths = Files.list(root.resolve("docker/config/" + profile))) {
                 for (Path config : paths.toList()) {
                     String json = Files.readString(config);
@@ -424,6 +424,93 @@ class DockerDeploymentContractTest {
         assertTrue(configuration.getServerUrls().size() == 1);
         assertTrue(configuration.getServices().size() == 1);
         assertEquals("web", configuration.getServices().getFirst().id());
+    }
+
+    /**
+     * The example client's service is an application beside the client, not the client's own API, which listens on
+     * the container's loopback address and could not be reached at the service's address (defects before release,
+     * item 8).
+     */
+    @Test
+    void theExampleClientsServiceIsNotTheClientsOwnApi() {
+        ClientConfiguration configuration = ClientConfiguration.fromFile(
+                Path.of("").toAbsolutePath().resolve("docker/config/client.json"));
+
+        for (var service : configuration.getServices()) {
+            assertFalse(service.port() == configuration.getClientPort(), service.id() + " is registered on port "
+                    + service.port() + ", which is the client's own API");
+        }
+    }
+
+    /**
+     * Each hand-run Compose file names its own project, so one cluster never starts on another's volumes, and the
+     * start scripts' status, which lists the volumes whose name holds {@code qraft}, finds them (defects before
+     * release, item 6). A project named on the command line or in {@code COMPOSE_PROJECT_NAME}, as the Docker suite
+     * names its own, still takes precedence.
+     */
+    @Test
+    void eachComposeFileNamesItsOwnProject() throws IOException {
+        Path root = Path.of("").toAbsolutePath();
+        try (var paths = Files.list(root.resolve("docker/compose"))) {
+            for (Path compose : paths.filter(path -> path.getFileName().toString().matches("docker-compose-.+\\.yml"))
+                    .toList()) {
+                String file = compose.getFileName().toString();
+                String project = "qraft-" + file.substring("docker-compose-".length(), file.length() - ".yml".length());
+                assertEquals(List.of("name: " + project), Files.readAllLines(compose).stream()
+                        .filter(line -> line.startsWith("name:")).toList(), file);
+            }
+        }
+        for (String script : List.of("docker/start-quick.sh", "docker/start-quick.ps1")) {
+            String text = Files.readString(root.resolve(script));
+            assertTrue(text.contains("name=qraft"), script + " lists the volumes whose name holds qraft");
+            assertFalse(text.contains("share their data volumes"), script);
+        }
+    }
+
+    /**
+     * Each server and client a hand-run Compose file starts may take its whole shutdown timeout, 30 seconds by
+     * default, before Docker kills it: without {@code stop_grace_period}, {@code docker stop} and {@code docker compose
+     * down} wait 10 seconds (defects before release, item 9, found with item 2).
+     */
+    @Test
+    void everyQraftServiceMayTakeItsWholeShutdownTimeout() throws IOException {
+        Path root = Path.of("").toAbsolutePath();
+        try (var paths = Files.list(root.resolve("docker/compose"))) {
+            for (Path compose : paths.filter(path -> path.getFileName().toString().matches("docker-compose-.+\\.yml"))
+                    .toList()) {
+                List<String> lines = Files.readAllLines(compose);
+                for (int line = 0; line < lines.size(); line++) {
+                    if (!lines.get(line).matches("\\s+command: \\[\"(server|client)\".*")) continue;
+                    int start = line;
+                    while (start > 0 && !lines.get(start).matches("  [\\w-]+:\\s*")) start--;
+                    int end = line + 1;
+                    while (end < lines.size() && !lines.get(end).matches("(  [\\w-]+:|\\S.*)\\s*")) end++;
+                    String service = lines.get(start).strip();
+                    assertTrue(lines.subList(start, end).contains("    stop_grace_period: 40s"),
+                            compose.getFileName() + " " + service + " is killed before its shutdown timeout");
+                }
+            }
+        }
+    }
+
+    /** Every configuration folder is mounted by a Compose file; one that nothing mounts is not kept (item 7). */
+    @Test
+    void everyConfigurationFolderIsMountedByAComposeFile() throws IOException {
+        Path root = Path.of("").toAbsolutePath();
+        StringBuilder composeFiles = new StringBuilder();
+        for (Path folder : List.of(root.resolve("docker/compose"), root.resolve("src/test/resources"))) {
+            try (var paths = Files.list(folder)) {
+                for (Path compose : paths.filter(path -> path.toString().endsWith(".yml")).toList()) {
+                    composeFiles.append(Files.readString(compose));
+                }
+            }
+        }
+        try (var paths = Files.list(root.resolve("docker/config"))) {
+            for (Path folder : paths.filter(Files::isDirectory).toList()) {
+                String name = folder.getFileName().toString();
+                assertTrue(composeFiles.indexOf("config/" + name + "/") >= 0, "nothing mounts docker/config/" + name);
+            }
+        }
     }
 
     @Test
@@ -548,7 +635,7 @@ class DockerDeploymentContractTest {
         Path root = Path.of("").toAbsolutePath();
         assertTrue(Files.exists(root.resolve("docker/compose/docker-compose-single-server.yml")));
         for (String profile : List.of("three-node", "five-node", "three-node-acceptance",
-                "five-node-acceptance", "three-node-observability")) {
+                "three-node-observability")) {
             Path configuration = root.resolve("docker/config/" + profile + "/server1.json");
             assertTrue(Files.exists(configuration), configuration.toString());
             String json = Files.readString(configuration);
