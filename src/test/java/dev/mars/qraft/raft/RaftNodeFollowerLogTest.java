@@ -24,12 +24,11 @@ import com.google.protobuf.ByteString;
 import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.LogCapturesHelper;
 import dev.mars.raftlog.storage.AppendPlan;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -84,7 +83,8 @@ class RaftNodeFollowerLogTest {
         assertEquals(2, heartbeat.getMatchIndex(),
                 "reporting the stale tail would let the new leader count this follower for entries it lacks");
         assertEquals(2, follower.getCommitIndex(), "a follower commits no further than the request verified");
-        assertEquals(Optional.empty(), store.findMetadata("k2-stale"), "a stale uncommitted entry is never applied");
+        assertEquals(Optional.empty(), RaftTestCommandsHelper.find(store, "k2-stale"),
+                "a stale uncommitted entry is never applied");
     }
 
     @Test
@@ -96,7 +96,7 @@ class RaftNodeFollowerLogTest {
         timers.firePeriodic(SNAPSHOT_INTERVAL_MS);
 
         awaitSnapshotAt(4);
-        assertEquals(Optional.of("k3"), store.findMetadata("k3"));
+        assertEquals(Optional.of("k3"), RaftTestCommandsHelper.find(store, "k3"));
     }
 
     @Test
@@ -111,7 +111,7 @@ class RaftNodeFollowerLogTest {
         assertTrue(overlapping.getSuccess(), "entries a snapshot covers are committed and match the leader");
         assertEquals(5, overlapping.getMatchIndex());
         assertEquals(5, follower.getCommitIndex());
-        assertEquals(Optional.of("k4"), store.findMetadata("k4"));
+        assertEquals(Optional.of("k4"), RaftTestCommandsHelper.find(store, "k4"));
 
         AppendEntriesResponse staleHeartbeat = append(1, 3, 1, 5);
         assertTrue(staleHeartbeat.getSuccess());
@@ -151,8 +151,9 @@ class RaftNodeFollowerLogTest {
         assertTrue(replaced.getSuccess());
         assertEquals(3, replaced.getMatchIndex());
         assertEquals(3, follower.getCommitIndex());
-        assertEquals(Optional.of("new3"), store.findMetadata("new3"));
-        assertEquals(Optional.empty(), store.findMetadata("stale2"), "a replaced entry is never applied");
+        assertEquals(Optional.of("new3"), RaftTestCommandsHelper.find(store, "new3"));
+        assertEquals(Optional.empty(), RaftTestCommandsHelper.find(store, "stale2"),
+                "a replaced entry is never applied");
         AppendEntriesResponse beyond = append(2, 41, 1, 3);
         assertFalse(beyond.getSuccess(), "the replaced tail is gone: entry 41 is no longer held");
     }
@@ -210,7 +211,7 @@ class RaftNodeFollowerLogTest {
         long index = prevIndex;
         for (String key : keys) {
             index++;
-            byte[] data = CODEC.serialize(new DistributedStateRaftCommand(DistributedStateCommand.put(key, key)));
+            byte[] data = CODEC.serialize(RaftTestCommandsHelper.put(key, key));
             request.addEntries(dev.mars.qraft.raft.grpc.LogEntry.newBuilder()
                     .setTerm(term).setIndex(index).setData(ByteString.copyFrom(data)));
         }
