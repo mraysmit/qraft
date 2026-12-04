@@ -24,15 +24,14 @@ import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.common.async.RaftStateLoop;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.raft.api.CommandCodec;
 import dev.mars.qraft.raft.api.SnapshotStore;
 import dev.mars.raftlog.storage.FileRaftStorage;
 import dev.mars.raftlog.storage.RaftStorage;
 import dev.mars.qraft.common.concurrent.Completions;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -560,8 +559,8 @@ class RaftNodeLogSequencingTest {
                 .build();
     }
 
-    private static DistributedStateRaftCommand put(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+    private static RaftCommand put(String key, String value) {
+        return RaftTestCommandsHelper.put(key, value);
     }
 
     private static InjectedFaultFixture walFault(String message) {
