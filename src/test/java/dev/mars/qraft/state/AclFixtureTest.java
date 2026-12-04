@@ -78,7 +78,8 @@ class AclFixtureTest {
         assertEquals(REGISTERED.plusSeconds(5), web.lastHeartbeat());
         assertEquals(List.of(API_1), store.getServiceCatalog().instances());
         assertTrue(store.findHealthCheck(new ServiceCheckId(API_1.identity(), "http")).isPresent());
-        assertEquals("on", store.getMetadata("feature"));
+        assertFalse(new com.fasterxml.jackson.databind.ObjectMapper().readTree(store.takeSnapshot()).has("metadata"),
+                "the fixture's metadata map is retired and read past (defects before release, item 5)");
 
         assertEquals(AclBuiltins.policies(), store.getAcl().policies());
         assertEquals(List.of(AclBuiltins.anonymousToken()), store.getAcl().tokens());
