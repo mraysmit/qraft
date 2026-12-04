@@ -139,6 +139,12 @@ final class CoordinationUiRoutes {
      * parameter given without a value is empty.
      */
     static Map<String, String> query(HttpApiServer server, HttpExchange exchange, Set<String> own) throws IOException {
+        return query(server, exchange, HttpApiServer.READ_OPTIONS, own);
+    }
+
+    /** As {@link #query(HttpApiServer, HttpExchange, Set)}, taking only the read options {@code readOptions}. */
+    static Map<String, String> query(HttpApiServer server, HttpExchange exchange, Set<String> readOptions,
+                                     Set<String> own) throws IOException {
         Map<String, String> query = new LinkedHashMap<>();
         String raw = exchange.getRequestURI().getRawQuery();
         if (raw == null || raw.isEmpty()) return query;
@@ -147,7 +153,7 @@ final class CoordinationUiRoutes {
             int equals = parameter.indexOf('=');
             String name = URLDecoder.decode(equals < 0 ? parameter : parameter.substring(0, equals),
                     StandardCharsets.UTF_8);
-            if (!HttpApiServer.READ_OPTIONS.contains(name) && !own.contains(name)) {
+            if (!readOptions.contains(name) && !own.contains(name)) {
                 server.respondError(exchange, 400, "invalid_query", "Unsupported query parameter: " + name, false);
                 return null;
             }
