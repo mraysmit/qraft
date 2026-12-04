@@ -23,10 +23,9 @@ import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.InstallSnapshotRequest;
 import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.raft.api.SnapshotStore;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -139,7 +138,7 @@ class InstallSnapshotTest {
         assertFalse(response.getSuccess(), "an InstallSnapshot from a stale term is refused");
         assertEquals(2, response.getTerm(), "the refusal reports the follower's current term");
         assertEquals(0, follower.getSnapshotLastIndex(), "nothing is installed");
-        assertNull(store.getMetadata("snap-key-1"));
+        assertNull(RaftTestCommandsHelper.valueOf(store, "snap-key-1"));
         assertTrue(await(follower.handleInstallSnapshot(fromTerm1.toBuilder().setTerm(2).build())).getSuccess(),
                 "the same snapshot in the current term is installed, so only its term was refused");
     }
@@ -196,8 +195,8 @@ class InstallSnapshotTest {
         assertEquals(10, saved.get().lastIncludedIndex());
         assertEquals(1, saved.get().lastIncludedTerm());
         assertTrue(saved.get().data().length > 0);
-        assertEquals("snap-val-1", store.getMetadata("snap-key-1"));
-        assertEquals("snap-val-2", store.getMetadata("snap-key-2"));
+        assertEquals("snap-val-1", RaftTestCommandsHelper.valueOf(store, "snap-key-1"));
+        assertEquals("snap-val-2", RaftTestCommandsHelper.valueOf(store, "snap-key-2"));
         assertEquals(10, node.getSnapshotLastIndex());
         assertEquals(1, node.getSnapshotLastTerm());
     }
@@ -266,13 +265,13 @@ class InstallSnapshotTest {
 
     private static boolean hasKeys(QraftStateStore store, int first, int count) {
         for (int i = first; i < first + count; i++) {
-            if (!("value" + i).equals(store.getMetadata("key" + i))) return false;
+            if (!("value" + i).equals(RaftTestCommandsHelper.valueOf(store, "key" + i))) return false;
         }
         return true;
     }
 
-    private static DistributedStateRaftCommand distributedPut(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+    private static RaftCommand distributedPut(String key, String value) {
+        return RaftTestCommandsHelper.put(key, value);
     }
 
     /** Bounds a wait for in-memory work; the bound only diagnoses a hang. */
