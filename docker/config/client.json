@@ -31,7 +31,7 @@
         "id": "web",
         "name": "web",
         "address": "client-example",
-        "port": 8080,
+        "port": 8000,
         "tags": [
           "http"
         ],
