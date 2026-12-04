@@ -26,7 +26,6 @@ import dev.mars.qraft.raft.RaftCommandResult;
 import dev.mars.qraft.raft.RaftLogApplicator;
 import dev.mars.qraft.state.acl.AclState;
 import dev.mars.qraft.state.acl.AclView;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.state.catalog.ServiceCatalog;
 import dev.mars.qraft.state.catalog.ServiceCatalogView;
 import dev.mars.qraft.state.catalog.HealthCheckState;
@@ -47,20 +46,20 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Replicated server state: nodes, the service catalog and its health, ACLs, and generic distributed metadata.
+ * Replicated server state: nodes, the service catalog and its health, ACLs, key/value, sessions, tenancy and
+ * authentication. The metadata map it once held is retired; a stored write to it is a no-op
+ * ({@link RetiredMetadataCommand}).
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-03-15
  * @version 1.0
  */
 public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.common.events.DomainEventSource {
-    private static final String DEFAULT_VERSION = "3.0";
-    /** Entity type reported when an observation names a check its registration does not declare. */
+/** Entity type reported when an observation names a check its registration does not declare. */
     public static final String HEALTH_CHECK_ENTITY = "HealthCheck";
     private final Map<String, Node> nodes = new ConcurrentHashMap<>();
     private final Map<String, Long> heartbeatSequences = new ConcurrentHashMap<>();
-    private final Map<String, String> metadata = new ConcurrentHashMap<>();
-    /** The key/value store (key/value list, Phase 1); not the {@code metadata} map (decision 1). */
+    /** The key/value store (key/value list, Phase 1). */
     private final dev.mars.qraft.state.kv.KvState kv = new dev.mars.qraft.state.kv.KvState();
     /** The sessions that lock keys (sessions list, Phase 1). */
     private final dev.mars.qraft.state.session.SessionState sessions = new dev.mars.qraft.state.session.SessionState();
@@ -103,7 +102,6 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
      * {@code null}, resolved when the store first applies a command, after the telemetry is configured.
      */
     public QraftStateStore(io.opentelemetry.api.metrics.Meter meter) {
-        metadata.put("version", DEFAULT_VERSION);
         this.meter = meter;
     }
 
@@ -174,7 +172,8 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
         }
         return switch (command) {
             case NodeCommand clientCommand -> applyNodeCommand(clientCommand);
-            case DistributedStateRaftCommand stateCommand -> applyMetadataCommand(stateCommand.delegate());
+            // The metadata map is retired: a stored write to it changes nothing (defects before release, item 5).
+            case RetiredMetadataCommand ignored -> new RaftCommandResult.NoOp<>();
             case CatalogCommand catalogCommand -> applyCatalogCommand(catalogCommand);
             case AclCommand aclCommand -> applyAclCommand(aclCommand);
             case dev.mars.qraft.state.kv.KvCommand kvCommand -> applyKvCommand(kvCommand);
@@ -782,21 +781,7 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
         };
     }
 
-    private RaftCommandResult<?> applyMetadataCommand(DistributedStateCommand command) {
-        return switch (command) {
-            case DistributedStateCommand.Put put -> {
-                metadata.put(put.key(), put.value());
-                yield new RaftCommandResult.Success<>(put.value());
-            }
-            case DistributedStateCommand.Delete delete -> {
-                String removed = metadata.remove(delete.key());
-                yield removed == null ? new RaftCommandResult.NotFound<>(delete.key(), "Metadata")
-                        : new RaftCommandResult.Success<>(removed);
-            }
-        };
-    }
-
-    @Override
+@Override
     public byte[] takeSnapshot() {
         try {
             List<HealthCheckState> orderedHealthChecks = healthChecks.values().stream()
@@ -815,7 +800,7 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
                             .thenComparing(declared -> declared.instance().serviceId()))
                     .toList();
             return objectMapper.writeValueAsBytes(new Snapshot(Map.copyOf(nodes), Map.copyOf(heartbeatSequences),
-                    Map.copyOf(metadata), serviceCatalog.instances(), orderedHealthChecks, orderedDeclarations,
+                    serviceCatalog.instances(), orderedHealthChecks, orderedDeclarations,
                     acl.snapshot(), kv.snapshot(), sessions.snapshot(), tenancy.snapshot(), auth.snapshot(),
                     serviceCatalog.indexes().entrySet().stream()
                             .map(entry -> new ServiceIndexes(entry.getKey(), entry.getValue().createIndex(),
@@ -838,9 +823,7 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
             if (snapshot.heartbeatSequences() != null) {
                 heartbeatSequences.putAll(snapshot.heartbeatSequences());
             }
-            metadata.clear();
-            metadata.putAll(snapshot.metadata());
-            serviceCatalog.replaceAll(snapshot.services() == null ? java.util.List.of() : snapshot.services());
+serviceCatalog.replaceAll(snapshot.services() == null ? java.util.List.of() : snapshot.services());
             java.util.Map<ServiceInstanceId, dev.mars.qraft.state.catalog.ServiceCatalogView.Indexes> held =
                     new java.util.HashMap<>();
             if (snapshot.serviceIndexes() != null) {
@@ -886,8 +869,6 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
     public void reset() {
         nodes.clear();
         heartbeatSequences.clear();
-        metadata.clear();
-        metadata.put("version", DEFAULT_VERSION);
         serviceCatalog.clear();
         healthChecks.clear();
         declaredChecks.clear();
@@ -911,19 +892,7 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
         return Optional.ofNullable(nodes.get(name));
     }
 
-    public Optional<String> findMetadata(String key) {
-        return Optional.ofNullable(metadata.get(key));
-    }
-
-    public String getMetadata(String key) {
-        return metadata.get(key);
-    }
-
-    public Map<String, String> getMetadata() {
-        return Map.copyOf(metadata);
-    }
-
-    /** Returns a read-only view; the catalog changes only through committed commands. */
+/** Returns a read-only view; the catalog changes only through committed commands. */
     public ServiceCatalogView getServiceCatalog() {
         return catalogView;
     }
@@ -1003,11 +972,11 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
      * {@code nodes} is also read under the two names that earlier snapshots use. Unknown properties are ignored
      * on restore, so without these names such a snapshot would restore with its nodes silently missing. They are
      * read and never written. {@code acl} is absent from snapshots written before ACLs, which restore the initial ACL
-     * state, and {@code kv} from those written before key/value, which restore none.
+     * state, and {@code kv} from those written before key/value, which restore none. A snapshot written before the
+     * metadata map was retired holds it as {@code metadata}, which is ignored with the other unknown properties.
      */
     private record Snapshot(@JsonAlias({"clients", "agents"}) Map<String, Node> nodes,
                             Map<String, Long> heartbeatSequences,
-                            Map<String, String> metadata,
                             java.util.List<ServiceInstance> services,
                             java.util.List<HealthCheckState> healthChecks,
                             java.util.List<DeclaredChecks> declaredChecks,
