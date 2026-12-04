@@ -19,9 +19,8 @@ package dev.mars.qraft.raft;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -109,9 +108,10 @@ class EnhancedInMemoryTransportTest {
             assertInstanceOf(RaftCommandResult.Success.class, await(node("leader").submitCommand(put("k", "v" + value))));
         }
 
-        cluster.heartbeatUntil(node("leader"), () -> "v4".equals(stores.get("follower").getMetadata("k")),
+        cluster.heartbeatUntil(node("leader"),
+                () -> "v4".equals(RaftTestCommandsHelper.valueOf(stores.get("follower"), "k")),
                 "the follower applies the writes in log order");
-        assertEquals("v4", stores.get("leader").getMetadata("k"));
+        assertEquals("v4", RaftTestCommandsHelper.valueOf(stores.get("leader"), "k"));
         assertEquals(List.of("leader"), leaders());
     }
 
@@ -281,7 +281,7 @@ class EnhancedInMemoryTransportTest {
         return everyoneFollows(leader) ? Optional.of(leader) : Optional.empty();
     }
 
-    private static DistributedStateRaftCommand put(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+    private static RaftCommand put(String key, String value) {
+        return RaftTestCommandsHelper.put(key, value);
     }
 }
