@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
@@ -83,8 +84,9 @@ class LegacyCatalogFixtureTest {
 
         assertEquals(42, store.getLastAppliedIndex());
         assertEquals(List.of(), store.healthChecks());
-        assertEquals("fixture", store.getMetadata("source"));
-        assertEquals(List.of(
+        assertFalse(new com.fasterxml.jackson.databind.ObjectMapper().readTree(store.takeSnapshot()).has("metadata"),
+                "the fixture's metadata map is retired and read past (defects before release, item 5)");
+assertEquals(List.of(
                 new ServiceInstance("web-a", "web", "node-a", "10.0.0.10", 8080,
                         List.of("blue"), Map.of("zone", "a"), ServiceHealth.PASSING),
                 new ServiceInstance("web-b", "web", "node-b", "10.0.0.20", 8081,
