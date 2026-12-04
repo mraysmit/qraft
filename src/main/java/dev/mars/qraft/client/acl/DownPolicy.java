@@ -45,7 +45,7 @@ public enum DownPolicy {
         for (DownPolicy policy : values()) {
             if (policy.setting.equals(setting)) return policy;
         }
-        throw new IllegalArgumentException("client.acl.downPolicy is extend-cache, async-cache, allow or deny, not "
-                + setting);
+        throw new IllegalArgumentException("client.acl.downPolicy must be extend-cache, async-cache, allow or deny, "
+                + "not " + setting);
     }
 }
