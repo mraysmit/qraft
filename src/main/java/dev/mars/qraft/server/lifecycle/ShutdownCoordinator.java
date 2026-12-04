@@ -46,9 +46,14 @@ import java.util.function.Supplier;
  * <p>Components register themselves with hooks that are called during shutdown.
  * The coordinator ensures orderly shutdown even under load.
  *
+ * <p>The shutdown timeout bounds the whole stop, the drain included, and the drain timeout bounds the drain phase
+ * within it: each hook may take what the hooks before it left, and a hook that starts with nothing left times out at
+ * once unless it has already finished (defects before release, item 2). A supervisor can then set its own kill
+ * timeout above one number, as Kubernetes' grace period covers the whole stop.
+ *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-01-30
- * @version 1.0
+ * @version 1.1
  */
 public class ShutdownCoordinator {
     
@@ -101,8 +106,8 @@ public class ShutdownCoordinator {
      * Creates a shutdown coordinator with specified timeouts.
      *
      * @param runtime the Raft state loop
-     * @param drainTimeoutMs maximum time to wait for drain (stop accepting new work)
-     * @param shutdownTimeoutMs maximum time to wait for active operations to complete
+     * @param drainTimeoutMs the longest the drain phase may take in all
+     * @param shutdownTimeoutMs the longest the whole shutdown may take, the drain included
      */
     public ShutdownCoordinator(RaftStateLoop runtime, long drainTimeoutMs, long shutdownTimeoutMs) {
         this.runtime = Objects.requireNonNull(runtime, "runtime must not be null");
@@ -222,13 +227,16 @@ public class ShutdownCoordinator {
             return shutdownCompletion;
         }
         
-        logger.info("Initiating graceful shutdown (drain={}ms, timeout={}ms)", 
+        logger.info("Initiating graceful shutdown (drain={}ms, timeout={}ms)",
                 drainTimeoutMs, shutdownTimeoutMs);
-        
-        executeDrainPhase()
-                .thenCompose(v -> executeAwaitCompletionPhase())
-                .thenCompose(v -> executeServiceStopPhase())
-                .thenCompose(v -> executeResourceClosePhase())
+        long start = System.nanoTime();
+        Budget whole = new Budget("shutdown", shutdownTimeoutMs, start);
+        Budget drain = new Budget("drain", Math.min(drainTimeoutMs, shutdownTimeoutMs), start);
+
+        executeDrainPhase(drain)
+                .thenCompose(v -> executeAwaitCompletionPhase(whole))
+                .thenCompose(v -> executeServiceStopPhase(whole))
+                .thenCompose(v -> executeResourceClosePhase(whole))
                 .whenComplete(Completions.outcome(
                         closed -> {
                             state.set(State.STOPPED);
@@ -244,33 +252,33 @@ public class ShutdownCoordinator {
         return shutdownCompletion;
     }
     
-    private CompletableFuture<Void> executeDrainPhase() {
+    private CompletableFuture<Void> executeDrainPhase(Budget budget) {
         if (!state.compareAndSet(State.RUNNING, State.DRAINING)) {
             logger.debug("Not in RUNNING state, skipping drain phase");
             return CompletableFuture.completedFuture(null);
         }
         
         logger.info("Phase 1/4: DRAIN - Stopping acceptance of new work");
-        return executeHooks(Phase.DRAIN, drainHooks, drainTimeoutMs);
+        return executeHooks(Phase.DRAIN, drainHooks, budget);
     }
-    
-    private CompletableFuture<Void> executeAwaitCompletionPhase() {
+
+    private CompletableFuture<Void> executeAwaitCompletionPhase(Budget budget) {
         logger.info("Phase 2/4: AWAIT_COMPLETION - Waiting for active operations");
-        return executeHooks(Phase.AWAIT_COMPLETION, completionHooks, shutdownTimeoutMs);
+        return executeHooks(Phase.AWAIT_COMPLETION, completionHooks, budget);
     }
-    
-    private CompletableFuture<Void> executeServiceStopPhase() {
+
+    private CompletableFuture<Void> executeServiceStopPhase(Budget budget) {
         state.set(State.SHUTTING_DOWN);
         logger.info("Phase 3/4: STOP_SERVICES - Stopping services");
-        return executeHooks(Phase.STOP_SERVICES, serviceStopHooks, shutdownTimeoutMs);
+        return executeHooks(Phase.STOP_SERVICES, serviceStopHooks, budget);
     }
-    
-    private CompletableFuture<Void> executeResourceClosePhase() {
+
+    private CompletableFuture<Void> executeResourceClosePhase(Budget budget) {
         logger.info("Phase 4/4: CLOSE_RESOURCES - Closing resources");
-        return executeHooks(Phase.CLOSE_RESOURCES, resourceCloseHooks, shutdownTimeoutMs);
+        return executeHooks(Phase.CLOSE_RESOURCES, resourceCloseHooks, budget);
     }
-    
-    private CompletableFuture<Void> executeHooks(Phase phase, List<ShutdownHook> hooks, long timeoutMs) {
+
+    private CompletableFuture<Void> executeHooks(Phase phase, List<ShutdownHook> hooks, Budget budget) {
         if (hooks.isEmpty()) {
             logger.debug("No hooks registered for phase {}", phase);
             return CompletableFuture.completedFuture(null);
@@ -278,16 +286,17 @@ public class ShutdownCoordinator {
         
         logger.debug("Executing {} hooks for phase {}", hooks.size(), phase);
         
-        // Execute hooks sequentially with timeout per hook
+        // Execute hooks sequentially, each within what is left of the phase's budget
         CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
         for (ShutdownHook hook : hooks) {
-            chain = chain.thenCompose(v -> executeHookWithTimeout(hook, timeoutMs));
+            chain = chain.thenCompose(v -> executeHookWithTimeout(hook, budget));
         }
         return chain;
     }
-    
-    private CompletableFuture<Void> executeHookWithTimeout(ShutdownHook hook, long timeoutMs) {
+
+    private CompletableFuture<Void> executeHookWithTimeout(ShutdownHook hook, Budget budget) {
         logger.debug("Executing shutdown hook: {}", hook.name());
+        long leftNanos = budget.leftNanos();
 
         CompletableFuture<Void> operation;
         try {
@@ -297,20 +306,23 @@ public class ShutdownCoordinator {
             operation = CompletableFuture.failedFuture(error);
         }
 
-        CompletableFuture<Void> timed = Deadlines.bound(operation, timeoutMs, TimeUnit.MILLISECONDS);
+        CompletableFuture<Void> timed = Deadlines.bound(operation, leftNanos, TimeUnit.NANOSECONDS);
         timed.whenComplete(Completions.outcome(
                 v -> logger.debug("Hook completed: {}", hook.name()),
-                err -> logHookFailure(hook, timeoutMs, err)));
+                err -> logHookFailure(hook, budget, leftNanos, err)));
         if (hook.critical()) {
             return timed;
         }
         return timed.exceptionally(err -> null);
     }
 
-    private void logHookFailure(ShutdownHook hook, long timeoutMs, Throwable error) {
-        if (error instanceof TimeoutException) {
-            logger.error("{} shutdown hook '{}' timed out after {} ms",
-                    hook.critical() ? "Critical" : "Best-effort", hook.name(), timeoutMs);
+    private void logHookFailure(ShutdownHook hook, Budget budget, long leftNanos, Throwable error) {
+        if (error instanceof TimeoutException && leftNanos == 0) {
+            logger.error("{} shutdown hook '{}' timed out: the {} ms the {} may take were spent before it ran",
+                    hook.critical() ? "Critical" : "Best-effort", hook.name(), budget.millis(), budget.name());
+        } else if (error instanceof TimeoutException) {
+            logger.error("{} shutdown hook '{}' timed out at the end of the {} ms the {} may take",
+                    hook.critical() ? "Critical" : "Best-effort", hook.name(), budget.millis(), budget.name());
         } else {
             logger.error("{} shutdown hook '{}' failed with {}",
                     hook.critical() ? "Critical" : "Best-effort", hook.name(),
@@ -318,6 +330,14 @@ public class ShutdownCoordinator {
         }
     }
     
+    /** How long a phase, or the whole shutdown, may take, counted from the moment the shutdown began. */
+    private record Budget(String name, long millis, long startNanos) {
+        /** What is left of it now; zero once it is spent. */
+        long leftNanos() {
+            return Math.max(0, startNanos + TimeUnit.MILLISECONDS.toNanos(millis) - System.nanoTime());
+        }
+    }
+
     /**
      * Represents a named shutdown hook.
      */
