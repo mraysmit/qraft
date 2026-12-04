@@ -23,16 +23,15 @@ import dev.mars.qraft.raft.grpc.InstallSnapshotRequest;
 import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.common.async.RaftStateLoop;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.raft.api.SnapshotStore;
 import dev.mars.qraft.raft.api.SnapshotStore.PublicationOutcome;
 import dev.mars.qraft.raft.api.SnapshotStore.SnapshotPublicationException;
 import dev.mars.qraft.testing.fault.InjectedFaultFixture;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import dev.mars.raftlog.storage.RaftStorage;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -134,7 +133,7 @@ class RaftNodeInstalledSnapshotSequencingTest {
         assertEquals(5, node.getSnapshotLastIndex());
         assertEquals(5, node.getLastApplied());
         assertEquals(5, node.getCommitIndex());
-        assertEquals("yes", stateMachine.getMetadata("installed"));
+        assertEquals("yes", stateMachine.valueOf("installed"));
     }
 
     @Test
@@ -149,8 +148,8 @@ class RaftNodeInstalledSnapshotSequencingTest {
         assertFalse(stale.getSuccess());
         assertEquals(2, node.getLastApplied());
         assertEquals(2, node.getCommitIndex());
-        assertEquals("value", stateMachine.getMetadata("new"));
-        assertNull(stateMachine.getMetadata("old"));
+        assertEquals("value", stateMachine.valueOf("new"));
+        assertNull(stateMachine.valueOf("old"));
         assertEquals(0, storage.saveCount());
         assertEquals(0, storage.prefixTruncateCount());
     }
@@ -187,7 +186,7 @@ class RaftNodeInstalledSnapshotSequencingTest {
         assertTrue(last.getSuccess());
         assertEquals(1, storage.saveCount());
         assertEquals(5, node.getSnapshotLastIndex());
-        assertEquals("whole", stateMachine.getMetadata("chunked"));
+        assertEquals("whole", stateMachine.valueOf("chunked"));
     }
 
     @Test
@@ -207,7 +206,7 @@ class RaftNodeInstalledSnapshotSequencingTest {
                 installRequest(1, 5, 3, 1, 3, chunks[1], false))).getSuccess());
         assertTrue(await(node.handleInstallSnapshot(
                 installRequest(1, 5, 3, 2, 3, chunks[2], true))).getSuccess());
-        assertEquals("recovered", stateMachine.getMetadata("skipped"),
+        assertEquals("recovered", stateMachine.valueOf("skipped"),
                 "the transfer completes from the cursor with the original bytes");
     }
 
@@ -239,7 +238,7 @@ class RaftNodeInstalledSnapshotSequencingTest {
                 installRequest(1, 5, 3, 1, 3, chunks[1], false))).getSuccess());
         assertTrue(await(node.handleInstallSnapshot(
                 installRequest(1, 5, 3, 2, 3, chunks[2], true))).getSuccess());
-        assertEquals("once", stateMachine.getMetadata("repeated"),
+        assertEquals("once", stateMachine.valueOf("repeated"),
                 "a duplicated chunk would corrupt the assembled bytes");
     }
 
@@ -260,8 +259,8 @@ class RaftNodeInstalledSnapshotSequencingTest {
 
         assertEquals(1, storage.saveCount());
         assertEquals(8, node.getSnapshotLastIndex());
-        assertEquals("complete", stateMachine.getMetadata("newer"));
-        assertNull(stateMachine.getMetadata("older"), "no byte of the abandoned transfer is installed");
+        assertEquals("complete", stateMachine.valueOf("newer"));
+        assertNull(stateMachine.valueOf("older"), "no byte of the abandoned transfer is installed");
     }
 
     @Test
@@ -308,7 +307,7 @@ class RaftNodeInstalledSnapshotSequencingTest {
         assertTrue(response.getSuccess());
         assertEquals(2, node.getCurrentTerm());
         assertFalse(node.isFenced());
-        assertEquals("completion", stateMachine.getMetadata("foreign"));
+        assertEquals("completion", stateMachine.valueOf("foreign"));
     }
 
     @Test
@@ -327,7 +326,7 @@ class RaftNodeInstalledSnapshotSequencingTest {
         AppendEntriesResponse later = await(node.handleAppendEntriesRequest(appendPut(1, 2, "after", "forbidden")));
         assertFalse(later.getSuccess());
         assertEquals(1, storage.appendCount(), "only the bootstrap configuration entry was appended");
-        assertNull(stateMachine.getMetadata("after"));
+        assertNull(stateMachine.valueOf("after"));
     }
 
     @Test
@@ -347,7 +346,7 @@ class RaftNodeInstalledSnapshotSequencingTest {
         assertTrue(retried.getSuccess());
         assertEquals(2, storage.saveCount());
         assertEquals(1, storage.prefixTruncateCount());
-        assertEquals("yes", stateMachine.getMetadata("retried"));
+        assertEquals("yes", stateMachine.valueOf("retried"));
     }
 
     @Test
@@ -534,8 +533,8 @@ class RaftNodeInstalledSnapshotSequencingTest {
         return java.util.Arrays.copyOfRange(bytes, from, to);
     }
 
-    private static DistributedStateRaftCommand put(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+    private static RaftCommand put(String key, String value) {
+        return RaftTestCommandsHelper.put(key, value);
     }
 
     /** Test state-machine fixture that records application and snapshot operations for sequencing assertions. */
@@ -545,7 +544,7 @@ class RaftNodeInstalledSnapshotSequencingTest {
         private volatile boolean failNextRestore;
 
         RaftStateLoop restoreContext() { return restoreContext; }
-        String getMetadata(String key) { return delegate.getMetadata(key); }
+        String valueOf(String key) { return RaftTestCommandsHelper.valueOf(delegate, key); }
         void failNextRestore() { failNextRestore = true; }
 
         @Override public RaftCommandResult<?> apply(RaftCommand command) { return delegate.apply(command); }
