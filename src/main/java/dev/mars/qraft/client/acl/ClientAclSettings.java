@@ -56,11 +56,11 @@ public record ClientAclSettings(boolean enabled, AclDefaultPolicy defaultPolicy,
      * need a default policy, which must be the servers'; anything unknown is refused.
      */
     public static ClientAclSettings parse(JsonNode acl) {
-        if (acl == null || acl.isNull()) return DISABLED;
+        if (acl == null) return DISABLED;
         if (!acl.isObject()) throw new IllegalArgumentException("client.acl must be an object");
         JsonSettings.rejectUnknown(acl, "client.acl", "enabled", "defaultPolicy", "downPolicy", "tokenTtlMs",
                 "policyTtlMs", "roleTtlMs", "enableTokenPersistence", "tokens");
-        boolean enabled = JsonSettings.optionalBoolean(acl, "enabled", false);
+        boolean enabled = JsonSettings.optionalBoolean(acl, "client.acl", "enabled", false);
         AclDefaultPolicy defaultPolicy = defaultPolicy(acl.get("defaultPolicy"));
         if (enabled && defaultPolicy == null) {
             throw new IllegalArgumentException("client.acl.defaultPolicy must be set when ACLs are enabled: allow or "
@@ -71,7 +71,8 @@ public record ClientAclSettings(boolean enabled, AclDefaultPolicy defaultPolicy,
                 : DownPolicy.of(down.isTextual() ? down.textValue() : down.toString());
         return new ClientAclSettings(enabled, defaultPolicy, downPolicy, ttl(acl, "tokenTtlMs"),
                 ttl(acl, "policyTtlMs"), ttl(acl, "roleTtlMs"),
-                JsonSettings.optionalBoolean(acl, "enableTokenPersistence", false), tokenFiles(acl.get("tokens")));
+                JsonSettings.optionalBoolean(acl, "client.acl", "enableTokenPersistence", false),
+                tokenFiles(acl.get("tokens")));
     }
 
     /** The one warning a start logs for these settings: {@code deny} with ACLs disabled, as on a server. */
@@ -82,22 +83,23 @@ public record ClientAclSettings(boolean enabled, AclDefaultPolicy defaultPolicy,
     }
 
     private static AclDefaultPolicy defaultPolicy(JsonNode value) {
-        if (value == null || value.isNull()) return null;
+        if (value == null) return null;
         return switch (value.isTextual() ? value.textValue() : "") {
             case "allow" -> AclDefaultPolicy.ALLOW;
             case "deny" -> AclDefaultPolicy.DENY;
-            default -> throw new IllegalArgumentException("client.acl.defaultPolicy is allow or deny, not " + value);
+            default -> throw new IllegalArgumentException("client.acl.defaultPolicy must be allow or deny, not "
+                    + value);
         };
     }
 
     private static Duration ttl(JsonNode acl, String field) {
-        long millis = JsonSettings.optionalLong(acl, field, DEFAULT_TTL.toMillis());
+        long millis = JsonSettings.optionalLong(acl, "client.acl", field, DEFAULT_TTL.toMillis());
         if (millis < 1) throw new IllegalArgumentException("client.acl." + field + " must be positive");
         return Duration.ofMillis(millis);
     }
 
     private static Map<TokenKind, Path> tokenFiles(JsonNode tokens) {
-        if (tokens == null || tokens.isNull()) return Map.of();
+        if (tokens == null) return Map.of();
         if (!tokens.isObject()) throw new IllegalArgumentException("client.acl.tokens must be an object");
         JsonSettings.rejectUnknown(tokens, "client.acl.tokens", TOKEN_FILES.keySet().toArray(String[]::new));
         Map<TokenKind, Path> files = new EnumMap<>(TokenKind.class);
