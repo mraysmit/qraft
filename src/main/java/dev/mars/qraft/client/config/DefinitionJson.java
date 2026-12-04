@@ -79,7 +79,7 @@ public final class DefinitionJson {
         rejectUnknown(body, "service registration", "id", "name", "address", "port", "tags", "metadata", "checks");
         String name = requiredText(body, "name");
         ServiceDefinition service = new ServiceDefinition(optionalText(body, "id", name), name,
-                optionalText(body, "address", clientAddress), requiredInt(body, "port"),
+                optionalText(body, "address", clientAddress), requiredInt(body, "", "port"),
                 stringList(body.get("tags"), "tags"), stringMap(body.get("metadata")), true);
         return new Registration(service, parseChecks(body.get("checks"), service, "checks"));
     }
@@ -145,8 +145,8 @@ public final class DefinitionJson {
     private static HealthCheckDefinition parseCheck(JsonNode check, String id, String serviceId, String serviceAddress,
                                                     int servicePort, String location) {
         String type = requiredText(check, "type");
-        boolean required = optionalBoolean(check, "required", true);
-        Duration deregisterAfter = Duration.ofMillis(optionalLong(check, "deregisterAfterMs", 0));
+        boolean required = optionalBoolean(check, "", "required", true);
+        Duration deregisterAfter = Duration.ofMillis(optionalLong(check, "", "deregisterAfterMs", 0));
         return switch (type) {
             case "http" -> {
                 rejectUnknown(check, location, "id", "type", "required", "url",
@@ -160,14 +160,14 @@ public final class DefinitionJson {
                         "intervalMs", "timeoutMs", "ttlMs", "deregisterAfterMs", "warnAfterMs");
                 CheckTiming timing = CheckTiming.parse(check);
                 yield new TcpCheck(serviceId, id, optionalText(check, "address", serviceAddress),
-                        optionalInt(check, "port", servicePort),
+                        optionalInt(check, "", "port", servicePort),
                         timing.interval(), timing.timeout(), timing.ttl(), required, deregisterAfter,
-                        Duration.ofMillis(optionalLong(check, "warnAfterMs", 0)));
+                        Duration.ofMillis(optionalLong(check, "", "warnAfterMs", 0)));
             }
             case "ttl" -> {
                 rejectUnknown(check, location, "id", "type", "required", "ttlMs", "deregisterAfterMs");
                 if (!check.has("ttlMs")) throw new IllegalArgumentException("ttlMs is required for a ttl check");
-                yield new TtlCheck(serviceId, id, Duration.ofMillis(optionalLong(check, "ttlMs", 0)), required,
+                yield new TtlCheck(serviceId, id, Duration.ofMillis(optionalLong(check, "", "ttlMs", 0)), required,
                         deregisterAfter);
             }
             default -> throw new IllegalArgumentException("Unsupported health check type: " + type);
@@ -240,11 +240,11 @@ public final class DefinitionJson {
     /** Probe timing: interval defaults to 10s, timeout to min(2s, interval), and ttl to three intervals. */
     private record CheckTiming(Duration interval, Duration timeout, Duration ttl) {
         static CheckTiming parse(JsonNode check) {
-            long interval = optionalLong(check, "intervalMs", 10_000);
+            long interval = optionalLong(check, "", "intervalMs", 10_000);
             if (interval < 1) throw new IllegalArgumentException("intervalMs must be positive");
             if (interval > Long.MAX_VALUE / 3) throw new IllegalArgumentException("intervalMs is too large");
-            long timeout = optionalLong(check, "timeoutMs", Math.min(2_000, interval));
-            long ttl = optionalLong(check, "ttlMs", interval * 3);
+            long timeout = optionalLong(check, "", "timeoutMs", Math.min(2_000, interval));
+            long ttl = optionalLong(check, "", "ttlMs", interval * 3);
             return new CheckTiming(Duration.ofMillis(interval), Duration.ofMillis(timeout), Duration.ofMillis(ttl));
         }
     }
