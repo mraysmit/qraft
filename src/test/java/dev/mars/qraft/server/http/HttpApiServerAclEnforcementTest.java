@@ -47,6 +47,7 @@ import dev.mars.qraft.state.acl.AclToken;
 import dev.mars.qraft.state.catalog.ServiceHealth;
 import dev.mars.qraft.state.catalog.ServiceInstance;
 import dev.mars.qraft.testing.LogCapturesHelper;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -124,8 +125,7 @@ class HttpApiServerAclEnforcementTest {
         }
         ManualRaftClusterFixture.startAll(nodes.values().toArray(RaftNode[]::new));
         leader = cluster.elect(nodes.get("a"));
-        await(leader.submitCommand(new dev.mars.qraft.state.DistributedStateRaftCommand(
-                dev.mars.qraft.state.distributed.DistributedStateCommand.put("k", "v"))));
+        await(leader.submitCommand(RaftTestCommandsHelper.put("k", "v")));
     }
 
     @AfterEach
