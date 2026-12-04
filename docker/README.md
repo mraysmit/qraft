@@ -52,9 +52,9 @@ with `src/test/resources/docker-compose-build-image.yml`.
 The `.sh` scripts take the same arguments: `sh ./start.sh multinode`, `sh ./start-quick.sh cluster 5node`,
 `sh ./start-observability.sh`.
 
-The folders `config/three-node-acceptance/`, `config/five-node-acceptance/` and `config/client-acceptance/`
-belong to the Docker test suite. Its compose files in `src/test/resources` mount the three-node and client
-folders; `DockerDeploymentContractTest` checks all three. Do not change them for a hand-run cluster.
+The folders `config/three-node-acceptance/` and `config/client-acceptance/` belong to the Docker test suite,
+whose compose files in `src/test/resources` mount them; `DockerDeploymentContractTest` checks both, and that
+every folder under `config/` is mounted by some compose file. Do not change them for a hand-run cluster.
 
 Every server in these files listens inside its container on 8080 for HTTP and 9080 for Raft. Only the HTTP
 port, and the DNS port of the single server, is published to the host; Raft traffic stays on the Docker
@@ -98,15 +98,25 @@ confirmation, and the data cannot be recovered afterwards.
 
 Follow a cluster's logs with `docker compose -f compose/<file>.yml logs -f`.
 
-### Data volumes are shared between cluster types
+### Data volumes
 
-All compose files in `compose/` belong to one Compose project, named after that directory, and the
-three-server, five-server and network-test files name their volumes alike: `server1-data` to
-`server5-data`. A cluster type therefore starts with the Raft data the previous one left, including its
-membership. Run `start-quick ... clean` between cluster types when you want a clean start, knowing that it
-deletes that data.
+Each compose file in `compose/` names its own Compose project, `qraft-` and the file's name without
+`docker-compose-`: `qraft-cluster`, `qraft-5node`, `qraft-network-test`, `qraft-single-server`,
+`qraft-observability` and `qraft-observability-cluster`. Docker names a volume after its project, so each
+cluster type keeps its own data, such as `qraft-cluster_server1-data`, and `start-quick ... status` lists them.
+A project given with `-p` or `COMPOSE_PROJECT_NAME` takes precedence over the file's name, as the Docker test
+suite gives its own.
 
-The single-server cluster and the observability cluster mount no data volume. Their servers keep their data
+Before 2026-12-04 every file here fell into one project, `compose`, and the three-server, five-server and
+network-test clusters shared the volumes `compose_server1-data` to `compose_server5-data`. A cluster started
+then keeps its data in those volumes, which the scripts no longer use or remove. List them with
+`docker volume ls --filter name=compose_` and remove them by hand once their data is no longer needed.
+
+Every server and client waits up to 40 seconds after `docker stop` or `docker compose down` before Docker kills
+it (`stop_grace_period`), so it can take its whole shutdown timeout, 30 seconds by default. Docker's own default is
+10 seconds.
+
+The single-server cluster and the observability cluster mount no data volume.Their servers keep their data
 in the container, and `docker compose down` removes it with the container.
 
 ## Endpoints
@@ -204,8 +214,8 @@ docker run --rm --network container:qraft-server1 --cap-add NET_ADMIN nicolaka/n
 ```
 
 To cut a server off, disconnect it from the cluster's network and connect it again:
-`docker network disconnect compose_raft-cluster qraft-server1`, then `docker network connect compose_raft-cluster
-qraft-server1`.
+`docker network disconnect qraft-network-test_raft-cluster qraft-server1`, then
+`docker network connect qraft-network-test_raft-cluster qraft-server1`.
 
 ## ACL and TLS clusters
 
