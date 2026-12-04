@@ -16,7 +16,6 @@
 
 package dev.mars.qraft.raft;
 
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 
 import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
@@ -34,6 +33,7 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -982,8 +982,8 @@ class GrpcRaftServerTest {
         // A real encoded command about 1 MB long, well inside the transport's message limit. The term is
         // beyond any the single-member node can reach by electing itself. It follows the bootstrap
         // configuration at index 1 in term 0, as a real leader's entry would.
-        byte[] command = new ProtobufRaftCommandCodec().serialize(new DistributedStateRaftCommand(
-                dev.mars.qraft.state.distributed.DistributedStateCommand.put("large", "X".repeat(1024 * 1024))));
+        byte[] command = new ProtobufRaftCommandCodec()
+                .serialize(RaftTestCommandsHelper.put("large", "X".repeat(1024 * 1024)));
         dev.mars.qraft.raft.grpc.LogEntry entry = dev.mars.qraft.raft.grpc.LogEntry.newBuilder()
                 .setTerm(100)
                 .setIndex(2)
