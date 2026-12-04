@@ -124,12 +124,28 @@ public enum IntentionalErrorFixture {
 
     /** A best-effort hook is deliberately left incomplete past its test's shutdown deadline. */
     BEST_EFFORT_SHUTDOWN_HOOK_TIMEOUT("dev.mars.qraft.server.lifecycle.ShutdownCoordinator", Level.ERROR,
-            "Best-effort shutdown hook 'slow' timed out after 50 ms"),
+            "Best-effort shutdown hook 'slow' timed out at the end of the 50 ms the drain may take"),
 
     /** A critical hook is deliberately left incomplete, producing its hook and overall-shutdown errors. */
     CRITICAL_SHUTDOWN_HOOK_TIMEOUT("dev.mars.qraft.server.lifecycle.ShutdownCoordinator", Level.ERROR,
-            "(?:Critical shutdown hook 'node-stop' timed out after 50 ms"
+            "(?:Critical shutdown hook 'node-stop' timed out at the end of the 50 ms the shutdown may take"
                     + "|Shutdown failed before resources could be closed safely: null)"),
+
+    /**
+     * A best-effort hook is left incomplete until it has spent the whole shutdown timeout, so the critical hook after
+     * it has no time left, producing both timeouts and the overall-shutdown error (defects before release, item 2).
+     */
+    SHUTDOWN_TIMEOUT_SPENT("dev.mars.qraft.server.lifecycle.ShutdownCoordinator", Level.ERROR,
+            "(?:Best-effort shutdown hook 'slow-service' timed out at the end of the 300 ms the shutdown may take"
+                    + "|Critical shutdown hook 'node-stop' timed out: the 300 ms the shutdown may take were spent "
+                    + "before it ran"
+                    + "|Shutdown failed before resources could be closed safely: null)"),
+
+    /** A drain hook is left incomplete until it has spent the whole drain timeout, leaving the next none. */
+    DRAIN_TIMEOUT_SPENT("dev.mars.qraft.server.lifecycle.ShutdownCoordinator", Level.ERROR,
+            "(?:Best-effort shutdown hook 'first-drain' timed out at the end of the 300 ms the drain may take"
+                    + "|Best-effort shutdown hook 'second-drain' timed out: the 300 ms the drain may take were spent "
+                    + "before it ran)"),
 
     /** Recovery refuses legacy Raft state that has no recorded cluster configuration. */
     RAFT_STATE_WITHOUT_CONFIGURATION("dev.mars.qraft.raft.RaftNode", Level.ERROR,
