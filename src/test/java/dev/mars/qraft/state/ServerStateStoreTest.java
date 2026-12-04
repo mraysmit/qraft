@@ -20,7 +20,6 @@ import dev.mars.qraft.raft.RaftCommandResult;
 import dev.mars.qraft.state.catalog.ServiceKey;
 import dev.mars.qraft.common.Node;
 import dev.mars.qraft.common.NodeStatus;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.state.catalog.ServiceHealth;
 import dev.mars.qraft.state.catalog.ServiceInstance;
 import org.junit.jupiter.api.Test;
@@ -79,13 +78,7 @@ class ServerStateStoreTest {
         assertInstanceOf(RaftCommandResult.NotFound.class, store.apply(NodeCommand.updateStatus(
                 "missing", NodeStatus.HEALTHY, NodeStatus.HEALTHY)));
 
-        store.apply(command(DistributedStateCommand.put("feature", "enabled")));
-        assertEquals("enabled", store.getMetadata("feature"));
-        assertEquals("enabled", store.findMetadata("feature").orElseThrow());
-        assertInstanceOf(RaftCommandResult.Success.class, store.apply(command(DistributedStateCommand.delete("feature"))));
-        assertInstanceOf(RaftCommandResult.NotFound.class, store.apply(command(DistributedStateCommand.delete("feature"))));
-
-        store.setLastAppliedIndex(21);
+store.setLastAppliedIndex(21);
         byte[] snapshot = store.takeSnapshot();
         assertInstanceOf(RaftCommandResult.Success.class, store.apply(NodeCommand.deregister("client-1")));
         assertInstanceOf(RaftCommandResult.NotFound.class, store.apply(NodeCommand.deregister("client-1")));
@@ -100,8 +93,8 @@ class ServerStateStoreTest {
         assertEquals(1, store.getNodes().size());
 
         store.reset();
-        assertEquals("3.0", store.getMetadata("version"));
         assertEquals(0, store.getLastAppliedIndex());
+        assertTrue(store.getNodes().isEmpty());
     }
 
     @Test
@@ -154,12 +147,7 @@ class ServerStateStoreTest {
 
         store.restoreSnapshot(legacySnapshot);
 
-        assertEquals("enabled", store.getMetadata("feature"));
-        assertEquals(17, store.getLastAppliedIndex());
+        assertEquals(17, store.getLastAppliedIndex(), "the retired metadata map it holds is read past");
         assertTrue(store.getServiceCatalog().instances().isEmpty());
-    }
-
-    private static DistributedStateRaftCommand command(DistributedStateCommand command) {
-        return new DistributedStateRaftCommand(command);
     }
 }
