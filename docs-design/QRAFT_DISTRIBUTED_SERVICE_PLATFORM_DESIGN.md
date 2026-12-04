@@ -1,7 +1,7 @@
 # Qraft Distributed Service Platform Design
 
 **Status:** Draft  
-**Last updated:** 2026-11-22
+**Last updated:** 2026-12-04
 
 This document is Qraft's design: what Qraft is and why, the contracts its parts keep,
 and the rules that decide its behaviour. Reference detail lives elsewhere:
@@ -143,7 +143,6 @@ each its own package tree under `dev.mars.qraft`:
 | | `state.session` | Sessions and their commands. |
 | | `state.tenancy` | Tenants, namespaces and `ScopedWrite`, the wrapper that checks a write's scope at its place in the log. |
 | | `state.acl` | Tokens, policies, roles, auth methods and binding rules. |
-| | `state.distributed` | The older distributed metadata map and its legacy codec. |
 | Common | `common` | `Node`, `NodeStatus`, `ServiceDefinition`, `QraftVersion`. |
 | | `common.acl` | The ACL rule model, identities and the shared authorizer, `AclAuthorizer`. |
 | | `common.async` | `RaftStateLoop`, `BlockingTaskExecutor`, `CallerContext`. |
@@ -588,10 +587,11 @@ Key/value entries follow Consul's KV store:
   Consul's `KeyWritePrefix` decides it. There is no `list` access.
 - `qraft kv get`, `put` and `delete` drive it from the command line, with Consul's
   messages.
-- The older replicated metadata map is separate from `/v1/kv`. The gRPC
-  `DistributedStateService` that served it is retired, so nothing outside the state
-  machine reads or writes it; stored log entries and snapshots that hold it still
-  decode.
+- The older replicated metadata map, separate from `/v1/kv`, is retired with the gRPC
+  `DistributedStateService` that served it. A stored log entry that writes it, in its
+  protobuf or its older JSON form, still decodes, to `RetiredMetadataCommand`, and is
+  applied as a no-op; a stored snapshot that holds it restores, and the map is read
+  past. The state keeps no map, and a snapshot holds none.
 
 ### 5.6 Sessions and locks
 
@@ -1807,8 +1807,12 @@ the dispatching or shutdown thread.
 
 `server.lifecycle.ShutdownCoordinator` runs a server's shutdown once; a repeated call
 returns the same completion. Its states are `RUNNING`, `DRAINING`, `SHUTTING_DOWN`,
-`STOPPED` and `FAILED`, and it runs four phases in order, each hook bounded by its own
-deadline:
+`STOPPED` and `FAILED`, and it runs four phases in order. `server.shutdown.timeoutMs`
+bounds the whole stop, the drain included, and `server.shutdown.drainTimeoutMs` bounds the
+drain within it, both counted from the moment the shutdown begins: each hook may take what
+the hooks before it left, and a hook that starts with nothing left times out at once unless
+it has already finished. A supervisor can then set its kill timeout above one number, as
+Kubernetes' `terminationGracePeriodSeconds` covers the whole stop:
 
 | Phase | Deadline | What runs |
 |---|---|---|
