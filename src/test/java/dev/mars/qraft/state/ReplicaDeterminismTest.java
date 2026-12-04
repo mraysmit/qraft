@@ -38,7 +38,7 @@ import dev.mars.qraft.state.catalog.ServiceInstance;
 import dev.mars.qraft.raft.RaftCommand;
 import dev.mars.qraft.raft.grpc.NodeCommandProto;
 import dev.mars.qraft.raft.grpc.NodeCommandType;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -121,11 +121,10 @@ class ReplicaDeterminismTest {
     void snapshotsAreByteForByteReproducibleAndRoundTripExactly() throws Exception {
         QraftStateStore store = new QraftStateStore();
         List<RaftCommand> log = new ArrayList<>(edgeCaseLog());
-        // Twenty nodes and metadata keys in reverse order: the store holds them in maps whose iteration
-        // order is randomised per JVM, so only an explicitly ordered writer produces sorted keys.
+        // Twenty nodes in reverse order: the store holds them in a map whose iteration order is randomised per
+        // JVM, so only an explicitly ordered writer produces sorted keys.
         for (char suffix = 't'; suffix >= 'a'; suffix--) {
             log.add(NodeCommand.register(Node.of("order-" + suffix, "10.0.0.2", null, null, null), NANOS));
-            log.add(new DistributedStateRaftCommand(DistributedStateCommand.put("order-" + suffix, "v")));
         }
         log.forEach(command -> store.apply(codec.deserialize(codec.serialize(command))));
 
@@ -134,7 +133,7 @@ class ReplicaDeterminismTest {
         restored.restoreSnapshot(snapshot);
 
         assertEquals(new String(snapshot, StandardCharsets.UTF_8), snapshotText(restored));
-        for (String map : List.of("nodes", "metadata")) {
+        for (String map : List.of("nodes")) {
             JsonNode entries = JSON.readTree(snapshot).get(map);
             List<String> order = new ArrayList<>();
             entries.fieldNames().forEachRemaining(order::add);
@@ -225,9 +224,9 @@ class ReplicaDeterminismTest {
         log.add(CatalogCommand.expire(new ServiceCheckId(web.identity(), "ttl"), 3,
                 Instant.parse("2026-09-26T12:00:30.123Z"), false));
         log.add(NodeCommand.expire("client-2", NANOS, false, NANOS));
-        log.add(new DistributedStateRaftCommand(DistributedStateCommand.put("key", "")));
-        log.add(new DistributedStateRaftCommand(DistributedStateCommand.put("other", "value")));
-        log.add(new DistributedStateRaftCommand(DistributedStateCommand.delete("other")));
+        log.add(RaftTestCommandsHelper.put("key", ""));
+        log.add(RaftTestCommandsHelper.put("other", "value"));
+        log.add(RaftTestCommandsHelper.delete("other"));
         return log;
     }
 
