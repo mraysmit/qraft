@@ -16,7 +16,12 @@
 
 package dev.mars.qraft.server.lifecycle;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import dev.mars.qraft.common.async.RaftStateLoop;
+import dev.mars.qraft.testing.LogCapturesHelper;
 import dev.mars.qraft.testing.fault.InjectedFaultFixture;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import org.junit.jupiter.api.AfterEach;
@@ -24,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +41,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static dev.mars.qraft.testing.fault.IntentionalErrorFixture.BEST_EFFORT_SHUTDOWN_HOOK_TIMEOUT;
 import static dev.mars.qraft.testing.fault.IntentionalErrorFixture.CRITICAL_SHUTDOWN_HOOK_TIMEOUT;
+import static dev.mars.qraft.testing.fault.IntentionalErrorFixture.DRAIN_TIMEOUT_SPENT;
+import static dev.mars.qraft.testing.fault.IntentionalErrorFixture.SHUTDOWN_TIMEOUT_SPENT;
 import static dev.mars.qraft.testing.fault.IntentionalErrorFixture.SHUTDOWN_HOOK_FAILURE;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -49,7 +57,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-01-30
- * @version 1.1
+ * @version 1.2
  */
 @DisplayName("ShutdownCoordinator Tests")
 class ShutdownCoordinatorTest {
@@ -311,6 +319,56 @@ class ShutdownCoordinatorTest {
             nodeStop.complete(null);
         }
 
+        /**
+         * The shutdown timeout bounds the whole stop, not each step (defects before release, item 2): the first hook
+         * spends it, so the critical hook after it has none left and times out at once, where a limit of its own would
+         * give it the full timeout again. The first hook's expiry cannot fire before the deadline, so the second is
+         * left exactly nothing.
+         */
+        @Test
+        @DisplayName("The shutdown timeout bounds the whole stop, so a hook after one that spent it has no time left")
+        void theShutdownTimeoutBoundsTheWholeStop() {
+            IntentionalErrorsHelper.expect(SHUTDOWN_TIMEOUT_SPENT, 3);
+            ShutdownCoordinator coordinator = new ShutdownCoordinator(stateLoop, 300, 300);
+            CompletableFuture<Void> serviceStop = new CompletableFuture<>();
+            CompletableFuture<Void> nodeStop = new CompletableFuture<>();
+            coordinator.onServiceStop("slow-service", () -> serviceStop);
+            coordinator.onCriticalServiceStop("node-stop", () -> nodeStop);
+
+            List<String> messages = captureShutdownErrors(() -> {
+                ExecutionException failure = assertThrows(ExecutionException.class,
+                        () -> coordinator.shutdown().get(10, TimeUnit.SECONDS));
+                assertInstanceOf(TimeoutException.class, failure.getCause());
+            });
+
+            assertEquals(ShutdownCoordinator.State.FAILED, coordinator.getState());
+            assertTrue(messages.contains("Critical shutdown hook 'node-stop' timed out: the 300 ms the shutdown may "
+                    + "take were spent before it ran"), messages.toString());
+            serviceStop.complete(null);
+            nodeStop.complete(null);
+        }
+
+        /** The drain timeout bounds the whole drain phase in the same way (defects before release, item 2). */
+        @Test
+        @DisplayName("The drain timeout bounds the whole drain phase")
+        void theDrainTimeoutBoundsTheWholeDrainPhase() throws Exception {
+            IntentionalErrorsHelper.expect(DRAIN_TIMEOUT_SPENT, 2);
+            ShutdownCoordinator coordinator = new ShutdownCoordinator(stateLoop, 300, 60_000);
+            CompletableFuture<Void> firstDrain = new CompletableFuture<>();
+            CompletableFuture<Void> secondDrain = new CompletableFuture<>();
+            coordinator.onDrain("first-drain", () -> firstDrain);
+            coordinator.onDrain("second-drain", () -> secondDrain);
+
+            List<String> messages = captureShutdownErrors(() ->
+                    assertDoesNotThrow(() -> coordinator.shutdown().get(10, TimeUnit.SECONDS)));
+
+            assertEquals(ShutdownCoordinator.State.STOPPED, coordinator.getState());
+            assertTrue(messages.contains("Best-effort shutdown hook 'second-drain' timed out: the 300 ms the drain "
+                    + "may take were spent before it ran"), messages.toString());
+            firstDrain.complete(null);
+            secondDrain.complete(null);
+        }
+
         @Test
         @DisplayName("A synchronously throwing critical hook must become the shared shutdown failure")
         void synchronousCriticalHookFailureIsReportedAsynchronously() {
@@ -347,4 +405,18 @@ class ShutdownCoordinatorTest {
         }
     }
 
+    /** The ERROR messages the coordinator logs while {@code body} runs, as formatted. */
+    private static List<String> captureShutdownErrors(Runnable body) {
+        Logger logger = (Logger) LoggerFactory.getLogger(ShutdownCoordinator.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            body.run();
+        } finally {
+            logger.detachAppender(appender);
+        }
+        return LogCapturesHelper.snapshot(appender).stream().filter(event -> event.getLevel() == Level.ERROR)
+                .map(ILoggingEvent::getFormattedMessage).toList();
+    }
 }
