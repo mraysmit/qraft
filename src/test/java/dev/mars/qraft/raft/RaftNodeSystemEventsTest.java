@@ -22,13 +22,12 @@ import dev.mars.qraft.common.events.EventEnvelope;
 import dev.mars.qraft.common.events.EventFilter;
 import dev.mars.qraft.common.events.EventJournal;
 import dev.mars.qraft.common.events.EventSeverity;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.fault.InjectedFaultFixture;
 import dev.mars.qraft.testing.fault.IntentionalErrorFixture;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -179,7 +178,7 @@ class RaftNodeSystemEventsTest {
     }
 
     private static RaftCommand put(String key) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, "v"));
+        return RaftTestCommandsHelper.put(key, "v");
     }
 
     private static void awaitTrue(BooleanSupplier condition, String description) throws InterruptedException {
@@ -195,8 +194,7 @@ class RaftNodeSystemEventsTest {
 
         @Override
         public RaftCommandResult<?> apply(RaftCommand command) {
-            if (command instanceof DistributedStateRaftCommand(DistributedStateCommand delegate)
-                    && POISON.equals(delegate.key())) {
+            if (RaftTestCommandsHelper.written(command).filter(put -> POISON.equals(put.key())).isPresent()) {
                 throw new IllegalStateException("cannot apply the poison command", new InjectedFaultFixture(
                         IntentionalErrorFixture.RAFT_STATE_MACHINE_APPLY_FAILURE, "cannot apply the poison command"));
             }
