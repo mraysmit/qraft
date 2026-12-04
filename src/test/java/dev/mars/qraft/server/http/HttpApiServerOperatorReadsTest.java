@@ -30,12 +30,11 @@ import dev.mars.qraft.raft.RaftNode;
 import dev.mars.qraft.raft.RaftNodeMode;
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.qraft.server.ui.AdminUiConfig;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.fault.IntentionalErrorFixture;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,11 +60,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Tests the operator reads the administrative interface's Operate views take (UI-3 task list, Phase 1):
  * {@code GET /v1/operator/raft/members}, the leader's view of each server's progress and the quorum, or a follower's
- * labelled partial view; and {@code GET /v1/operator/raft/storage}, the storage and snapshot state.
+ * labelled partial view; and {@code GET /v1/operator/raft/storage}, the storage and snapshot state. With them, the read
+ * options that every read answering from the server asked takes and refuses.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-11-14
- * @version 1.0
+ * @version 1.1
  */
 class HttpApiServerOperatorReadsTest {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -208,6 +208,32 @@ class HttpApiServerOperatorReadsTest {
         assertEquals(400, get(open, "/v1/operator/raft/storage?x=1", Map.of()).statusCode());
     }
 
+    /**
+     * The reads that answer from the server asked and never wait take {@code stale}, which asks no more than that, and
+     * refuse {@code consistent}, {@code index} and {@code wait}, which they would otherwise accept and not apply
+     * (defects before release, item 1).
+     */
+    @Test
+    void theReadsThatApplyNoReadOptionTakeStaleAndRefuseTheOthers() throws Exception {
+        RaftNode leader = startCluster();
+        HttpApiServer onLeader = serve(leader, "a", AclHttpSettings.disabled());
+
+        for (String path : List.of("/raft/status", "/v1/operator/raft/configuration", "/v1/operator/autopilot/health",
+                "/v1/operator/raft/members", "/v1/operator/raft/storage", "/v1/operator/configuration",
+                "/v1/internal/ui/audit")) {
+            HttpResponse<String> stale = get(onLeader, path + "?stale", Map.of());
+            assertFalse(stale.statusCode() == 400, path + "?stale is taken: " + stale.body());
+            for (String option : List.of("consistent", "index=1", "wait=1s")) {
+                HttpResponse<String> refused = get(onLeader, path + "?" + option, Map.of());
+                assertEquals(400, refused.statusCode(), path + "?" + option + " " + refused.body());
+                JsonNode error = JSON.readTree(refused.body());
+                assertEquals("invalid_query", error.path("code").asText(), path + "?" + option);
+                assertEquals("Unsupported query parameter: " + option.split("=")[0], error.path("message").asText(),
+                        path + "?" + option);
+            }
+        }
+    }
+
     // ---- Storage ----
 
     @Test
@@ -314,7 +340,7 @@ class HttpApiServerOperatorReadsTest {
     }
 
     private static void submit(RaftNode leader, String key) throws Exception {
-        assertTrue(leader.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put(key, "v")))
+        assertTrue(leader.submitCommand(RaftTestCommandsHelper.put(key, "v"))
                 .get(10, TimeUnit.SECONDS) instanceof RaftCommandResult.Success<?>);
     }
 
