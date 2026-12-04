@@ -131,10 +131,10 @@ public final class ClientConfiguration {
         rejectUnknown(root, "root", "version", "client", "servers", "catalog", "logging");
         JsonSettings.requireFormatVersion(root);
 
-        JsonNode client = requiredObject(root, "client");
-        JsonNode servers = requiredObject(root, "servers");
-        JsonNode catalog = optionalObject(root, "catalog");
-        JsonNode logging = optionalObject(root, "logging");
+        JsonNode client = requiredObject(root, "", "client");
+        JsonNode servers = requiredObject(root, "", "servers");
+        JsonNode catalog = optionalObject(root, "", "catalog");
+        JsonNode logging = optionalObject(root, "", "logging");
         rejectUnknown(client, "client", "nodeName", "dataDirectory", "address", "bindAddress", "httpPort",
                 "heartbeatIntervalMs", "shutdownTimeoutMs", "datacenter", "region", "acl", "tls", "dns");
         rejectUnknown(servers, "servers", "urls", "requestTimeoutMs");
@@ -153,25 +153,25 @@ public final class ClientConfiguration {
                 .acl(ClientAclSettings.parse(client.get("acl")))
                 .tls(TlsSettings.parse(client.get("tls"), "client.tls").orElse(null))
                 .serviceTokenFiles(serviceTokenFiles)
-                .nodeName(optionalText(client, "nodeName", null))
-                .dataDirectory(dataDirectory(requiredText(client, "dataDirectory")))
-                .address(optionalText(client, "address", localAddress()))
-                .clientPort(optionalInt(client, "httpPort", 8080))
+                .nodeName(setting(client, "client", "nodeName", null))
+                .dataDirectory(dataDirectory(requiredSetting(client, "client", "dataDirectory")))
+                .address(client.has("address") ? setting(client, "client", "address", null) : localAddress())
+                .clientPort(optionalInt(client, "client", "httpPort", 8080))
                 .bindAddress(bind)
-                .heartbeatInterval(optionalLong(client, "heartbeatIntervalMs", 30_000))
-                .shutdownTimeoutMs(optionalLong(client, "shutdownTimeoutMs", 30_000))
-                .datacenter(optionalText(client, "datacenter", "default"))
-                .region(optionalText(client, "region", "default"))
+                .heartbeatInterval(optionalLong(client, "client", "heartbeatIntervalMs", 30_000))
+                .shutdownTimeoutMs(optionalLong(client, "client", "shutdownTimeoutMs", 30_000))
+                .datacenter(setting(client, "client", "datacenter", "default"))
+                .region(setting(client, "client", "region", "default"))
                 .serverUrls(parseServerUrls(servers.get("urls")))
-                .requestTimeoutMs(optionalInt(servers, "requestTimeoutMs", 5_000))
-                .tenant(optionalText(catalog, "tenant", "default"))
-                .namespace(optionalText(catalog, "namespace", "default"))
-                .registrationRetryMinMs(optionalLong(catalog, "registrationRetryMinMs", 250))
-                .registrationRetryMaxMs(optionalLong(catalog, "registrationRetryMaxMs", 30_000))
-                .contactFreshnessMs(optionalLong(catalog, "contactFreshnessMs", 90_000))
+                .requestTimeoutMs(optionalInt(servers, "servers", "requestTimeoutMs", 5_000))
+                .tenant(setting(catalog, "catalog", "tenant", "default"))
+                .namespace(setting(catalog, "catalog", "namespace", "default"))
+                .registrationRetryMinMs(optionalLong(catalog, "catalog", "registrationRetryMinMs", 250))
+                .registrationRetryMaxMs(optionalLong(catalog, "catalog", "registrationRetryMaxMs", 30_000))
+                .contactFreshnessMs(optionalLong(catalog, "catalog", "contactFreshnessMs", 90_000))
                 .services(services)
                 .healthChecks(healthChecks)
-                .loggingDirectory(optionalText(logging, "directory", "./logs"))
+                .loggingDirectory(setting(logging, "logging", "directory", "./logs"))
                 .build();
     }
 
@@ -226,29 +226,61 @@ public final class ClientConfiguration {
         return List.copyOf(unique);
     }
 
-    /** The file's services; their checks go to {@code checks}, and a service's own {@code tokenFile} to {@code tokens}. */
+    /**
+     * The file's services; their checks go to {@code checks}, and a service's own {@code tokenFile} to {@code tokens}.
+     * A service's definition is Consul's, which the local API shares, so a refusal in one is named by its place in
+     * the list, such as {@code catalog.services[1]: port must be an integer} (defects before release, item 3).
+     */
     private static List<ServiceDefinition> parseServices(JsonNode services, List<HealthCheckDefinition> checks,
                                                          Map<String, Path> tokens) {
-        if (services == null || services.isNull()) return List.of();
+        if (services == null) return List.of();
         if (!services.isArray()) throw new IllegalArgumentException("catalog.services must be an array");
         List<ServiceDefinition> definitions = new ArrayList<>();
         Set<String> ids = new LinkedHashSet<>();
-        for (JsonNode service : services) {
-            if (!service.isObject()) throw new IllegalArgumentException("Each catalog service must be an object");
-            rejectUnknown(service, "catalog.services[]", "id", "name", "address", "port",
-                    "tags", "metadata", "enabled", "checks", "tokenFile");
-            String id = requiredText(service, "id");
-            if (!ids.add(id)) throw new IllegalArgumentException("Duplicate catalog service id: " + id);
-            String tokenFile = optionalText(service, "tokenFile", null);
-            if (tokenFile != null) tokens.put(id, Path.of(tokenFile));
-            ServiceDefinition definition = new ServiceDefinition(id, requiredText(service, "name"),
-                    requiredText(service, "address"), requiredInt(service, "port"),
-                    stringList(service.get("tags"), "tags"), stringMap(service.get("metadata")),
-                    optionalBoolean(service, "enabled", true));
-            definitions.add(definition);
-            checks.addAll(DefinitionJson.parseChecks(service.get("checks"), definition, "catalog.services[].checks"));
+        for (int index = 0; index < services.size(); index++) {
+            String location = "catalog.services[" + index + "]";
+            JsonNode service = services.get(index);
+            if (!service.isObject()) throw new IllegalArgumentException(location + " must be an object");
+            try {
+                rejectUnknown(service, "catalog.services[]", "id", "name", "address", "port",
+                        "tags", "metadata", "enabled", "checks", "tokenFile");
+                String id = requiredText(service, "id");
+                if (!ids.add(id)) throw new IllegalArgumentException("Duplicate catalog service id: " + id);
+                String tokenFile = optionalText(service, "tokenFile", null);
+                if (tokenFile != null) tokens.put(id, Path.of(tokenFile));
+                ServiceDefinition definition = new ServiceDefinition(id, requiredText(service, "name"),
+                        requiredText(service, "address"), requiredInt(service, "", "port"),
+                        stringList(service.get("tags"), "tags"), stringMap(service.get("metadata")),
+                        optionalBoolean(service, "", "enabled", true));
+                definitions.add(definition);
+                checks.addAll(DefinitionJson.parseChecks(service.get("checks"), definition,
+                        "catalog.services[].checks"));
+            } catch (IllegalArgumentException invalid) {
+                throw new IllegalArgumentException(location + ": " + invalid.getMessage(), invalid);
+            }
         }
         return List.copyOf(definitions);
+    }
+
+    /**
+     * A text setting of the client at {@code location}: absent gives {@code fallback}; anything but a non-blank
+     * string, {@code null} included, is refused by its full key (defects before release, items 3 and 4).
+     */
+    private static String setting(JsonNode parent, String location, String field, String fallback) {
+        JsonNode value = parent.get(field);
+        if (value == null) return fallback;
+        if (!value.isTextual() || value.textValue().isBlank()) {
+            throw new IllegalArgumentException(JsonSettings.key(location, field) + " must be a non-blank string");
+        }
+        return value.textValue().trim();
+    }
+
+    private static String requiredSetting(JsonNode parent, String location, String field) {
+        String value = setting(parent, location, field, null);
+        if (value == null) {
+            throw new IllegalArgumentException(JsonSettings.key(location, field) + " must be a non-blank string");
+        }
+        return value;
     }
 
     /**
@@ -256,7 +288,7 @@ public final class ClientConfiguration {
      * when it is absent. A host name is refused rather than looked up, so the address never depends on DNS.
      */
     private static InetAddress bindAddress(JsonNode value) {
-        if (value == null || value.isNull()) return InetAddress.getLoopbackAddress();
+        if (value == null) return InetAddress.getLoopbackAddress();
         if (value.isTextual()) {
             try {
                 return InetAddress.ofLiteral(value.textValue().trim());
