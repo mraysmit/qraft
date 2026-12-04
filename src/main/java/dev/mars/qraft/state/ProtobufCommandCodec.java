@@ -23,7 +23,6 @@ import dev.mars.qraft.common.Node;
 
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.state.catalog.ServiceHealth;
 import dev.mars.qraft.state.catalog.HealthObservation;
 import dev.mars.qraft.state.catalog.ServiceCheckId;
@@ -52,7 +51,8 @@ import java.time.Instant;
  * <ul>
  *   <li>{@link NodeCodec} — {@link NodeCommand}, Node, NodeStatus</li>
  *   <li>{@link AclCodec} — {@link AclCommand}, with tokens, policies and roles</li>
- *   <li>Inline mapping — {@link DistributedStateRaftCommand} via SystemMetadata protobuf envelope</li>
+ *   <li>Inline mapping — {@link RetiredMetadataCommand}, a stored write to the retired metadata map, via the
+ *       SystemMetadata protobuf envelope it was stored in</li>
  * </ul>
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
@@ -84,8 +84,8 @@ public final class ProtobufCommandCodec {
                             .setNamespace(cmd.namespace()).setCommand(serialize(cmd.command()))).build();
             case NodeCommand cmd -> RaftCommandMessage.newBuilder()
                     .setNodeCommand(NodeCodec.toProto(cmd)).build();
-            case DistributedStateRaftCommand cmd -> RaftCommandMessage.newBuilder()
-                .setSystemMetadataCommand(toSystemMetadataProto(cmd.delegate())).build();
+            case RetiredMetadataCommand cmd -> RaftCommandMessage.newBuilder()
+                    .setSystemMetadataCommand(toSystemMetadataProto(cmd)).build();
             case CatalogCommand cmd -> RaftCommandMessage.newBuilder()
                     .setCatalogCommand(toCatalogProto(cmd)).build();
             case ConfigurationCommand cmd -> RaftCommandMessage.newBuilder()
@@ -150,26 +150,19 @@ public final class ProtobufCommandCodec {
                 + " server wrote it, so upgrade this server before it applies the entry");
     }
 
-    private static SystemMetadataCommandProto toSystemMetadataProto(DistributedStateCommand cmd) {
+    /** A stored write to the retired metadata map, encoded as it was stored. */
+    private static SystemMetadataCommandProto toSystemMetadataProto(RetiredMetadataCommand cmd) {
         var builder = SystemMetadataCommandProto.newBuilder().setKey(cmd.key());
-        return switch (cmd) {
-            case DistributedStateCommand.Put put -> builder
-                    .setType(SystemMetadataCommandType.SYSTEM_METADATA_CMD_SET)
-                    .setValue(put.value())
-                    .build();
-            case DistributedStateCommand.Delete ignored -> builder
-                    .setType(SystemMetadataCommandType.SYSTEM_METADATA_CMD_DELETE)
-                    .build();
-        };
+        return cmd.delete() ? builder.setType(SystemMetadataCommandType.SYSTEM_METADATA_CMD_DELETE).build()
+                : builder.setType(SystemMetadataCommandType.SYSTEM_METADATA_CMD_SET).setValue(cmd.value()).build();
     }
 
-    private static DistributedStateRaftCommand fromSystemMetadataProto(SystemMetadataCommandProto proto) {
-        DistributedStateCommand delegate = switch (proto.getType()) {
-            case SYSTEM_METADATA_CMD_SET -> DistributedStateCommand.put(proto.getKey(), proto.getValue());
-            case SYSTEM_METADATA_CMD_DELETE -> DistributedStateCommand.delete(proto.getKey());
+    private static RetiredMetadataCommand fromSystemMetadataProto(SystemMetadataCommandProto proto) {
+        return switch (proto.getType()) {
+            case SYSTEM_METADATA_CMD_SET -> new RetiredMetadataCommand(false, proto.getKey(), proto.getValue());
+            case SYSTEM_METADATA_CMD_DELETE -> new RetiredMetadataCommand(true, proto.getKey(), "");
             default -> throw new IllegalArgumentException("Unknown SystemMetadataCommandType: " + proto.getType());
         };
-        return new DistributedStateRaftCommand(delegate);
     }
 
     private static CatalogCommandProto toCatalogProto(CatalogCommand command) {
