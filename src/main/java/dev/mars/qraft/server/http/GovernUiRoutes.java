@@ -94,7 +94,8 @@ final class GovernUiRoutes {
 
     void audit(HttpExchange exchange) throws IOException {
         if (!CoordinationUiRoutes.routed(server, exchange, AUDIT)) return;
-        Map<String, String> query = CoordinationUiRoutes.query(server, exchange, AUDIT_PARAMETERS);
+        Map<String, String> query = CoordinationUiRoutes.query(server, exchange, HttpApiServer.STALE_ONLY,
+                AUDIT_PARAMETERS);
         if (query == null) return;
         AuditFilter filter;
         try {
