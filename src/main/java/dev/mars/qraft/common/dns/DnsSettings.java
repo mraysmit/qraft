@@ -49,7 +49,7 @@ public record DnsSettings(String host, int port, String domain, long ttlSeconds,
      */
     public static Optional<DnsSettings> parse(JsonNode dns, String location, String defaultHost,
                                               boolean allowTokenFile) {
-        if (dns == null || dns.isNull()) return Optional.empty();
+        if (dns == null) return Optional.empty();
         if (!dns.isObject()) throw new IllegalArgumentException(location + " must be an object");
         if (allowTokenFile) {
             JsonSettings.rejectUnknown(dns, location, "host", "port", "domain", "ttlSeconds", "onlyPassing",
@@ -58,7 +58,7 @@ public record DnsSettings(String host, int port, String domain, long ttlSeconds,
             JsonSettings.rejectUnknown(dns, location, "host", "port", "domain", "ttlSeconds", "onlyPassing");
         }
         if (!dns.has("port")) throw new IllegalArgumentException(location + ".port is required to serve DNS");
-        int port = setting(location + ".port", () -> JsonSettings.requiredInt(dns, "port"));
+        int port = JsonSettings.requiredInt(dns, location, "port");
         if (port < 0 || port > 65_535) {
             throw new IllegalArgumentException(location + ".port must be between 0 and 65535, got: " + port);
         }
@@ -70,12 +70,11 @@ public record DnsSettings(String host, int port, String domain, long ttlSeconds,
         } catch (IllegalArgumentException invalid) {
             throw new IllegalArgumentException(location + ".domain must be one or more DNS labels: " + domainText);
         }
-        long ttl = setting(location + ".ttlSeconds", () -> JsonSettings.optionalLong(dns, "ttlSeconds", 0));
+        long ttl = JsonSettings.optionalLong(dns, location, "ttlSeconds", 0);
         if (ttl < 0 || ttl > 0x7fff_ffffL) {
             throw new IllegalArgumentException(location + ".ttlSeconds must be between 0 and 2147483647, got: " + ttl);
         }
-        boolean onlyPassing = setting(location + ".onlyPassing",
-                () -> JsonSettings.optionalBoolean(dns, "onlyPassing", false));
+        boolean onlyPassing = JsonSettings.optionalBoolean(dns, location, "onlyPassing", false);
         Optional<Path> tokenFile = dns.has("tokenFile")
                 ? Optional.of(Path.of(text(dns, "tokenFile", location, null))) : Optional.empty();
         return Optional.of(new DnsSettings(host, port, domain, ttl, onlyPassing, tokenFile));
@@ -91,12 +90,4 @@ public record DnsSettings(String host, int port, String domain, long ttlSeconds,
         return value.textValue().strip();
     }
 
-    /** Names the whole location of a setting that {@link JsonSettings} refuses by its field alone. */
-    private static <T> T setting(String location, java.util.function.Supplier<T> read) {
-        try {
-            return read.get();
-        } catch (IllegalArgumentException invalid) {
-            throw new IllegalArgumentException(location + ": " + invalid.getMessage());
-        }
-    }
 }
