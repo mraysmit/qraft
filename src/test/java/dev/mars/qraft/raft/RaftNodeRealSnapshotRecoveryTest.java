@@ -20,10 +20,8 @@ import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.qraft.raft.storage.snapshot.FileSnapshotStore;
 import dev.mars.qraft.raft.storage.snapshot.SnapshotStoreCrashWriterFixture;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.raft.api.SnapshotStore;
 import dev.mars.qraft.testing.fault.IntentionalErrorFixture;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
@@ -31,6 +29,7 @@ import dev.mars.qraft.testing.fault.SubprocessOutputAuditHelper;
 import dev.mars.raftlog.storage.FileRaftStorage;
 import dev.mars.raftlog.storage.RaftStorage;
 import dev.mars.raftlog.storage.RaftStorageConfig;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -332,10 +331,10 @@ class RaftNodeRealSnapshotRecoveryTest {
         assertEquals(3, node.getCurrentTerm());
         assertEquals(expectedSnapshotIndex, node.getSnapshotLastIndex());
         assertEquals(5, node.getLastApplied());
-        assertEquals("one", state.getMetadata("key-1"));
-        assertEquals("two", state.getMetadata("key-2"));
-        assertEquals("three", state.getMetadata("key-3"));
-        assertEquals("four", state.getMetadata("key-4"));
+        assertEquals("one", RaftTestCommandsHelper.valueOf(state, "key-1"));
+        assertEquals("two", RaftTestCommandsHelper.valueOf(state, "key-2"));
+        assertEquals("three", RaftTestCommandsHelper.valueOf(state, "key-3"));
+        assertEquals("four", RaftTestCommandsHelper.valueOf(state, "key-4"));
     }
 
     /** The node on the storage directory, opened as the server opens it, and not yet started. */
@@ -437,8 +436,8 @@ class RaftNodeRealSnapshotRecoveryTest {
                 .build());
     }
 
-    private static DistributedStateRaftCommand put(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+    private static RaftCommand put(String key, String value) {
+        return RaftTestCommandsHelper.put(key, value);
     }
 
     private static RaftStorage.LogEntryData entry(
