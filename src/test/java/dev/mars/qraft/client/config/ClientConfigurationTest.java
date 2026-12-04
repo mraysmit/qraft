@@ -364,13 +364,13 @@ class ClientConfigurationTest {
                 () -> ClientConfiguration.fromJson("""
                 {"version":1,"client":{"nodeName":"a"},"servers":{"urls":["http://localhost:8080"]}}
                 """));
-        assertEquals("dataDirectory must be a non-blank string", missing.getMessage());
+        assertEquals("client.dataDirectory must be a non-blank string", missing.getMessage());
         IllegalArgumentException blank = assertThrows(IllegalArgumentException.class,
                 () -> ClientConfiguration.fromJson("""
                 {"version":1,"client":{"nodeName":"a","dataDirectory":"  "},
                  "servers":{"urls":["http://localhost:8080"]}}
                 """));
-        assertEquals("dataDirectory must be a non-blank string", blank.getMessage());
+        assertEquals("client.dataDirectory must be a non-blank string", blank.getMessage());
         IllegalArgumentException notAPath = assertThrows(IllegalArgumentException.class,
                 () -> ClientConfiguration.fromJson("""
                 {"version":1,"client":{"nodeName":"a","dataDirectory":"da\\u0000ta"},
