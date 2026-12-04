@@ -32,6 +32,7 @@ import dev.mars.qraft.state.acl.AclBuiltins;
 import dev.mars.qraft.state.acl.AclSecrets;
 import dev.mars.qraft.state.acl.AclToken;
 import dev.mars.qraft.testing.LogCapturesHelper;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -310,8 +311,7 @@ class HttpApiServerAclBootstrapTest {
         server = new HttpApiServer(0, nodes.get(name), stores.get(name), Clock.fixed(NOW, ZoneOffset.UTC),
                 AdminUiConfig.disabled(), null, HttpApiServer.DEFAULT_RAFT_TIMEOUT, null, acl);
         server.start().join();
-        await(leader.submitCommand(new dev.mars.qraft.state.DistributedStateRaftCommand(
-                dev.mars.qraft.state.distributed.DistributedStateCommand.put("k", "v"))));
+        await(leader.submitCommand(RaftTestCommandsHelper.put("k", "v")));
     }
 
     private HttpResponse<String> bootstrap(String body) throws Exception {
