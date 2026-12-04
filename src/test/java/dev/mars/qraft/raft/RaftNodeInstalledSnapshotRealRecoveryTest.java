@@ -28,14 +28,13 @@ import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.qraft.raft.storage.snapshot.FileSnapshotStore;
 import dev.mars.qraft.raft.storage.snapshot.InstalledSnapshotCrashWriterFixture;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.raft.api.SnapshotStore;
 import dev.mars.raftlog.storage.FileRaftStorage;
 import dev.mars.raftlog.storage.RaftStorage;
 import dev.mars.raftlog.storage.RaftStorageConfig;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -114,13 +113,13 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
         assertEquals(3, node.getCurrentTerm());
         assertEquals(0, node.getSnapshotLastIndex());
         assertEquals(5, node.getLastLogIndex());
-        assertNull(state.getMetadata("key-1"),
+        assertNull(RaftTestCommandsHelper.valueOf(state, "key-1"),
                 "nothing past the bootstrap entry is applied before a leader commits it");
         AppendEntriesResponse committed = await(node.handleAppendEntriesRequest(commitRecoveredEntry()));
         assertTrue(committed.getSuccess(), "the recovered log matches its leader's: " + committed);
         awaitApplied(5);
-        assertEquals("one", state.getMetadata("key-1"));
-        assertEquals("four", state.getMetadata("key-4"));
+        assertEquals("one", RaftTestCommandsHelper.valueOf(state, "key-1"));
+        assertEquals("four", RaftTestCommandsHelper.valueOf(state, "key-4"));
         assertFalse(Files.exists(temporary));
         assertFalse(Files.exists(directory.resolve("snapshot.dat")));
         org.junit.jupiter.api.Assertions.assertArrayEquals(unpublished,
@@ -161,13 +160,13 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
         assertEquals(4, recovered.snapshotLastIndex());
         assertEquals(4, recovered.lastLogIndex(), "no WAL entry of the replaced history is in the log");
         assertEquals(4, recovered.lastApplied());
-        assertEquals("three", state.getMetadata("key-3"));
-        assertNull(state.getMetadata("key-4"));
+        assertEquals("three", RaftTestCommandsHelper.valueOf(state, "key-3"));
+        assertNull(RaftTestCommandsHelper.valueOf(state, "key-4"));
 
         AppendEntriesResponse appended = await(node.handleAppendEntriesRequest(appendAfterBoundary()));
         assertTrue(appended.getSuccess(), appended.toString());
         awaitApplied(5);
-        assertEquals("after-recovery", state.getMetadata("key-5"));
+        assertEquals("after-recovery", RaftTestCommandsHelper.valueOf(state, "key-5"));
 
         await(node.stop());
         node = null;
@@ -198,7 +197,7 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
         await(node.start());
 
         assertEquals(4, await(node.status()).lastLogIndex());
-        assertEquals("leader-three", state.getMetadata("key-3"));
+        assertEquals("leader-three", RaftTestCommandsHelper.valueOf(state, "key-3"));
         await(node.stop());
         node = null;
         assertDurableState(4, 99, List.of());
@@ -264,8 +263,7 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
         await(node.start());
         assertEquals(0, node.getLastLogIndex(), "a server with no configuration does not bootstrap");
         QraftStateStore source = new QraftStateStore();
-        source.apply(new DistributedStateRaftCommand(
-                DistributedStateCommand.put("installed", "snapshot")));
+        source.apply(RaftTestCommandsHelper.put("installed", "snapshot"));
 
         InstallSnapshotResponse response = await(node.handleInstallSnapshot(
                 InstallSnapshotRequest.newBuilder()
@@ -277,7 +275,7 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
 
         assertTrue(response.getSuccess(), response.toString());
         assertEquals(6, node.getSnapshotLastIndex());
-        assertEquals("snapshot", state.getMetadata("installed"));
+        assertEquals("snapshot", RaftTestCommandsHelper.valueOf(state, "installed"));
         assertEquals(Optional.of(ManualRaftClusterFixture.configurationOf(members)), node.getConfiguration(),
                 "the installed snapshot brings the cluster configuration with it");
     }
@@ -320,23 +318,22 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
         assertEquals(4, node.getSnapshotLastIndex());
         assertEquals(4, node.getLastApplied(), "a restarted follower treats only its snapshot as committed");
         assertEquals(expectFourthEntry ? 5 : 4, node.getLastLogIndex());
-        assertEquals("one", state.getMetadata("key-1"));
-        assertEquals("two", state.getMetadata("key-2"));
-        assertEquals("three", state.getMetadata("key-3"));
-        assertNull(state.getMetadata("key-4"), "key-4 is not applied before its leader commits it");
+        assertEquals("one", RaftTestCommandsHelper.valueOf(state, "key-1"));
+        assertEquals("two", RaftTestCommandsHelper.valueOf(state, "key-2"));
+        assertEquals("three", RaftTestCommandsHelper.valueOf(state, "key-3"));
+        assertNull(RaftTestCommandsHelper.valueOf(state, "key-4"), "key-4 is not applied before its leader commits it");
         if (expectFourthEntry) {
             AppendEntriesResponse committed = await(node.handleAppendEntriesRequest(commitRecoveredEntry()));
             assertTrue(committed.getSuccess(), "the recovered entry matches its leader's: " + committed);
             awaitApplied(5);
-            assertEquals("four", state.getMetadata("key-4"));
+            assertEquals("four", RaftTestCommandsHelper.valueOf(state, "key-4"));
         }
         assertFalse(Files.exists(directory.resolve("snapshot.dat.tmp")));
     }
 
     private void saveConflictingSnapshot() throws Exception {
         QraftStateStore installed = new QraftStateStore();
-        installed.apply(new DistributedStateRaftCommand(
-                DistributedStateCommand.put("key-3", "leader-three")));
+        installed.apply(RaftTestCommandsHelper.put("key-3", "leader-three"));
         try (FileSnapshotStore snapshots = new FileSnapshotStore()) {
             snapshots.open(directory).get(10, TimeUnit.SECONDS);
             snapshots.saveAtomically(new SnapshotStore.SnapshotData(
@@ -499,8 +496,8 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
 
     private static RaftStorage.LogEntryData entry(
             long index, long term, String key, String value) {
-        DistributedStateRaftCommand command =
-                new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+        RaftCommand command =
+                RaftTestCommandsHelper.put(key, value);
         return new RaftStorage.LogEntryData(index, term, CODEC.serialize(command));
     }
 
