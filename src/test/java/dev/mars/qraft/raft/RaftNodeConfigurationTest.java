@@ -22,16 +22,15 @@ import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.InstallSnapshotRequest;
 import dev.mars.qraft.raft.grpc.LogEntry;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import dev.mars.qraft.testing.fault.InjectedFaultFixture;
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.raftlog.storage.FileRaftStorage;
 import dev.mars.raftlog.storage.RaftStorage.LogEntryData;
 import dev.mars.raftlog.storage.RaftStorageConfig;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -334,7 +333,7 @@ class RaftNodeConfigurationTest {
     }
 
     private static RaftCommand put(String key) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, "v"));
+        return RaftTestCommandsHelper.put(key, "v");
     }
 
     /** Real WAL and snapshot storage in this test's directory, opened afresh for each node that uses it. */
