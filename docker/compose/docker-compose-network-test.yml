@@ -2,6 +2,9 @@
 # The servers hold no capability to change their own network, and their image has no tc or iptables:
 # shape a server's traffic from a container in its network namespace, as docker/README.md shows.
 
+# Its own Compose project, so its volumes are its own (docker/README.md, "Data volumes").
+name: qraft-network-test
+
 services:
   server1:
     build:
@@ -10,6 +13,7 @@ services:
     container_name: qraft-server1
     hostname: server1
     command: ["server", "--config", "/etc/qraft/server.json"]
+    stop_grace_period: 40s
     ports:
       - "${PUBLISHED_PORT:-8081}:8080"
     networks:
@@ -32,6 +36,7 @@ services:
     container_name: qraft-server2
     hostname: server2
     command: ["server", "--config", "/etc/qraft/server.json"]
+    stop_grace_period: 40s
     ports:
       - "${PUBLISHED_PORT:-8082}:8080"
     networks:
@@ -54,6 +59,7 @@ services:
     container_name: qraft-server3
     hostname: server3
     command: ["server", "--config", "/etc/qraft/server.json"]
+    stop_grace_period: 40s
     ports:
       - "${PUBLISHED_PORT:-8083}:8080"
     networks:
@@ -76,6 +82,7 @@ services:
     container_name: qraft-server4
     hostname: server4
     command: ["server", "--config", "/etc/qraft/server.json"]
+    stop_grace_period: 40s
     ports:
       - "${PUBLISHED_PORT:-8084}:8080"
     networks:
@@ -98,6 +105,7 @@ services:
     container_name: qraft-server5
     hostname: server5
     command: ["server", "--config", "/etc/qraft/server.json"]
+    stop_grace_period: 40s
     ports:
       - "${PUBLISHED_PORT:-8085}:8080"
     networks:
