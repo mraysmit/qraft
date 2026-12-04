@@ -11,6 +11,9 @@
 #   - Server 3:  http://localhost:8083/health/ready
 #   - Prometheus:    http://localhost:9090
 
+# Its own Compose project, so its volumes are its own (docker/README.md, "Data volumes").
+name: qraft-observability-cluster
+
 services:
   # ==========================================================
   # OpenTelemetry Collector
@@ -150,6 +153,7 @@ services:
     container_name: qraft-server1
     hostname: server1
     command: ["server", "--config", "/etc/qraft/server.json"]
+    stop_grace_period: 40s
     volumes:
       - ../config/three-node-observability/server1.json:/etc/qraft/server.json:ro
     ports:
@@ -178,6 +182,7 @@ services:
     container_name: qraft-server2
     hostname: server2
     command: ["server", "--config", "/etc/qraft/server.json"]
+    stop_grace_period: 40s
     volumes:
       - ../config/three-node-observability/server2.json:/etc/qraft/server.json:ro
     ports:
@@ -208,6 +213,7 @@ services:
     container_name: qraft-server3
     hostname: server3
     command: ["server", "--config", "/etc/qraft/server.json"]
+    stop_grace_period: 40s
     volumes:
       - ../config/three-node-observability/server3.json:/etc/qraft/server.json:ro
     ports:
