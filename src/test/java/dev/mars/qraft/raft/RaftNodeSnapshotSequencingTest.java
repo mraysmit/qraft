@@ -20,16 +20,15 @@ import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.common.async.RaftStateLoop;
 import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.raft.api.SnapshotStore;
 import dev.mars.qraft.raft.api.SnapshotStore.PublicationOutcome;
 import dev.mars.qraft.raft.api.SnapshotStore.SnapshotPublicationException;
 import dev.mars.qraft.testing.fault.InjectedFaultFixture;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import dev.mars.raftlog.storage.RaftStorage;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -129,8 +128,8 @@ class RaftNodeSnapshotSequencingTest {
         assertEquals(1, published.lastIncludedTerm());
         QraftStateStore restored = new QraftStateStore();
         restored.restoreSnapshot(SnapshotEnvelope.unwrap(published.data()).stateMachineSnapshot());
-        assertEquals("captured", restored.getMetadata("before"));
-        assertNull(restored.getMetadata("after"));
+        assertEquals("captured", RaftTestCommandsHelper.valueOf(restored, "before"));
+        assertNull(RaftTestCommandsHelper.valueOf(restored, "after"));
         assertEquals(published.lastIncludedIndex(), restored.getLastAppliedIndex());
         assertEquals(List.of(4L), storage.logEntries().stream()
                 .map(RaftStorage.LogEntryData::index)
@@ -185,8 +184,8 @@ class RaftNodeSnapshotSequencingTest {
         assertEquals(1, published.lastIncludedTerm());
         QraftStateStore restored = new QraftStateStore();
         restored.restoreSnapshot(SnapshotEnvelope.unwrap(published.data()).stateMachineSnapshot());
-        assertEquals("captured", restored.getMetadata("before"));
-        assertEquals("included", restored.getMetadata("during"));
+        assertEquals("captured", RaftTestCommandsHelper.valueOf(restored, "before"));
+        assertEquals("included", RaftTestCommandsHelper.valueOf(restored, "during"));
         assertEquals(published.lastIncludedIndex(), restored.getLastAppliedIndex());
     }
 
@@ -302,8 +301,8 @@ class RaftNodeSnapshotSequencingTest {
         storage.assertAppendCount(3);
     }
 
-    private static DistributedStateRaftCommand put(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+    private static RaftCommand put(String key, String value) {
+        return RaftTestCommandsHelper.put(key, value);
     }
 
     private static InjectedFaultFixture snapshotFault(String message) {
