@@ -30,9 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-10-10
- * @version 1.0
+ * @version 1.1
  */
-class JsonSettingsTest {
+class JsonSettingsTest{
 
     @Test
     void aDocumentIsReadIntoItsRootObject() {
@@ -72,32 +72,46 @@ class JsonSettingsTest {
     void objectsAreRequiredOrDefaultToEmpty() {
         JsonNode parent = object("{\"raft\":{\"port\":9080},\"http\":null,\"io\":5}");
 
-        assertEquals(9080, JsonSettings.requiredObject(parent, "raft").path("port").intValue());
-        assertEquals("server must be an object", refusal(() -> JsonSettings.requiredObject(parent, "server")));
-        assertEquals("io must be an object", refusal(() -> JsonSettings.requiredObject(parent, "io")));
-        assertTrue(JsonSettings.optionalObject(parent, "telemetry").isEmpty(), "an absent object is an empty one");
-        assertTrue(JsonSettings.optionalObject(parent, "http").isEmpty(), "and so is a null");
-        assertEquals("io must be an object", refusal(() -> JsonSettings.optionalObject(parent, "io")));
+        assertEquals(9080, JsonSettings.requiredObject(parent, "server", "raft").path("port").intValue());
+        assertEquals("server must be an object", refusal(() -> JsonSettings.requiredObject(parent, "", "server")));
+        assertEquals("server.io must be an object",
+                refusal(() -> JsonSettings.requiredObject(parent, "server", "io")));
+        assertTrue(JsonSettings.optionalObject(parent, "server", "telemetry").isEmpty(),
+                "an absent object is an empty one");
+        assertEquals("server.http must be an object",
+                refusal(() -> JsonSettings.optionalObject(parent, "server", "http")), "a null is refused");
+        assertEquals("server.io must be an object",
+                refusal(() -> JsonSettings.optionalObject(parent, "server", "io")));
     }
 
     @Test
     void numbersAndBooleansAreReadStrictly() {
-        JsonNode parent = object("{\"port\":8080,\"big\":5000000000,\"text\":\"8080\",\"real\":1.5,\"on\":true}");
+        JsonNode parent = object("{\"port\":8080,\"big\":5000000000,\"text\":\"8080\",\"real\":1.5,\"on\":true,"
+                + "\"none\":null}");
 
-        assertEquals(8080, JsonSettings.requiredInt(parent, "port"));
-        assertEquals(8080, JsonSettings.optionalInt(parent, "port", 1));
-        assertEquals(1, JsonSettings.optionalInt(parent, "absent", 1));
-        assertEquals(5_000_000_000L, JsonSettings.optionalLong(parent, "big", 1));
-        assertEquals(7, JsonSettings.optionalLong(parent, "absent", 7));
-        assertTrue(JsonSettings.optionalBoolean(parent, "on", false));
-        assertFalse(JsonSettings.optionalBoolean(parent, "absent", false));
+        assertEquals(8080, JsonSettings.requiredInt(parent, "server.http", "port"));
+        assertEquals(8080, JsonSettings.optionalInt(parent, "server.http", "port", 1));
+        assertEquals(1, JsonSettings.optionalInt(parent, "server.http", "absent", 1));
+        assertEquals(5_000_000_000L, JsonSettings.optionalLong(parent, "server.http", "big", 1));
+        assertEquals(7, JsonSettings.optionalLong(parent, "server.http", "absent", 7));
+        assertTrue(JsonSettings.optionalBoolean(parent, "server.http", "on", false));
+        assertFalse(JsonSettings.optionalBoolean(parent, "server.http", "absent", false));
 
-        assertEquals("absent must be an integer", refusal(() -> JsonSettings.requiredInt(parent, "absent")));
-        assertEquals("text must be an integer", refusal(() -> JsonSettings.optionalInt(parent, "text", 1)));
-        assertEquals("big must be an integer", refusal(() -> JsonSettings.requiredInt(parent, "big")),
+        assertEquals("server.http.absent must be an integer",
+                refusal(() -> JsonSettings.requiredInt(parent, "server.http", "absent")));
+        assertEquals("server.http.text must be an integer",
+                refusal(() -> JsonSettings.optionalInt(parent, "server.http", "text", 1)));
+        assertEquals("server.http.big must be an integer",
+                refusal(() -> JsonSettings.requiredInt(parent, "server.http", "big")),
                 "a number too large for an int is not one");
-        assertEquals("real must be an integer", refusal(() -> JsonSettings.optionalLong(parent, "real", 1)));
-        assertEquals("text must be a boolean", refusal(() -> JsonSettings.optionalBoolean(parent, "text", true)));
+        assertEquals("server.http.real must be an integer",
+                refusal(() -> JsonSettings.optionalLong(parent, "server.http", "real", 1)));
+        assertEquals("server.http.text must be a boolean",
+                refusal(() -> JsonSettings.optionalBoolean(parent, "server.http", "text", true)));
+        assertEquals("none must be an integer", refusal(() -> JsonSettings.optionalInt(parent, "", "none", 1)),
+                "a null is refused, and a setting at the root is named alone");
+        assertEquals("none must be an integer", refusal(() -> JsonSettings.optionalLong(parent, "", "none", 1)));
+        assertEquals("none must be a boolean", refusal(() -> JsonSettings.optionalBoolean(parent, "", "none", true)));
     }
 
     @Test
