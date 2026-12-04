@@ -16,11 +16,13 @@
 
 package dev.mars.qraft.state;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.mars.qraft.raft.RaftCommand;
 import dev.mars.qraft.raft.api.CommandCodec;
 import com.google.protobuf.ByteString;
-import dev.mars.qraft.state.distributed.DistributedStateCommandCodec;
 
+import java.io.IOException;
 import java.util.Objects;
 
 /**
@@ -32,7 +34,7 @@ import java.util.Objects;
  */
 public class ProtobufRaftCommandCodec implements CommandCodec<RaftCommand> {
 
-    private final DistributedStateCommandCodec legacyDistributedStateCodec = new DistributedStateCommandCodec();
+    private static final ObjectMapper LEGACY_JSON = new ObjectMapper();
 
     @Override
     public byte[] serialize(RaftCommand command) {
@@ -42,11 +44,29 @@ public class ProtobufRaftCommandCodec implements CommandCodec<RaftCommand> {
     @Override
     public RaftCommand deserialize(byte[] bytes) {
         Objects.requireNonNull(bytes, "bytes");
-        // Releases before catalog replication encoded distributed-state WAL entries as JSON.
-        // Retaining this read path allows an existing server to recover those logs during upgrade.
+        // Releases before catalog replication encoded the metadata map's writes as JSON. Retaining this read path
+        // allows an existing server to recover those logs; the map is retired, so they are applied as no-ops.
         if (bytes.length > 0 && bytes[0] == '{') {
-            return new DistributedStateRaftCommand(legacyDistributedStateCodec.deserialize(bytes));
+            return legacyMetadataWrite(bytes);
         }
         return ProtobufCommandCodec.deserialize(ByteString.copyFrom(bytes));
+    }
+
+    /** A metadata map write in its older JSON form: {@code {"type":"PUT"|"DELETE","key":...,"value":...}}. */
+    private static RetiredMetadataCommand legacyMetadataWrite(byte[] bytes) {
+        JsonNode entry;
+        try {
+            entry = LEGACY_JSON.readTree(bytes);
+        } catch (IOException unreadable) {
+            throw new RuntimeException("Failed to deserialize distributed state command", unreadable);
+        }
+        String key = entry.path("key").asText(null);
+        if (key == null) throw new IllegalArgumentException("A stored metadata write names no key");
+        return switch (entry.path("type").asText("")) {
+            case "PUT" -> new RetiredMetadataCommand(false, key, entry.path("value").asText(""));
+            case "DELETE" -> new RetiredMetadataCommand(true, key, "");
+            default -> throw new IllegalArgumentException("Unknown distributed state command type: "
+                    + entry.path("type").asText(""));
+        };
     }
 }
