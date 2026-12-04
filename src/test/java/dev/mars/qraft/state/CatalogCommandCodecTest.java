@@ -20,8 +20,6 @@ import dev.mars.qraft.state.catalog.ServiceHealth;
 import dev.mars.qraft.state.catalog.HealthObservation;
 import dev.mars.qraft.state.catalog.ServiceCheckId;
 import dev.mars.qraft.state.catalog.ServiceInstance;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
-import dev.mars.qraft.state.distributed.DistributedStateCommandCodec;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -135,10 +133,14 @@ class CatalogCommandCodecTest {
 
     @Test
     void readsLegacyJsonDistributedStateEntries() {
-        byte[] legacy = new DistributedStateCommandCodec().serialize(DistributedStateCommand.put("key", "value"));
+        byte[] legacy = "{\"type\":\"PUT\",\"key\":\"key\",\"value\":\"value\"}"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] removal = "{\"type\":\"DELETE\",\"key\":\"key\",\"value\":null}"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
-        assertEquals(new DistributedStateRaftCommand(DistributedStateCommand.put("key", "value")),
-                codec.deserialize(legacy));
+        // The metadata map is retired, so its stored writes decode to a no-op (defects before release, item 5).
+        assertEquals(new RetiredMetadataCommand(false, "key", "value"), codec.deserialize(legacy));
+        assertEquals(new RetiredMetadataCommand(true, "key", ""), codec.deserialize(removal));
     }
 
     @Test
