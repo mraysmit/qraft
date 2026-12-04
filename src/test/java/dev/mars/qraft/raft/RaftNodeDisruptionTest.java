@@ -21,10 +21,9 @@ import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -128,7 +127,8 @@ class RaftNodeDisruptionTest {
 
         assertTrue(c.getCurrentTerm() > term);
         await(a.submitCommand(put("after-campaigns", "committed")));
-        cluster.heartbeatUntil(a, () -> "committed".equals(stores.get("b").getMetadata("after-campaigns")),
+        cluster.heartbeatUntil(a,
+                () -> "committed".equals(RaftTestCommandsHelper.valueOf(stores.get("b"), "after-campaigns")),
                 "the retained voters still replicate writes");
         assertFalse(a.getConfiguration().orElseThrow().isVoter(serverIdOf("c")));
         assertEquals(term, a.getCurrentTerm());
@@ -176,7 +176,7 @@ class RaftNodeDisruptionTest {
         assertFalse(expired.getVoteGranted(), "expiry releases the lease, not the log freshness check");
         assertEquals(staleCampaign.getTerm(), expired.getTerm());
         assertEquals(staleCampaign.getTerm(), b.getCurrentTerm(), "the observed term must still advance");
-        assertEquals("committed", stores.get("b").getMetadata("not-on-c"));
+        assertEquals("committed", RaftTestCommandsHelper.valueOf(stores.get("b"), "not-on-c"));
     }
 
     @Test
@@ -194,7 +194,7 @@ class RaftNodeDisruptionTest {
         }
         assertTrue(c.getCurrentTerm() > a.getCurrentTerm());
         assertTrue(c.getLastLogIndex() < b.getLastLogIndex());
-        assertNull(stores.get("c").getMetadata("during-partition"));
+        assertNull(RaftTestCommandsHelper.valueOf(stores.get("c"), "during-partition"));
 
         transports.get("a").holdAppendsTo = "c";
         transports.get("c").holdVotes = true;
@@ -254,7 +254,9 @@ class RaftNodeDisruptionTest {
         InMemoryTransportSimulatorFixture.healPartitions();
         converge(b, "before-disruption", "preserved");
         converge(b, "after-failover", "committed");
-        for (QraftStateStore store : stores.values()) assertNull(store.getMetadata("isolated-tail"));
+        for (QraftStateStore store : stores.values()) {
+            assertNull(RaftTestCommandsHelper.valueOf(store, "isolated-tail"));
+        }
     }
 
     private RaftNode node(String name) {
@@ -275,7 +277,7 @@ class RaftNodeDisruptionTest {
 
     private void converge(RaftNode leader, String key, String value) throws Exception {
         cluster.heartbeatUntil(leader, () -> stores.values().stream()
-                        .allMatch(store -> value.equals(store.getMetadata(key)))
+                        .allMatch(store -> value.equals(RaftTestCommandsHelper.valueOf(store, key)))
                         && List.of(a, b, c).stream().allMatch(node -> node.getCurrentTerm() == leader.getCurrentTerm()
                         && node.getCommitIndex() == leader.getCommitIndex()),
                 "all replicas converge on " + key);
@@ -305,8 +307,8 @@ class RaftNodeDisruptionTest {
         cluster.settle();
     }
 
-    private static DistributedStateRaftCommand put(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+    private static RaftCommand put(String key, String value) {
+        return RaftTestCommandsHelper.put(key, value);
     }
 
     /**
