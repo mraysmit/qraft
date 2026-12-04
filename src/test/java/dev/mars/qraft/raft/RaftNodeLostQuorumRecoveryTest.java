@@ -21,12 +21,11 @@ import dev.mars.qraft.raft.RaftConfiguration.Server;
 import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import dev.mars.raftlog.storage.RaftStorage.LogEntryData;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,7 +102,7 @@ class RaftNodeLostQuorumRecoveryTest {
         cluster.elect(a);
         await(a.submitCommand(put("before-loss", "committed")));
         cluster.heartbeatUntil(a, () -> stores.values().stream()
-                        .allMatch(store -> "committed".equals(store.getMetadata("before-loss"))),
+                        .allMatch(store -> "committed".equals(RaftTestCommandsHelper.valueOf(store, "before-loss"))),
                 "every member holds the committed write");
     }
 
@@ -139,13 +138,14 @@ class RaftNodeLostQuorumRecoveryTest {
         assertEquals(recovery.term(), seed.getCurrentTerm());
         assertEquals(recovery.index(), seed.getCommitIndex(), "as sole voter it commits every entry it holds");
         assertEquals(recovery.index(), seed.getLastApplied());
-        assertEquals("uncommitted", store.getMetadata("seed-only"), "the tail no quorum committed is now committed");
-        assertEquals("committed", store.getMetadata("before-loss"));
+        assertEquals("uncommitted", RaftTestCommandsHelper.valueOf(store, "seed-only"),
+                "the tail no quorum committed is now committed");
+        assertEquals("committed", RaftTestCommandsHelper.valueOf(store, "before-loss"));
 
         cluster.elect(seed);
         assertEquals(recovery.term() + 1, seed.getCurrentTerm());
         await(seed.submitCommand(put("after-recovery", "committed")));
-        assertEquals("committed", store.getMetadata("after-recovery"));
+        assertEquals("committed", RaftTestCommandsHelper.valueOf(store, "after-recovery"));
         assertFalse(seed.isFenced());
     }
 
@@ -161,8 +161,8 @@ class RaftNodeLostQuorumRecoveryTest {
 
         assertEquals(0, joined.getSnapshotLastIndex(), "every entry arrived by AppendEntries");
         assertRecoveredConfiguration(joined);
-        assertEquals("uncommitted", joinedStore.getMetadata("seed-only"));
-        assertEquals("committed", joinedStore.getMetadata("before-loss"));
+        assertEquals("uncommitted", RaftTestCommandsHelper.valueOf(joinedStore, "seed-only"));
+        assertEquals("committed", RaftTestCommandsHelper.valueOf(joinedStore, "before-loss"));
         assertFalse(joined.isFenced());
     }
 
@@ -183,8 +183,8 @@ class RaftNodeLostQuorumRecoveryTest {
         assertTrue(joined.getSnapshotLastIndex() > recovery.index(),
                 "the recovery entry arrived inside the installed snapshot");
         assertRecoveredConfiguration(joined);
-        assertEquals("uncommitted", joinedStore.getMetadata("seed-only"));
-        assertEquals("v", joinedStore.getMetadata("k3"));
+        assertEquals("uncommitted", RaftTestCommandsHelper.valueOf(joinedStore, "seed-only"));
+        assertEquals("v", RaftTestCommandsHelper.valueOf(joinedStore, "k3"));
         assertFalse(joined.isFenced());
     }
 
@@ -221,15 +221,15 @@ class RaftNodeLostQuorumRecoveryTest {
         await(oldC.start());
         cluster.elect(oldB);
         await(oldB.submitCommand(put("old-cluster", "diverged")));
-        cluster.heartbeatUntil(oldB, () -> "diverged".equals(oldCStore.getMetadata("old-cluster")),
+        cluster.heartbeatUntil(oldB, () -> "diverged".equals(RaftTestCommandsHelper.valueOf(oldCStore, "old-cluster")),
                 "the old majority still serves its own writes");
 
         assertTrue(seed.isLeader(), "the recovered leader ignores the old campaigns");
         assertEquals(seedTerm, seed.getCurrentTerm(), "a higher-term append meant for a's old server ID is refused");
         assertEquals(recovered, seed.getConfiguration());
         assertEquals(seedCommit, seed.getCommitIndex());
-        assertNull(seedStore.getMetadata("old-cluster"));
-        assertNull(joinedStore.getMetadata("old-cluster"));
+        assertNull(RaftTestCommandsHelper.valueOf(seedStore, "old-cluster"));
+        assertNull(RaftTestCommandsHelper.valueOf(joinedStore, "old-cluster"));
 
         // A wiped server that rejoined refuses the same traffic when it reaches it under an old member's name.
         AppendEntriesResponse meantForOldC = await(joined.handleAppendEntriesRequest(AppendEntriesRequest.newBuilder()
@@ -248,10 +248,11 @@ class RaftNodeLostQuorumRecoveryTest {
         for (int round = 0; round < 5; round++) heartbeat(oldB);
         assertFalse(needsA.isDone(), "no reply from the recovered cluster completes an old-cluster write");
         assertEquals(oldCommit, oldB.getCommitIndex());
-        assertNull(seedStore.getMetadata("needs-a"));
+        assertNull(RaftTestCommandsHelper.valueOf(seedStore, "needs-a"));
 
         await(seed.submitCommand(put("after-isolation", "committed")));
-        cluster.heartbeatUntil(seed, () -> "committed".equals(joinedStore.getMetadata("after-isolation")),
+        cluster.heartbeatUntil(seed,
+                () -> "committed".equals(RaftTestCommandsHelper.valueOf(joinedStore, "after-isolation")),
                 "the recovered cluster keeps replicating");
         // Teardown stops the seed before the old leader, which may still be sending to a.
         IntentionalErrorsHelper.expectPeerShutdownDuringCleanup("a");
@@ -367,8 +368,8 @@ class RaftNodeLostQuorumRecoveryTest {
         }
     }
 
-    private static DistributedStateRaftCommand put(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+    private static RaftCommand put(String key, String value) {
+        return RaftTestCommandsHelper.put(key, value);
     }
 
     /** Bounds a wait for the state loop; the bound only diagnoses a hang. */
