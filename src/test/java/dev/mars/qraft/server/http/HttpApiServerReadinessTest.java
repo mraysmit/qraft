@@ -25,9 +25,8 @@ import dev.mars.qraft.raft.ManualRaftClusterFixture;
 import dev.mars.qraft.raft.RaftNode;
 import dev.mars.qraft.raft.RaftNodeMode;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -117,8 +116,7 @@ class HttpApiServerReadinessTest {
         startCluster(Set.of("a", "b", "c"), Set.of("a", "b", "c"));
         electAndFollow("a");
         RaftNode a = nodes.get("a");
-        ManualRaftClusterFixture.await(a.submitCommand(new DistributedStateRaftCommand(
-                DistributedStateCommand.put("k", "v"))));
+        ManualRaftClusterFixture.await(a.submitCommand(RaftTestCommandsHelper.put("k", "v")));
         ManualRaftClusterFixture.await(a.removeServer(a.getServerId()));
         ManualRaftClusterFixture.await(a.awaitState(RaftNode.State.FOLLOWER, 10_000));
         HttpApiServer server = serve(a);
