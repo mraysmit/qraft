@@ -77,6 +77,8 @@ message NodeCommandProto {
   optional string node_uuid = 12;
   reserved "client_id", "client_info", "new_capabilities";
 }
+// A write to the replicated metadata map, which is retired: a stored entry still decodes and is applied as a no-op,
+// and nothing writes a new one (dev.mars.qraft.state.RetiredMetadataCommand).
 message SystemMetadataCommandProto {
   SystemMetadataCommandType type = 1;
   string key = 2;
