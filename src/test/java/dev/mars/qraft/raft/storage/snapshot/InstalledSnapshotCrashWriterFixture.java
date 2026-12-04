@@ -16,6 +16,7 @@
 
 package dev.mars.qraft.raft.storage.snapshot;
 
+import dev.mars.qraft.raft.RaftCommand;
 import com.google.protobuf.ByteString;
 import dev.mars.qraft.raft.ManualRaftClusterFixture;
 import dev.mars.qraft.raft.PeerlessTransportFixture;
@@ -27,11 +28,10 @@ import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.raftlog.storage.FileRaftStorage;
 import dev.mars.raftlog.storage.RaftStorage;
 import dev.mars.raftlog.storage.RaftStorageConfig;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -175,8 +175,8 @@ public final class InstalledSnapshotCrashWriterFixture {
         return SnapshotEnvelope.wrap(ManualRaftClusterFixture.configurationOf(MEMBERS), state.takeSnapshot());
     }
 
-    private static DistributedStateRaftCommand put(String key, String value) {
-        return new DistributedStateRaftCommand(DistributedStateCommand.put(key, value));
+    private static RaftCommand put(String key, String value) {
+        return RaftTestCommandsHelper.put(key, value);
     }
 
     /** Test storage fixture that holds prefix-compaction completion so the crash subprocess can halt during shutdown. */
