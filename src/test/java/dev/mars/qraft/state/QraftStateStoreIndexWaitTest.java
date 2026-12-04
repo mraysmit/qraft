@@ -16,9 +16,10 @@
 
 package dev.mars.qraft.state;
 
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.common.Node;
 import dev.mars.qraft.state.kv.KvCommand;
 import dev.mars.qraft.state.kv.KvScope;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -69,7 +70,7 @@ class QraftStateStoreIndexWaitTest {
         Thread.sleep(100);
         assertFalse(waiting.isDone(), "nothing has passed index 3");
 
-        applyAt(store, 4, new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v")));
+        applyAt(store, 4, RaftTestCommandsHelper.put("k", "v"));
 
         assertEquals(4, waiting.get(10, TimeUnit.SECONDS));
     }
@@ -97,7 +98,8 @@ class QraftStateStoreIndexWaitTest {
             }
         });
 
-        applyAt(store, 3, new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v")));
+        applyAt(store, 3, NodeCommand.register(Node.of("node-1", "10.0.0.1", null, null, null),
+                java.time.Instant.EPOCH));
         Thread.sleep(100);
         assertFalse(waiting.isDone(), "an entry that is not key/value leaves the key/value index where it was");
 
