@@ -20,9 +20,8 @@ import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 
 import dev.mars.qraft.raft.RaftConfiguration.Server;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -174,8 +173,7 @@ class RaftNodeConfigurationChangeTest {
         for (int round = 0; round < 60; round++) {
             cluster.timers(a).firePeriodic(ManualRaftClusterFixture.HEARTBEAT_MS);
             // Each commit needs d's acknowledgement, so d's contact is recorded every round.
-            await(a.submitCommand(new DistributedStateRaftCommand(
-                    DistributedStateCommand.put("round", Integer.toString(round)))));
+            await(a.submitCommand(RaftTestCommandsHelper.put("round", Integer.toString(round))));
         }
 
         assertEquals(RaftNode.State.LEADER, a.getState(), "a, b and d are a majority of four voters");
@@ -221,7 +219,7 @@ class RaftNodeConfigurationChangeTest {
     }
 
     private void commitACommand() throws Exception {
-        await(a.submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("k", "v"))));
+        await(a.submitCommand(RaftTestCommandsHelper.put("k", "v")));
     }
 
     private static RaftConfiguration with(Server... added) {

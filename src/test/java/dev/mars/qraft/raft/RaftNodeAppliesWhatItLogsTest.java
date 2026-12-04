@@ -20,11 +20,10 @@ import dev.mars.qraft.state.catalog.ServiceKey;
 import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
-import dev.mars.qraft.state.DistributedStateRaftCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
-import dev.mars.qraft.state.distributed.DistributedStateCommand;
 import dev.mars.qraft.raft.api.CommandCodec;
+import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -72,14 +71,14 @@ class RaftNodeAppliesWhatItLogsTest {
     void theLeaderAndItsFollowersApplyTheSameDecodedCommand() throws Exception {
         String leader = startCluster("a", "b", "c");
 
-        nodes.get(leader).submitCommand(new DistributedStateRaftCommand(DistributedStateCommand.put("key", "value")))
+        nodes.get(leader).submitCommand(RaftTestCommandsHelper.put("key", "value"))
                 .get(10, TimeUnit.SECONDS);
 
         cluster.heartbeatUntil(nodes.get(leader), () -> stores.values().stream()
-                .allMatch(store -> store.findMetadata("key").isPresent()), "every replica applies the command");
-        assertEquals(Optional.of("value|decoded"), stores.get(leader).findMetadata("key"),
+                .allMatch(store -> RaftTestCommandsHelper.find(store, "key").isPresent()), "every replica applies the command");
+        assertEquals(Optional.of("value|decoded"), RaftTestCommandsHelper.find(stores.get(leader), "key"),
                 "the leader applies the command as decoded from its own log entry");
-        assertEquals(1, stores.values().stream().map(store -> store.findMetadata("key")).distinct().count(),
+        assertEquals(1, stores.values().stream().map(store -> RaftTestCommandsHelper.find(store, "key")).distinct().count(),
                 "every replica holds the same value");
     }
 
@@ -162,10 +161,9 @@ class RaftNodeAppliesWhatItLogsTest {
         @Override
         public RaftCommand deserialize(byte[] bytes) {
             RaftCommand command = delegate.deserialize(bytes);
-            if (command instanceof DistributedStateRaftCommand state
-                    && state.delegate() instanceof DistributedStateCommand.Put put
-                    && !put.value().endsWith("|decoded")) {
-                return new DistributedStateRaftCommand(DistributedStateCommand.put(put.key(), put.value() + "|decoded"));
+            var put = RaftTestCommandsHelper.written(command);
+            if (put.isPresent() && !put.get().value().endsWith("|decoded")) {
+                return RaftTestCommandsHelper.put(put.get().key(), put.get().value() + "|decoded");
             }
             return command;
         }
