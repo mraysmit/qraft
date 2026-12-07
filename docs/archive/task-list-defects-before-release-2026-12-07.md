@@ -1,10 +1,13 @@
 # Task List: Defects to Fix Before a First Release
 
 **Date:** 2026-12-04
-**Status:** Active. At the owner's word of 2026-12-04, "fix the defects follow a strict TDD approach", after the owner
-pointed out that a release must not come before the defects the handover of 2026-11-29 lists.
-**Last updated:** 2026-12-04 (written; items 1 to 9 done)
-**Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
+**Status:** Complete and archived on 2026-12-05. At the owner's word of 2026-12-04, "fix the defects follow a strict
+TDD approach", after the owner pointed out that a release must not come before the defects the handover of 2026-11-29
+lists.
+**Last updated:** 2026-12-07 (written 2026-12-04; items 1 to 9 done; the three suites passed locally on `afc037a`;
+archived; Jenkins build 94 passed on `afc037a`)
+**Active work:** complete on 2026-12-05
+**Standards:** [`PROJECT_STANDARDS.md`](../PROJECT_STANDARDS.md)
 
 ## 1. Rules
 
@@ -107,3 +110,28 @@ header, and no run left a crash file. The red runs failed only in the test writt
 
 The one line the audits left open is protoc's INFO advice `Enable debug logs (--debug --errors)`, written when
 `commands.proto` changed, which is no error.
+
+The work is committed one file per commit, at the owner's word, ending at `afc037a`, and pushed. On 2026-12-05 Jenkins
+could not be reached: this machine's route to it, `192.168.137.32`, went through the NordVPN interface, and the host
+did not answer ARP on the local network. As the handover of 2026-11-29 directs, the three suites ran locally on
+`afc037a`, from `C:\qx11` on SapMachine 27.0.1.1, each through `Tee-Object` into `C:\qx11\logs\`:
+
+- default (`clean install`): 2,126 tests and Vitest 381, every coverage gate met, in 6 min 28 s. The count is build
+  93's 2,117, plus the 15 test methods these items added, less the six of the two removed metadata command classes;
+- end-to-end: 38 tests in 4 min 2 s;
+- Docker and `slow`: 52 tests in 27 min 39 s;
+- no failures, errors or skips, and no crash file.
+
+The audit read 635 files: the three Maven outputs, the application logs, the helper-JVM folders, the archives of the
+Docker classes and the Surefire reports. Every line holding the word error or fatal, and every trace line, carries a
+flag or sits under a flagged header, or is a Maven summary of zero failures, errors and skips. Five lines are none of
+these and none is an error: protoc's INFO advice above, and Loki's INFO `errors=false`, twice in each of the two
+observability archives, as in build 93 and the local run of 2026-11-25. No Docker archive holds a native
+`level=error`, `level=fatal`, `err=` or `error=` field.
+
+On 2026-12-06 Jenkins could be reached again, over the local network, and build 94 ran the three suites on
+`afc037a`: SUCCESS in 30 min 34 s. Default 2,126 tests in 3 min 13 s, end-to-end 38 in 2 min 22 s, Docker and `slow`
+52 in 24 min 29 s; no failures, errors or skips, and no crash file. The audit read 597 files: the console, every
+archived log, the Docker archives and the Surefire reports of the three stages. It left six lines open, none an
+error: the local run's five, protoc's INFO advice in the default stage's log and Loki's four INFO `errors=false`
+lines, and protoc's advice once more in the console. No Docker archive holds a native error field.

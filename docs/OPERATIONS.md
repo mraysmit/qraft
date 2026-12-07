@@ -1,6 +1,6 @@
 # Qraft Operations Runbook
 
-**Last updated:** 2026-11-22
+**Last updated:** 2026-12-04
 
 This runbook is for the people who deploy and run Qraft. It covers what runs where, how to start a cluster, how to
 watch it, and what to do when something goes wrong. Two references hold the full lists this runbook does not repeat:

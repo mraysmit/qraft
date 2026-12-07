@@ -1,6 +1,6 @@
 # Qraft HTTP API Reference
 
-**Last updated:** 2026-11-21
+**Last updated:** 2026-12-04
 
 This is the complete reference for Qraft's two HTTP APIs: the server API that every server in server mode serves, and
 the local API that a client in client mode serves to the applications on its host. It is derived from the route code

@@ -1,7 +1,7 @@
 # Qraft Distributed Service Platform Design
 
 **Status:** Draft  
-**Last updated:** 2026-12-04
+**Last updated:** 2026-12-07
 
 This document is Qraft's design: what Qraft is and why, the contracts its parts keep,
 and the rules that decide its behaviour. Reference detail lives elsewhere:
@@ -1600,8 +1600,8 @@ every listener is plain.
   logged at WARN and leaves the material in use.
 - Consul binds its HTTP API to `127.0.0.1` by default; a Qraft server's HTTP listener
   binds `server.http.host`, every interface by default, so TLS and ACLs protect it.
-- With ACLs enabled, a server warns at startup of each listener without TLS, HTTP, API
-  gRPC or Raft: a follower forwards a write's token over the Raft port.
+- With ACLs enabled, a server warns at startup of each listener without TLS, HTTP or
+  Raft: a follower forwards a write's token over the Raft port.
 
 ### 11.4 Auth methods
 

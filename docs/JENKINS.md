@@ -1,6 +1,6 @@
 # Qraft on Jenkins
 
-**Last updated:** 2026-11-21
+**Last updated:** 2026-11-22
 
 The [Qraft job](http://192.168.137.32:8080/job/Qraft/) runs every test suite on Linux, against the pushed `main`
 branch. This page describes the job and how to use it. The record of builds 1 to 87 and of the local runs that stood in

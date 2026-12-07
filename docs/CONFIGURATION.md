@@ -1,6 +1,6 @@
 # Qraft Configuration Reference
 
-**Last updated:** 2026-11-22
+**Last updated:** 2026-12-04
 
 This is the complete reference for the configuration file of a Qraft process in
 server mode and in client mode. Every key, default and rule here comes from the
