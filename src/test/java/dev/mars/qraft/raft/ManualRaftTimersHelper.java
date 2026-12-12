@@ -94,6 +94,19 @@ public final class ManualRaftTimersHelper implements RaftTimerScheduler {
         });
     }
 
+    /**
+     * Fires the armed election timeout at the clock's current time, for a test that has advanced the clock to the
+     * timer's due time itself, with {@link #nextOneShotDelayMs} and {@link #advanceTime}, to place an event shortly
+     * before it.
+     */
+    public void fireElectionTimeoutNow() {
+        onStateLoop(() -> {
+            long id = oneShots.keySet().stream().min(Long::compareTo)
+                    .orElseThrow(() -> new IllegalStateException("no election timer is armed"));
+            oneShots.remove(id).action().accept(id);
+        });
+    }
+
     /** Fires one round of the periodic timer with {@code periodMs}, such as a leader's heartbeat. */
     public void firePeriodic(long periodMs) {
         onStateLoop(() -> {
