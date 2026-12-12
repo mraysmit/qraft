@@ -1,6 +1,6 @@
 # Running and Auditing the Tests
 
-**Last updated:** 2026-11-21
+**Last updated:** 2026-12-12
 
 This document says how to run Qraft's tests and how to audit what they log. The rules that tests must follow are in
 [PROJECT_STANDARDS.md, section 4](PROJECT_STANDARDS.md#4-testing); the rules for an assistant working in this
@@ -141,10 +141,15 @@ limits exist to report a hang, not to time a slow machine.
 
 ## Coverage: `mvn install`
 
-`mvn test` does not check coverage. JaCoCo instruments the tests from the start of the build, its report is written in
-`test` to `target/site/jacoco/index.html`, and its check runs in `verify`, so a change can pass `mvn test` and fail
-`mvn install`. The threshold and the classes the check leaves out are in
+`mvn test` does not check the Java code's coverage. JaCoCo instruments the tests from the start of the build, its
+report is written in `test` to `target/site/jacoco/index.html`, and its check runs in `verify`, so a change can pass
+`mvn test` and fail `mvn install`. The threshold and the classes the check leaves out are in
 [PROJECT_STANDARDS.md, section 4.6](PROJECT_STANDARDS.md#46-coverage).
+
+The interface's coverage is checked earlier, in `test`: Vitest runs as `npm test`, which is `vitest run --coverage`,
+prints a summary, writes its report to `target/site/ui-coverage/index.html`, and fails the build below the thresholds
+in `src/main/ui/vite.config.ts`. A run of chosen files, `npx vitest run src/views/kv.test.tsx` in `src/main/ui`,
+measures nothing, so it is not failed for the files it leaves out.
 
 `mvn install` also packages `target/qraft.jar`, the executable jar the Docker suite needs. To see which version of a
 dependency the jar holds:
@@ -193,6 +198,7 @@ commands themselves are in [docker/README.md](../docker/README.md).
 |---|---|
 | `target/surefire-reports/` | One XML and one text file per class, with its time; a `*.dumpstream` file when a forked JVM corrupted its channel to Surefire |
 | `target/site/jacoco/index.html` | The coverage report, written in `test` |
+| `target/site/ui-coverage/index.html` | The interface's coverage report, written by Vitest in `test` |
 | `logs/qraft-maven-tests-<timestamp>.log` | The application log of a test JVM, from `src/test/resources/logback-test.xml`. Each JVM writes its own file, named for the second it started, so a helper JVM on the test classpath writes one too |
 | `logs/docker/<TestClass>/` | One archive per container or helper process of a Docker class, audited and flagged at class teardown |
 | `logs/phase3-runtime-process-<mode>-<id>/` | The console and file logs of the fresh server and client JVMs that `RuntimeLoggingTest` starts with the production Logback configuration |
