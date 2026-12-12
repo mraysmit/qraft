@@ -1,7 +1,7 @@
 # Qraft Distributed Service Platform Design
 
 **Status:** Draft  
-**Last updated:** 2026-12-07
+**Last updated:** 2026-12-12
 
 This document is Qraft's design: what Qraft is and why, the contracts its parts keep,
 and the rules that decide its behaviour. Reference detail lives elsewhere:
@@ -1077,6 +1077,39 @@ timeout's worth of heartbeat rounds. Counting applied rounds rather than wall-cl
 means a delayed state loop cannot cause a false step-down. A single-node cluster never
 steps down.
 
+**Heartbeat fast path.** A follower's AppendEntries is a transition, so it waits in the
+transition order behind an append's sync or a snapshot's installation; while a majority of
+followers is busy for an election timeout, check-quorum would step a live leader down.
+Each heartbeat round therefore also sends every peer a `Heartbeat`, a separate RPC with no
+log position, entries or commit index, which a follower answers on the transport's thread
+without waiting for its transitions, as `hashicorp/raft` answers heartbeats off its main
+loop "to avoid head-of-line blocking" (Consul's servers run it). The rules:
+
+- **The fast path changes nothing.** A follower accepts a heartbeat only when it is
+  running, not fenced, the request names its server ID, and the sender is the leader it
+  follows in its current term; the term and the leader are one value that the state loop
+  publishes whenever the known leader changes. Every other heartbeat is refused with the
+  follower's term, and the AppendEntries beside it makes any change of term, role or
+  leader in the transition order, so the first contact of every term goes through it.
+  `hashicorp/raft` changes the term on its fast path, and that has raced its main loop
+  (PR #701, issue #742); its open PR #753 restricts the fast path the same way.
+- **An accepted heartbeat is leader contact** on the follower: the time since contact,
+  vote and pre-vote stickiness, and the election timer, which is armed again instead of
+  forgetting the leader when the fast path has accepted a heartbeat from it since the
+  timer was armed, within an election timeout, as `hashicorp/raft`'s follower checks its
+  last contact.
+- **On the leader** an accepted answer from the configured server, in the current
+  leadership, counts as an answered request for check-quorum, the read barrier, promotion
+  health and failed-voter cleanup; it moves no `matchIndex` or `nextIndex`. Refusals,
+  failures and peers without the RPC count nothing and are logged at debug; the
+  AppendEntries of the round still reports an unreachable peer.
+- **Compatibility.** `RaftTransport.sendHeartbeat` is a default that fails as
+  unsupported, and `GrpcRaftTransport` turns a peer's `UNIMPLEMENTED` into that failure,
+  so a peer without the RPC is reached by AppendEntries alone, as before.
+- **The cost.** A follower whose state loop is stuck without fencing, on a hung disk
+  for example, keeps answering heartbeats, as in `hashicorp/raft`; its commits stall and
+  its `matchIndex` shows it trailing. A fenced or stopped follower refuses.
+
 **Changing a transition.** A change that removes or alters a state transition first lists
 the old transition's observable effects (term, role, known leader, timers, readiness),
 marks each removed or kept, and has a test for every kept effect before the code changes.
@@ -1927,6 +1960,7 @@ stated. Each is deliberate.
 | Leave | Permanent until an explicit join or `rejoin_after_leave` | The next start registers again | A client always has its server URLs (section 6.4). |
 | Catalog writes through the local API | Forwarded | Registrations go through `/v1/client/*` | The client keeps and reconciles what applications register (section 6.3). |
 | Pre-vote grant | `hashicorp/raft`'s rule | Granted only for a term strictly ahead of the receiver's | (section 8.4) |
+| Heartbeat fast path | An AppendEntries with empty fields, answered off the main loop, which may change the term there | A separate `Heartbeat` RPC, accepted off the transition order only from the followed leader in the current term, changing nothing | (section 8.4) |
 | Configuration | Files, flags and some environment variables | One JSON file; no environment variables | Principle 9. |
 | DNS | Recursors, prepared queries, other datacenters | None | Not offered (section 5.3). |
 | KV ACLs | `list` access | No `list` access | (section 5.5) |
