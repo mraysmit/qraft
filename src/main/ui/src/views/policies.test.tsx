@@ -176,6 +176,33 @@ describe('a policy', () => {
   });
 });
 
+describe('a policy being edited', () => {
+  it.each([['an array', '[]'], ['a string', '"read"'], ['null', 'null']])(
+    'refuses rules that are JSON but %s, which is no object, before the review', async (_, rules) => {
+      at(`/ui/access/policies/${POLICY.id}`);
+      show(writer());
+      fireEvent.click(await screen.findByText('Edit', { selector: 'button, button span' }));
+
+      type('Rules (JSON)', rules);
+      fireEvent.click(button('Review'));
+
+      expect(await screen.findByText('The rules must be a JSON object.')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Update policy')).toBeNull();
+    });
+
+  it('closes the editor on Cancel, offering the edit again', async () => {
+    at(`/ui/access/policies/${POLICY.id}`);
+    show(writer());
+    fireEvent.click(await screen.findByText('Edit', { selector: 'button, button span' }));
+    expect(screen.getByLabelText('Rules (JSON)')).toBeInTheDocument();
+
+    fireEvent.click(button('Cancel'));
+
+    await waitFor(() => expect(screen.queryByLabelText('Rules (JSON)')).toBeNull());
+    expect(button('Edit')).toBeInTheDocument();
+  });
+});
+
 describe('explanations', () => {
   it('asks the server whether a token may make a request, and says what decided it', async () => {
     at('/ui/access/explain');
@@ -194,6 +221,22 @@ describe('explanations', () => {
     expect(await screen.findByText('Allowed: decided by the rule service web: write of policy web-writer.')).toBeInTheDocument();
     expect(asked).toEqual([{ accessorId: TOKEN.accessorId, resource: 'service', name: 'web', access: 'write',
       tenant: 'default', namespace: 'default' }]);
+  });
+
+  it('names the service identity, in its scope, when its rule decides', async () => {
+    at('/ui/access/explain');
+    const answer = ExplanationSchema.parse({ accessorId: TOKEN.accessorId, allowed: true, defaultPolicy: 'deny',
+      decidedBy: 'rule', serviceIdentity: { serviceName: 'billing', tenant: 'acme', namespace: 'prod' },
+      rule: { resource: 'service', name: 'billing', prefix: false, access: 'write' } });
+    show(writer({ explain: () => read(answer, null) }));
+
+    type(await screen.findByLabelText('Accessor ID').then(() => 'Accessor ID'), TOKEN.accessorId);
+    type('Resource', 'service');
+    type('Resource name', 'billing');
+    fireEvent.click(button('Explain'));
+
+    expect(await screen.findByText(
+      'Allowed: decided by the rule service billing: write of the service identity billing in acme/prod.')).toBeInTheDocument();
   });
 
   it('names an identity, or the default policy, when one decides', async () => {
