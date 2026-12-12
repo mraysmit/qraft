@@ -27,11 +27,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * The Jenkins pipeline runs the frontend tests once, in the default stage. On build 75 (2026-11-14) the end-to-end and
  * Docker stages ran Vitest again on the same source, and one of its tests passed Vitest's 5 s in the Docker stage on a
- * node whose four executors other jobs share; a second run tests nothing the first did not.
+ * node whose four executors other jobs share; a second run tests nothing the first did not. That run measures the
+ * interface's coverage and fails below its thresholds (UI test coverage task list of 2026-12-12).
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-11-14
- * @version 1.0
+ * @version 1.1
  */
 class BuildPipelineContractTest {
     private static final Path REPOSITORY = Path.of("").toAbsolutePath();
@@ -55,6 +56,45 @@ class BuildPipelineContractTest {
         assertTrue(vitest > 0, "the vitest execution");
         String execution = pom.substring(vitest, pom.indexOf("</execution>", vitest));
         assertTrue(execution.contains("<skip>${skipVitest}</skip>"), execution);
+    }
+
+    /**
+     * The interface's coverage is measured and checked in every build, as JaCoCo's is for the Java code: the test
+     * script Maven runs ({@code npm test}) fails below the thresholds, and writes its report below {@code target/},
+     * where nothing is committed. A run of chosen files, outside the build, measures nothing, so it is not failed for
+     * the files it leaves out. The coverage provider is pinned to Vitest's own version, which it must match.
+     */
+    @Test
+    void theInterfacesCoverageIsMeasuredAndCheckedInEveryBuild() throws Exception {
+        String config = Files.readString(REPOSITORY.resolve("src/main/ui/vite.config.ts"));
+        String packageJson = Files.readString(REPOSITORY.resolve("src/main/ui/package.json"));
+
+        assertTrue(packageJson.contains("\"test\": \"vitest run --coverage\""), "npm test measures and checks coverage");
+        int start = config.indexOf("coverage: {");
+        assertTrue(start > 0, "vite.config.ts configures coverage");
+        String coverage = config.substring(start);
+        assertTrue(coverage.contains("provider: 'v8'"), "the v8 provider");
+        assertTrue(coverage.contains("reportsDirectory: fileURLToPath(new URL('../../../target/"),
+                "the report is written below target/");
+        int thresholds = coverage.indexOf("thresholds: {");
+        assertTrue(thresholds > 0, "a run below its thresholds fails");
+        String limits = coverage.substring(thresholds, coverage.indexOf('}', thresholds));
+        for (String metric : new String[]{"lines:", "statements:", "functions:", "branches:"}) {
+            assertTrue(limits.contains(metric), "a threshold for " + metric);
+        }
+
+        String vitest = version(packageJson, "vitest");
+        assertTrue(packageJson.contains("\"@vitest/coverage-v8\": \"" + vitest + "\""),
+                "@vitest/coverage-v8 is pinned to vitest's version, " + vitest);
+    }
+
+    /** The exact version package.json pins for a dependency. */
+    private static String version(String packageJson, String name) {
+        String key = "\"" + name + "\": \"";
+        int start = packageJson.indexOf(key);
+        assertTrue(start >= 0, "package.json names " + name);
+        int from = start + key.length();
+        return packageJson.substring(from, packageJson.indexOf('"', from));
     }
 
     /** The text of a Jenkinsfile stage, from its declaration to the next one. */
