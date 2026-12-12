@@ -1,6 +1,6 @@
 # Qraft Project Standards
 
-**Last updated:** 2026-11-22
+**Last updated:** 2026-12-12
 
 ## 1. Purpose
 
@@ -169,6 +169,9 @@ in production code, and fix both. Rerunning is not a fix.
 - The check leaves out generated gRPC code (`dev/mars/qraft/raft/grpc/**`),
   `dev/mars/qraft/server/QraftServerApplication*`, `dev/mars/qraft/server/QraftServerService*`, and JDK classes. The
   list is in `pom.xml`.
+- The administrative interface keeps at least 97% of its lines and statements, 93% of its functions and 87% of its
+  branches covered, over all its files: Vitest's v8 coverage, checked by `npm test` in Maven's `test` phase
+  (`src/main/ui/vite.config.ts`). The check leaves out the tests, their helpers and fixtures, and `src/main.tsx`.
 
 ## 5. Configuration
 
