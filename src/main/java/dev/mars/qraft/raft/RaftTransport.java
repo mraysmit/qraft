@@ -69,6 +69,17 @@ public interface RaftTransport {
     CompletableFuture<AppendEntriesResponse> sendAppendEntries(String targetId, AppendEntriesRequest request);
 
     /**
+     * Sends a leader's heartbeat to {@code targetId}, which a follower answers without waiting for its own
+     * transitions (heartbeat fast path list). A transport that cannot fails as unsupported, and the leader reaches
+     * that peer by AppendEntries alone.
+     */
+    default CompletableFuture<dev.mars.qraft.raft.grpc.HeartbeatResponse> sendHeartbeat(String targetId,
+            dev.mars.qraft.raft.grpc.HeartbeatRequest request) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException(
+                getClass().getSimpleName() + " cannot send a heartbeat to " + targetId));
+    }
+
+    /**
      * Asks {@code targetId} to describe itself, for a server deciding whether to bootstrap a new cluster. A
      * transport that cannot reach peers this way fails, and such a server never bootstraps a cluster of more
      * than one.
