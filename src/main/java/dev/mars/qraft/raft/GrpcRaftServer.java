@@ -24,6 +24,8 @@ import dev.mars.qraft.raft.grpc.InstallSnapshotRequest;
 import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
 import dev.mars.qraft.raft.grpc.JoinRequest;
 import dev.mars.qraft.raft.grpc.MembershipResponse;
+import dev.mars.qraft.raft.grpc.HeartbeatRequest;
+import dev.mars.qraft.raft.grpc.HeartbeatResponse;
 import dev.mars.qraft.raft.grpc.PreVoteRequest;
 import dev.mars.qraft.raft.grpc.PreVoteResponse;
 import dev.mars.qraft.raft.grpc.RemoveServerRequest;
@@ -315,6 +317,34 @@ public class GrpcRaftServer {
                             }));
             } catch (Throwable error) {
                 failRpc("PreVote", span, error, responseObserver);
+            }
+            }
+        }
+
+        /** Answered on the calling thread: the node answers a heartbeat without waiting for its transitions. */
+        @Override
+        public void heartbeat(HeartbeatRequest request, StreamObserver<HeartbeatResponse> responseObserver) {
+            try (Scope remoteContext = telemetryContext().makeCurrent();
+                 MDC.MDCCloseable nodeContext = MDC.putCloseable("nodeId", raftNode.getNodeId());
+                 MDC.MDCCloseable rpcContext = MDC.putCloseable("rpcType", "Heartbeat");
+                 MDC.MDCCloseable requestContext = MDC.putCloseable("requestId", requestId())) {
+            Span span = tracer.spanBuilder("raft.Heartbeat")
+                    .setSpanKind(SpanKind.SERVER)
+                    .setAttribute("rpc.system", "grpc")
+                    .setAttribute("rpc.method", "Heartbeat")
+                    .setAttribute("raft.leader", request.getLeaderId())
+                    .setAttribute("raft.term", request.getTerm())
+                    .startSpan();
+            try (Scope ignored = span.makeCurrent()) {
+                HeartbeatResponse response = raftNode.handleHeartbeat(request);
+                span.setAttribute("raft.accepted", response.getAccepted());
+                span.end();
+                logger.trace("Responding to Heartbeat from {}: accepted={}, term={}",
+                        request.getLeaderId(), response.getAccepted(), response.getTerm());
+                responseObserver.onNext(response);
+                responseObserver.onCompleted();
+            } catch (Throwable error) {
+                failRpc("Heartbeat", span, error, responseObserver);
             }
             }
         }
