@@ -19,6 +19,8 @@ package dev.mars.qraft.raft;
 import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.raft.grpc.DescribeResponse;
+import dev.mars.qraft.raft.grpc.HeartbeatRequest;
+import dev.mars.qraft.raft.grpc.HeartbeatResponse;
 import dev.mars.qraft.raft.grpc.InstallSnapshotRequest;
 import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
 import dev.mars.qraft.raft.grpc.JoinRequest;
@@ -532,6 +534,54 @@ public class InMemoryTransportSimulatorFixture implements RaftTransport {
             }
         }, promise::completeExceptionally);
         return promise;
+    }
+
+    /**
+     * Carries a leader's heartbeat under the same crash, partition, drop and delay rules as every other request. The
+     * target answers it at once, without waiting for its transitions, as {@code GrpcRaftServer} does.
+     */
+    @Override
+    public CompletableFuture<HeartbeatResponse> sendHeartbeat(String targetNodeId, HeartbeatRequest request) {
+        CompletableFuture<HeartbeatResponse> promise = new CompletableFuture<>();
+        dispatch(() -> {
+            try {
+                if (crashed) {
+                    promise.completeExceptionally(new RuntimeException("Node crashed"));
+                    return;
+                }
+                if (!canCommunicate(nodeId, targetNodeId)) {
+                    logger.debug("Network partition prevents communication from {} to {}", nodeId, targetNodeId);
+                    promise.completeExceptionally(new RuntimeException("Network partition"));
+                    return;
+                }
+                if (dropRate > 0 && random.nextDouble() < dropRate) {
+                    logger.debug("Dropped Heartbeat from {} to {}", nodeId, targetNodeId);
+                    promise.completeExceptionally(new RuntimeException("Network packet dropped (Chaos)"));
+                    return;
+                }
+                InMemoryTransportSimulatorFixture targetTransport = transports.get(targetNodeId);
+                if (targetTransport == null || !targetTransport.running) {
+                    promise.completeExceptionally(new RuntimeException("Target node not available: " + targetNodeId));
+                    return;
+                }
+                if (targetTransport.crashed) {
+                    promise.completeExceptionally(new RuntimeException("Target node crashed: " + targetNodeId));
+                    return;
+                }
+                long delay = calculateDelay() + throttleDelay(request.getSerializedSize()) + reorderDelay();
+                deliverAfter(delay, () -> promise.complete(targetTransport.handleHeartbeat(request)),
+                        promise::completeExceptionally);
+            } catch (Exception e) {
+                promise.completeExceptionally(e);
+            }
+        }, promise::completeExceptionally);
+        return promise;
+    }
+
+    /** A node's answer to a heartbeat; a transport with no node refuses it, as it would any leader it does not follow. */
+    private HeartbeatResponse handleHeartbeat(HeartbeatRequest request) {
+        if (raftNode != null) return raftNode.handleHeartbeat(request);
+        return HeartbeatResponse.newBuilder().setTerm(request.getTerm()).setAccepted(false).build();
     }
 
     /** The extra delay of a reordered message, or none; reordering lets a later message overtake it. */
