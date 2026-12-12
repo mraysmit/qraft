@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Root } from '../Root';
 import { ApiError, type AuthorizationCheck, type QraftApi, type TokenBody } from '../api/client';
@@ -141,6 +141,46 @@ describe('creating a token', () => {
     await waitFor(() => expect(document.body.textContent).not.toContain(CREATED_SECRET));
   });
 
+  it('refuses a service identity that is neither a name nor name@tenant/namespace, before the review', async () => {
+    let created = 0;
+    show(writer({ createToken: () => {
+      created += 1;
+      return Promise.reject(new Error('not expected'));
+    } }));
+    fireEvent.click(await screen.findByText('Create token', { selector: 'button, button span' }));
+
+    type('Description', 'ci deploy');
+    type('Service identities', 'web, billing@acme');
+    fireEvent.click(button('Review'));
+
+    expect(await screen.findByText('A service identity is a name, or name@tenant/namespace.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Create token')).toBeNull();
+    expect(created).toBe(0);
+  });
+
+  it('copies the new secret to the clipboard when asked, and says so', async () => {
+    const written: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (text: string) => {
+      written.push(text);
+      return Promise.resolve();
+    } } });
+    try {
+      show(writer());
+      fireEvent.click(await screen.findByText('Create token', { selector: 'button, button span' }));
+      type('Description', 'ci deploy');
+      fireEvent.click(button('Review'));
+      fireEvent.click(await screen.findByText('Create', { selector: 'button, button span' }));
+      const secret = await screen.findByLabelText('New secret');
+
+      fireEvent.click(within(secret).getByText('Copy', { selector: 'button, button span' }));
+
+      expect(await within(secret).findByText('Copied', { selector: 'button, button span' })).toBeInTheDocument();
+      expect(written).toEqual([CREATED_SECRET]);
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
   it('settles an unknown outcome by finding the tokens with its description, and never creates again by itself', async () => {
     let sent = 0;
     const found = TokenSchema.parse({ ...TOKEN, accessorId: 'f0e1d2c3-b4a5-4697-8899-aabbccddeeff', description: 'ci deploy' });
@@ -205,6 +245,29 @@ describe('a token', () => {
     expect(bodies[0]?.[0]).toBe(TOKEN.accessorId);
     expect(bodies[0]?.[1].policies).toEqual([{ id: '00000000-0000-0000-0000-000000000002' }]);
     expect(bodies[0]?.[1].nodeIdentities).toEqual([{ nodeName: 'client-a' }, { nodeName: 'client-b' }]);
+  });
+
+  it('edits the token in use with its scoped identities as written, and warns that removing its acl:write is guarded', async () => {
+    at(`/ui/access/tokens/${TOKEN.accessorId}`);
+    const scoped = TokenSchema.parse({ ...TOKEN, serviceIdentities: [{ serviceName: 'billing', tenant: 'acme', namespace: 'prod' }] });
+    show(writer({ self: () => read(scoped, null), token: () => read(scoped, null) }));
+    fireEvent.click(await screen.findByText('Edit', { selector: 'button, button span' }));
+
+    expect((screen.getByLabelText('Service identities') as HTMLInputElement).value).toBe('billing@acme/prod');
+    fireEvent.click(button('Review'));
+
+    expect((await screen.findByLabelText('Update token')).textContent).toContain(
+      'This is the token in use: if the change removes its acl:write, the server allows it only while another token '
+      + 'holds acl:write without an expiry.');
+  });
+
+  it('gives no warning of the token in use when editing another token', async () => {
+    at(`/ui/access/tokens/${TOKEN.accessorId}`);
+    show(writer());
+    fireEvent.click(await screen.findByText('Edit', { selector: 'button, button span' }));
+    fireEvent.click(button('Review'));
+
+    expect((await screen.findByLabelText('Update token')).textContent).not.toContain('This is the token in use');
   });
 
   it('reviews a deletion by what depends on the token, and what revocation does', async () => {
