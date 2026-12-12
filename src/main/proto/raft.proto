@@ -15,6 +15,23 @@ service RaftService {
   rpc Join (JoinRequest) returns (MembershipResponse) {}
   rpc RemoveServer (RemoveServerRequest) returns (MembershipResponse) {}
   rpc Forward (ForwardRequest) returns (ForwardResponse) {}
+  rpc Heartbeat (HeartbeatRequest) returns (HeartbeatResponse) {}
+}
+
+// A leader's proof of life, answered off the receiver's transition order (heartbeat fast path list, decisions 1 and 2).
+// It carries no log position, entries or commit index, and answering it changes no term, role or log.
+message HeartbeatRequest {
+  int64 term = 1;                      // The leader's term
+  string leader_id = 2;                // The leader's name
+  string leader_server_id = 3;         // The leader's durable server ID
+  string target_server_id = 4;         // The server ID the leader means to reach; another server refuses
+}
+
+// Accepted only by a follower already following this leader in this term; anything else is refused unchanged.
+message HeartbeatResponse {
+  int64 term = 1;                      // The responder's current term
+  bool accepted = 2;                   // Whether the responder follows the sender in the request's term
+  string follower_server_id = 3;       // The responding server's durable server ID
 }
 
 // A write a follower received, sent to the leader to answer (write forwarding list, decision 1).
