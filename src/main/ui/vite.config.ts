@@ -64,5 +64,23 @@ export default defineConfig({
     // 2026-11-18 a machine short of CPU, other projects' tests beside the suite, ran two tests past 15 s; the limit is
     // now longer than several of the 15 s waits setupTests.ts allows, so a failing wait reports itself first.
     testTimeout: 60_000,
+    // Measured and checked by `npm test`, the run Maven makes, as JaCoCo checks the Java code; a run of chosen files
+    // measures nothing (UI test coverage task list, decisions 1 and 2). The report is written below target/.
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      // The tests, their helpers and fixtures, and the entry point that only mounts the interface into the page.
+      exclude: ['src/**/*.test.{ts,tsx}', 'src/setupTests.ts', 'src/views/testing.ts', 'src/api/fixtures.ts', 'src/main.tsx'],
+      reporter: ['text-summary', 'html', 'json-summary'],
+      reportsDirectory: fileURLToPath(new URL('../../../target/site/ui-coverage', import.meta.url)),
+      // About three points below what the tests reached on 2026-12-12 (lines 99.4%, functions 96.4%, branches 90.1%):
+      // room for ordinary change, while a new file of some 200 untested lines fails the build (decision 3).
+      thresholds: {
+        lines: 97,
+        statements: 97,
+        functions: 93,
+        branches: 87,
+      },
+    },
   },
 });
