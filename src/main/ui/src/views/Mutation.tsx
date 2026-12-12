@@ -115,11 +115,13 @@ export function Mutation<T>({ title, identity, review, action, idempotent, submi
 }) {
   const { mode } = useAccess();
   const [phase, setPhase] = useState<Phase>({ status: 'review' });
-  const [state, setState] = useState<{ reading: boolean; shown: ReactNode | null }>({ reading: false, shown: null });
+  // `read` is whether the current state was read: a read that failed shows why, but has not shown the state.
+  const [state, setState] = useState<{ reading: boolean; shown: ReactNode | null; read: boolean }>(
+    { reading: false, shown: null, read: false });
 
   const send = () => {
     setPhase({ status: 'submitting' });
-    setState({ reading: false, shown: null });
+    setState({ reading: false, shown: null, read: false });
     submit().then(
       (answer) => setPhase({ status: 'done', outcome: judge?.(answer) ?? { kind: 'committed', index: answer.index },
         requestId: answer.requestId, read: answer }),
@@ -130,10 +132,10 @@ export function Mutation<T>({ title, identity, review, action, idempotent, submi
 
   const readState = () => {
     if (refresh === undefined) return;
-    setState({ reading: true, shown: null });
+    setState({ reading: true, shown: null, read: false });
     refresh().then(
-      (shown) => setState({ reading: false, shown }),
-      (error: unknown) => setState({ reading: false,
+      (shown) => setState({ reading: false, shown, read: true }),
+      (error: unknown) => setState({ reading: false, read: false,
         shown: `The current state could not be read: ${error instanceof Error ? error.message : String(error)}` }),
     );
   };
@@ -191,7 +193,7 @@ export function Mutation<T>({ title, identity, review, action, idempotent, submi
               <Button loading={state.reading} onClick={readState}>Read the current state</Button>
             )}
             {(phase.outcome.kind === 'retryable'
-              || (phase.outcome.kind === 'unknown' && idempotent && state.shown !== null)) && (
+              || (phase.outcome.kind === 'unknown' && idempotent && state.read)) && (
               <Button onClick={send}>Submit again</Button>
             )}
             <Button onClick={onClose}>Close</Button>
