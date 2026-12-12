@@ -84,6 +84,52 @@ describe('sign-in', () => {
     expect(screen.getByText('Sign in', { selector: 'h2' })).toBeInTheDocument();
   });
 
+  it('refuses an empty secret without asking the server', async () => {
+    const { api, calls } = recordingApi(fakeApi());
+    const session = memorySession();
+    render(<Root bootstrap={BOOTSTRAP} api={api} session={session} />);
+
+    await signIn('   ');
+
+    expect(await screen.findByText('Enter the secret of your token.')).toBeInTheDocument();
+    expect(calls).toEqual([]);
+    expect(session.secret()).toBeNull();
+  });
+
+  it('says when the token the tab holds cannot be checked, and checks it again when asked', async () => {
+    // Root's StrictMode mounts the gate twice in a test, so the server stays unreachable until the retry, rather than
+    // failing one numbered call.
+    let reachable = false;
+    const { api, calls } = recordingApi(fakeApi({
+      self: () => reachable ? read(TokenSchema.parse(TOKEN), null) : Promise.reject(new Error('connection refused')),
+    }));
+    const session = memorySession('held-secret');
+    at('/ui/nowhere');
+    render(<Root bootstrap={BOOTSTRAP} api={api} session={session} />);
+
+    expect(await screen.findByText('The token could not be checked')).toBeInTheDocument();
+    expect(screen.getByText('connection refused')).toBeInTheDocument();
+    expect(session.secret()).toBe('held-secret');
+    expect(calls).not.toContain('authorize');
+
+    reachable = true;
+    fireEvent.click(screen.getByText('Try again', { selector: 'button span, button' }));
+
+    expect(await opened()).toBeInTheDocument();
+    expect(calls).toContain('authorize');
+    expect(session.secret()).toBe('held-secret');
+  });
+
+  it('ends the session when the token the tab holds is unknown at its check, and asks for another', async () => {
+    const session = memorySession('revoked-secret');
+    at('/ui/nowhere');
+    render(<Root bootstrap={BOOTSTRAP} api={fakeApi({ self: () => Promise.reject(notFound()) })} session={session} />);
+
+    expect(await screen.findByText(/Your session ended: the server no longer knows the token/)).toBeInTheDocument();
+    expect(screen.getByText('Sign in', { selector: 'h2' })).toBeInTheDocument();
+    expect(session.secret()).toBeNull();
+  });
+
   it('opens the interface on a reload with the secret the tab holds, once the server knows it', async () => {
     const { api, calls } = recordingApi(fakeApi());
     at('/ui/nowhere');
