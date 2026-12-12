@@ -17,7 +17,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { AccessProvider, unrestricted } from '../access';
-import { ApiError, type Read } from '../api/client';
+import { ApiError, MalformedResponseError, type Read } from '../api/client';
 import { RouterProvider } from '../routing';
 import { Mutation, outcomeOf } from './Mutation';
 import { read } from './testing';
@@ -151,6 +151,67 @@ describe('the mutation workflow', () => {
 
     expect(await screen.findByText(/Committed and applied at index 44/)).toBeInTheDocument();
     expect(sent).toEqual([1, 2]);
+  });
+
+  it('offers no second submit when the current state could not be read, and lets it be read again', async () => {
+    // UI/UX design section 11: after an unknown outcome the interface offers to read the current state, "and then"
+    // to submit again an idempotent change; a read that failed has not shown the state.
+    const { sent, submit } = submits(new ApiError('/v1/acl/token', 0, 'outcome_unknown', 'no answer', false, null, null), 45);
+    let reads = 0;
+    renderMutation(submit, {
+      refresh: () => {
+        reads += 1;
+        return reads === 1 ? Promise.reject(new Error('connection refused')) : Promise.resolve('The token still exists.');
+      },
+    });
+
+    confirm();
+    await outcome();
+    fireEvent.click(screen.getByText('Read the current state', { selector: 'button, button span' }));
+
+    expect(await screen.findByText('The current state could not be read: connection refused')).toBeInTheDocument();
+    expect(screen.queryByText('Submit again', { selector: 'button, button span' })).toBeNull();
+
+    fireEvent.click(screen.getByText('Read the current state', { selector: 'button, button span' }));
+    expect(await screen.findByText('The token still exists.')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Submit again', { selector: 'button, button span' }));
+
+    expect(await screen.findByText(/Committed and applied at index 45/)).toBeInTheDocument();
+    expect(sent).toEqual([1, 2]);
+  });
+
+  it('tells a token the server no longer knows as a reason to sign in again, not a missing permission', async () => {
+    renderMutation(submits(refusal(403, 'token_not_found')).submit);
+
+    confirm();
+
+    const reported = await outcome();
+    expect(reported.textContent).toContain('The server no longer knows your token: sign in again.');
+    expect(reported.textContent).not.toContain('lacks the permission');
+    expect(screen.queryByText('Submit again', { selector: 'button, button span' })).toBeNull();
+  });
+
+  it('reads an answer not in the expected form as unknown, linking the audit of the request it names', async () => {
+    renderMutation(submits(new MalformedResponseError('/v1/acl/token', 'req-50', 'a field is missing')).submit);
+
+    confirm();
+
+    const reported = await outcome();
+    expect(reported.textContent).toContain('Outcome unknown');
+    expect(reported.textContent).toContain("The server's answer to /v1/acl/token is not in the expected form: a field is missing");
+    expect(screen.getByText('Audit events of this request', { selector: 'a' }).getAttribute('href'))
+      .toBe('/ui/events?category=audit&correlation=req-50');
+  });
+
+  it('reads a failure that is no answer from the server as unknown, with no request to audit', async () => {
+    renderMutation(submits(new TypeError('Failed to fetch')).submit);
+
+    confirm();
+
+    const reported = await outcome();
+    expect(reported.textContent).toContain('Outcome unknown');
+    expect(reported.textContent).toContain('Failed to fetch');
+    expect(screen.queryByText('Audit events of this request', { selector: 'a' })).toBeNull();
   });
 
   it('never offers to submit a change that is not idempotent again after an unknown outcome', async () => {
