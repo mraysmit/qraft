@@ -19,6 +19,7 @@ package dev.mars.qraft.raft;
 
 import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
+import dev.mars.qraft.raft.grpc.HeartbeatRequest;
 import dev.mars.qraft.raft.grpc.InstallSnapshotRequest;
 import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
 import dev.mars.qraft.raft.grpc.JoinRequest;
@@ -243,6 +244,29 @@ class GrpcRaftTransportTest {
 
             ExecutionException failed = assertThrows(ExecutionException.class, () -> transport.sendPreVote("older",
                     PreVoteRequest.newBuilder().setTerm(1).setCandidateId("client").build()).get(10, TimeUnit.SECONDS));
+
+            assertInstanceOf(UnsupportedOperationException.class, failed.getCause(), failed.getCause().toString());
+            assertTrue(failed.getCause().getMessage().contains("older"), failed.getCause().getMessage());
+        } finally {
+            olderServer.shutdownNow().awaitTermination(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    @DisplayName("A peer that does not implement Heartbeat fails the call as unsupported, not as a failed RPC")
+    void aPeerThatDoesNotImplementHeartbeatFailsTheCallAsUnsupported() throws Exception {
+        Server olderServer = ServerBuilder.forPort(0).addService(new RaftServiceGrpc.RaftServiceImplBase() {
+            @Override
+            public void requestVote(VoteRequest request, StreamObserver<VoteResponse> responseObserver) {
+                responseObserver.onNext(VoteResponse.getDefaultInstance());
+                responseObserver.onCompleted();
+            }
+        }).build().start();
+        try {
+            GrpcRaftTransport transport = startedTransport(Map.of("older", "localhost:" + olderServer.getPort()));
+
+            ExecutionException failed = assertThrows(ExecutionException.class, () -> transport.sendHeartbeat("older",
+                    HeartbeatRequest.newBuilder().setTerm(1).setLeaderId("client").build()).get(10, TimeUnit.SECONDS));
 
             assertInstanceOf(UnsupportedOperationException.class, failed.getCause(), failed.getCause().toString());
             assertTrue(failed.getCause().getMessage().contains("older"), failed.getCause().getMessage());
