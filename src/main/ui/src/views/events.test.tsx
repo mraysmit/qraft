@@ -193,6 +193,114 @@ describe('Events', () => {
     expect(asked.at(-1)).toEqual({ limit: 1000, after: cursor(1) });
   });
 
+  it.each([
+    ['history_gap', /dropped events before the interface read them/],
+    ['other_boot', /The server restarted: its journal began again/],
+    ['invalid', /The server restarted: its journal began again/],
+  ] as const)('reads the journal again from its start when a read from its cursor answers %s', async (status, said) => {
+    const { api, asked, watches } = journal([
+      eventPage([qraftEvent(1, { type: 'old.event' })]),
+      eventPage([], status, 1),
+      eventPage([qraftEvent(5, { type: 'new.event' })]),
+    ]);
+    const time = renderApp(api);
+    await waitFor(() => expect(watches).toHaveLength(1));
+    act(() => watches[0]?.handlers.onError(new Error('connection reset')));
+    await screen.findByText(/The watch stopped: connection reset/);
+
+    act(() => time.fire());
+
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    await waitFor(() => expect(listed()).toEqual(['new.event']));
+    expect(asked).toEqual([{ limit: 1000 }, { limit: 1000, after: cursor(1) }, { limit: 1000 }]);
+    expect(watches[1]?.query).toEqual({ after: cursor(5) });
+  });
+
+  it('reports a journal that answers a history gap from its very start, and reads it again after a few seconds', async () => {
+    const { api, asked, watches } = journal([eventPage([], 'history_gap'), eventPage([qraftEvent(2, { type: 'later.event' })])]);
+    const time = renderApp(api);
+
+    expect(await screen.findByText(/The watch stopped: The journal answered history_gap from its start/)).toBeInTheDocument();
+    expect(screen.getByText('Stopped at cursor the journal start')).toBeInTheDocument();
+    expect(watches).toHaveLength(0);
+
+    act(() => time.fire());
+
+    await waitFor(() => expect(listed()).toEqual(['later.event']));
+    expect(asked).toEqual([{ limit: 1000 }, { limit: 1000 }]);
+    expect(watches.map((watch) => watch.query)).toEqual([{ after: cursor(2) }]);
+  });
+
+  it('tries a failed read of the journal again after a few seconds, from the journal start', async () => {
+    const asked: EventQuery[] = [];
+    const recorder = watchRecorder();
+    const api = fakeApi({
+      events: (query) => {
+        asked.push(query);
+        return asked.length === 1 ? Promise.reject(new Error('connection refused'))
+          : read(eventPage([qraftEvent(1, { type: 'first.event' })]), null);
+      },
+      watchEvents: recorder.watchEvents,
+    });
+    const time = renderApp(api);
+
+    expect(await screen.findByText(/The watch stopped: connection refused/)).toBeInTheDocument();
+    expect(recorder.watches).toHaveLength(0);
+
+    act(() => time.fire());
+
+    await waitFor(() => expect(listed()).toEqual(['first.event']));
+    expect(asked).toEqual([{ limit: 1000 }, { limit: 1000 }]);
+    expect(recorder.watches.map((watch) => watch.query)).toEqual([{ after: cursor(1) }]);
+  });
+
+  it('opens no watch when paused while the journal is read, and follows from its cursor on resuming', async () => {
+    const asked: EventQuery[] = [];
+    const recorder = watchRecorder();
+    let answer: (page: EventPage) => void = () => undefined;
+    const api = fakeApi({
+      events: (query) => {
+        asked.push(query);
+        if (asked.length > 1) return read(eventPage([], 'complete', 1), null);
+        return new Promise((resolve) => {
+          answer = (page) => void read(page, null).then(resolve);
+        });
+      },
+      watchEvents: recorder.watchEvents,
+    });
+    renderApp(api);
+    await waitFor(() => expect(asked).toHaveLength(1));
+
+    fireEvent.click(screen.getByText('Pause live updates'));
+    act(() => answer(eventPage([qraftEvent(1, { type: 'first.event' })])));
+
+    expect(await screen.findByText(`Paused at cursor ${cursor(1)}`)).toBeInTheDocument();
+    expect(listed()).toEqual(['first.event']);
+    expect(recorder.watches).toHaveLength(0);
+
+    fireEvent.click(screen.getByText('Resume live updates'));
+
+    await waitFor(() => expect(recorder.watches).toHaveLength(1));
+    expect(asked.at(-1)).toEqual({ limit: 1000, after: cursor(1) });
+    expect(recorder.watches[0]?.query).toEqual({ after: cursor(1) });
+  });
+
+  it.each(['failed', 'server_stopping'] as const)('tries a watch the server ended as %s again after a few seconds, from its cursor',
+    async (reason) => {
+      const { api, asked, watches } = journal([eventPage([qraftEvent(1)]), eventPage([], 'complete', 1)]);
+      const time = renderApp(api);
+      await waitFor(() => expect(watches).toHaveLength(1));
+
+      act(() => watches[0]?.handlers.onEnd({ reason, resumeAfter: cursor(1) }));
+
+      expect(await screen.findByText(`The watch stopped: the server ended it (${reason}). It is tried again in a few seconds, from its cursor.`))
+        .toBeInTheDocument();
+      act(() => time.fire());
+      await waitFor(() => expect(watches).toHaveLength(2));
+      expect(asked.at(-1)).toEqual({ limit: 1000, after: cursor(1) });
+      expect(watches[1]?.query).toEqual({ after: cursor(1) });
+    });
+
   it('reads the category chosen, and follows only it', async () => {
     const { api, asked, watches } = journal([eventPage([qraftEvent(1)])]);
     renderApp(api);
