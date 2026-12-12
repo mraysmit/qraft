@@ -130,6 +130,16 @@ describe('the Status page', () => {
     expect(page.textContent).toContain('No token expires within 60 minutes.');
   });
 
+  it('says when no management token exists', async () => {
+    at('/ui/access');
+    const status = AclStatusSchema.parse({ ...ACL_STATUS, managementTokens: [] });
+    render(<Root bootstrap={BOOTSTRAP} api={fakeApi({ authorize: granting('acl:read'), aclStatus: () => read(status, null) })}
+      session={memorySession('held')} />);
+
+    const page = await screen.findByLabelText('Security status');
+    expect(page.textContent).toContain('No management token exists.');
+  });
+
   it('says there is no access control on a server without it, reading nothing', async () => {
     at('/ui/access');
     const { api, calls } = recordingApi(fakeApi());
