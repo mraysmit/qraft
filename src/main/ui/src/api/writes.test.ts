@@ -198,3 +198,18 @@ describe('a write sent and never answered', () => {
     expect((read as ApiError).code, 'a read that is not answered changed nothing').toBe('unreachable');
   });
 });
+
+describe('a write the server refused', () => {
+  it("is the server's refusal, with its code, status and request ID, never an unknown outcome", async () => {
+    const { fetcher } = server(() => new Response(JSON.stringify({ code: 'acl_lockout', retryable: false,
+      message: 'The change would leave no token with acl:write', requestId: 'req-51' }),
+    { status: 409, headers: { 'Content-Type': 'application/json', 'X-Qraft-Request-Id': 'req-51' } }));
+    const api = createApi('/', fetcher);
+
+    const write = await api.deleteToken(TOKEN.accessorId).catch((error: unknown) => error);
+
+    expect(write).toBeInstanceOf(ApiError);
+    expect(write).toMatchObject({ status: 409, code: 'acl_lockout', retryable: false, requestId: 'req-51',
+      message: 'The change would leave no token with acl:write' });
+  });
+});
