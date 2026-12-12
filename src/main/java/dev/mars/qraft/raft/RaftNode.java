@@ -131,10 +131,20 @@ public class RaftNode {
     private volatile String currentLeaderId = null;
     /** Leader contact remains live for the minimum election timeout. */
     private boolean leaderContactActive;
-    /** When this node last heard from a leader, on the timer scheduler's clock; read by HTTP threads too. */
-    private volatile long lastLeaderContactNanos;
+    /**
+     * When this node last heard from a leader, on the timer scheduler's clock; read by HTTP threads too. The state
+     * loop and the heartbeat fast path both write it, and it only moves forward.
+     */
+    private final java.util.concurrent.atomic.AtomicLong lastLeaderContactNanos =
+            new java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE);
+    /** Heartbeats the fast path has accepted; the election timer notes the count when it is armed. */
+    private final java.util.concurrent.atomic.AtomicLong fastPathContacts = new java.util.concurrent.atomic.AtomicLong();
+    /** {@link #fastPathContacts} when the election timer was last armed, read on the state loop only. */
+    private long fastPathContactsWhenArmed;
     /** Whether this node has ever heard from a leader, for a read's {@code X-Qraft-Last-Contact}. */
     private volatile boolean heardFromLeader;
+    /** Written by {@link #knownLeader} on the state loop; read by the heartbeat fast path on the transport's thread. */
+    private volatile FollowedLeader followedLeader;
 
     // ========== SNAPSHOT STATE ==========
     /** The log index of the last entry included in the most recent snapshot.
@@ -1552,7 +1562,7 @@ public class RaftNode {
     public long millisSinceLeaderContact() {
         if (state == State.LEADER) return 0;
         if (!heardFromLeader) return -1;
-        return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(timerScheduler.nanoTime() - lastLeaderContactNanos);
+        return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(timerScheduler.nanoTime() - lastLeaderContactNanos.get());
     }
 
     public boolean isFenced() {
@@ -1828,7 +1838,37 @@ public class RaftNode {
     /** Records the leader this node knows, which only the state loop changes, and tells the listeners of a change. */
     private void knownLeader(String leaderId) {
         currentLeaderId = leaderId;
+        // One value, so the heartbeat fast path never reads a leader with another term's number. Every caller has
+        // already set the term the leader belongs to.
+        followedLeader = leaderId == null ? null : new FollowedLeader(currentTerm, leaderId);
         notifyLeaderChangeListeners();
+    }
+
+    /** The leader this node knows and the term it knows it in, as {@link #knownLeader} last published them. */
+    private record FollowedLeader(long term, String leaderId) {}
+
+    /**
+     * Records contact with the leader now; a later write from the other thread never moves it back. Times are
+     * compared by their difference, as {@link System#nanoTime} requires, and the first contact replaces the
+     * unset value whatever its sign.
+     */
+    private void noteLeaderContact() {
+        lastLeaderContactNanos.accumulateAndGet(timerScheduler.nanoTime(),
+                (previous, now) -> previous == Long.MIN_VALUE || now - previous > 0 ? now : previous);
+        heardFromLeader = true;
+    }
+
+    /**
+     * Whether a follower's election timer fired while the leader it follows still answers: the fast path accepted a
+     * heartbeat from it since the timer was armed, within an election timeout. Its AppendEntries wait in the
+     * transition order meanwhile, so they reset nothing; {@code hashicorp/raft}'s {@code runFollower} checks its
+     * {@code LastContact} the same way.
+     */
+    private boolean leaderHeardOnFastPathSinceArmed() {
+        return state == State.FOLLOWER && currentLeaderId != null
+                && fastPathContacts.get() != fastPathContactsWhenArmed
+                && timerScheduler.nanoTime() - lastLeaderContactNanos.get()
+                < TimeUnit.MILLISECONDS.toNanos(electionTimeoutMs);
     }
 
     /**
@@ -2001,12 +2041,19 @@ public class RaftNode {
         long jitterBound = Math.min(electionTimeoutMs, Long.MAX_VALUE - electionTimeoutMs);
         long timeout = electionTimeoutMs + (long) (Math.random() * jitterBound);
         long timerGeneration = electionTimerGeneration;
+        fastPathContactsWhenArmed = fastPathContacts.get();
 
         electionTimerId = setTimer(timeout, id -> onElectionTimer(id, timerGeneration));
     }
 
     private void onElectionTimer(long timerId, long timerGeneration) {
         if (timerId != electionTimerId || timerGeneration != electionTimerGeneration) return;
+        if (leaderHeardOnFastPathSinceArmed()) {
+            logger.debug("Leader {} still answers on the heartbeat fast path; election timer armed again",
+                    currentLeaderId);
+            resetElectionTimer();
+            return;
+        }
         electionTimerId = -1;
         leaderContactActive = false;
         if (transitionSequencer.isFenced()) {
@@ -2649,8 +2696,73 @@ public class RaftNode {
         if (state != State.LEADER)
             return;
 
-        for (RaftConfiguration.Server peer : peers()) sendAppendEntries(peer.name(), true);
+        for (RaftConfiguration.Server peer : peers()) {
+            sendAppendEntries(peer.name(), true);
+            sendFastPathHeartbeat(peer.name());
+        }
     }
+
+    /**
+     * Sends {@code target} a heartbeat that a follower answers without waiting for its transitions, beside the
+     * AppendEntries of the same round, which still carries replication, the commit index and every change of term
+     * (heartbeat fast path list, decision 5). An accepted answer counts as contact; a refusal, a failure and a peer
+     * without the RPC count nothing, and the AppendEntries reports an unreachable peer.
+     */
+    private void sendFastPathHeartbeat(String target) {
+        long originatingTerm = currentTerm;
+        long originatingGeneration = leadershipGeneration;
+        long sequence = ++appendSequence;
+        dev.mars.qraft.raft.grpc.HeartbeatRequest request = dev.mars.qraft.raft.grpc.HeartbeatRequest.newBuilder()
+                .setTerm(originatingTerm)
+                .setLeaderId(nodeId)
+                .setLeaderServerId(serverId)
+                .setTargetServerId(serverIdOfPeer(target))
+                .build();
+        transport.sendHeartbeat(target, request).whenComplete(Completions.outcome(
+                response -> {
+                    if (response.getAccepted()) {
+                        handleAcceptedHeartbeat(target, response, originatingTerm, originatingGeneration, sequence);
+                    }
+                },
+                error -> logger.debug("Heartbeat to {} was not answered: {}",
+                        target, Completions.unwrap(error).toString())));
+    }
+
+    private void handleAcceptedHeartbeat(String peerId, dev.mars.qraft.raft.grpc.HeartbeatResponse response,
+                                         long originatingTerm, long originatingGeneration, long sequence) {
+        transitionSequencer.submit(
+                        "heartbeat-answer:" + peerId + ":" + originatingTerm,
+                        RaftTransitionSequencer.FailurePolicy.CONTINUE,
+                        () -> CompletableFuture.completedFuture(new HeartbeatAnswer(
+                                peerId, response, originatingTerm, originatingGeneration, sequence)),
+                        this::applyAcceptedHeartbeat)
+                .whenComplete(Completions.onFailure(rejected -> logger.debug(
+                        "Could not admit the heartbeat answer from {}: {}", peerId, rejected.toString())));
+    }
+
+    /**
+     * Counts an accepted heartbeat as an answered request, as {@link #applyAppendEntriesResponse} counts any answer in
+     * this leadership: for check-quorum, the read barrier, promotion health and failed-voter cleanup. It moves no
+     * {@code matchIndex} or {@code nextIndex}: a heartbeat says nothing of the follower's log.
+     */
+    private Void applyAcceptedHeartbeat(HeartbeatAnswer answer) {
+        if (!fromConfiguredServer(answer.peerId(), answer.response().getFollowerServerId())) {
+            logger.debug("Ignoring a heartbeat answer from {} with server ID {}, which is not the configured server",
+                    answer.peerId(), answer.response().getFollowerServerId());
+            return null;
+        }
+        if (!isCurrentLeadership(answer.originatingTerm(), answer.originatingGeneration())
+                || answer.response().getTerm() != currentTerm) {
+            return null;
+        }
+        recordPeerContact(answer.peerId());
+        answeredSequence.merge(answer.peerId(), answer.sequence(), Math::max);
+        checkReadBarriers();
+        return null;
+    }
+
+    private record HeartbeatAnswer(String peerId, dev.mars.qraft.raft.grpc.HeartbeatResponse response,
+                                   long originatingTerm, long originatingGeneration, long sequence) {}
 
     private void failPendingCommands(Throwable cause) {
         pendingCommands.values().forEach(promise -> promise.completeExceptionally(cause));
@@ -2757,7 +2869,7 @@ public class RaftNode {
      */
     private boolean liveLeaderKnown() {
         return state == State.LEADER || (leaderContactActive
-                && timerScheduler.nanoTime() - lastLeaderContactNanos
+                && timerScheduler.nanoTime() - lastLeaderContactNanos.get()
                 < TimeUnit.MILLISECONDS.toNanos(electionTimeoutMs));
     }
 
@@ -2898,6 +3010,36 @@ public class RaftNode {
             }
         });
         return response.thenApply(this::fromThisFollower);
+    }
+
+    /**
+     * Answers a leader's heartbeat on the caller's thread, without waiting for this server's transitions, so a
+     * follower busy with a sync or a snapshot still answers (heartbeat fast path list). It accepts only the leader it
+     * already follows, in its current term, while it is a running follower that is not fenced; it never changes the
+     * term, the role or the known leader. Any other heartbeat is refused with this server's term, and the
+     * AppendEntries the leader sends beside it makes every change, in the transition order (decision 2, after
+     * {@code hashicorp/raft} PR #753 and issue #742).
+     */
+    public dev.mars.qraft.raft.grpc.HeartbeatResponse handleHeartbeat(dev.mars.qraft.raft.grpc.HeartbeatRequest request) {
+        requireNonNull(request, "request");
+        FollowedLeader followed = followedLeader;
+        boolean accepted = running
+                && !transitionSequencer.isFenced()
+                && !isMeantForAnotherServer(request.getTargetServerId())
+                && state == State.FOLLOWER
+                && followed != null
+                && followed.term() == request.getTerm()
+                && followed.leaderId().equals(request.getLeaderId())
+                && currentTerm == request.getTerm();
+        if (accepted) {
+            noteLeaderContact();
+            fastPathContacts.incrementAndGet();
+        }
+        return dev.mars.qraft.raft.grpc.HeartbeatResponse.newBuilder()
+                .setTerm(currentTerm)
+                .setAccepted(accepted)
+                .setFollowerServerId(serverId)
+                .build();
     }
 
     /**
@@ -3058,8 +3200,7 @@ public class RaftNode {
         }
         knownLeader(request.getLeaderId());
         leaderContactActive = true;
-        lastLeaderContactNanos = timerScheduler.nanoTime();
-        heardFromLeader = true;
+        noteLeaderContact();
         resetElectionTimer();
 
         if (decision.requestFailure() != null) {
@@ -4253,8 +4394,7 @@ public class RaftNode {
         if (plan.clearAssemblers()) pendingInstalls.clear();
         knownLeader(request.getLeaderId());
         leaderContactActive = true;
-        lastLeaderContactNanos = timerScheduler.nanoTime();
-        heardFromLeader = true;
+        noteLeaderContact();
         resetElectionTimer();
 
         if (plan.removeAssembler()) pendingInstalls.remove(request.getLeaderId());
