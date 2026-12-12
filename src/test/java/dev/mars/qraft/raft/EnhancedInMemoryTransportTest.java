@@ -19,6 +19,8 @@ package dev.mars.qraft.raft;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
+import dev.mars.qraft.raft.grpc.HeartbeatRequest;
+import dev.mars.qraft.raft.grpc.HeartbeatResponse;
 import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
@@ -95,6 +97,37 @@ class EnhancedInMemoryTransportTest {
         InMemoryTransportSimulatorFixture.healPartitions();
         cluster.heartbeatUntil(node("node2"), () -> everyoneFollows("node2"), "node1 follows node2 once healed");
         assertEquals(List.of("node2"), leaders());
+    }
+
+    @Test
+    void aHeartbeatCrossesTheNetworkToTheNodeItNamesAndIsAcceptedByAFollowerOfTheSender() throws Exception {
+        build("node1", "node2");
+        startAll(nodes.values().toArray(RaftNode[]::new));
+        electAndFollow("node1");
+
+        HeartbeatResponse answer = await(transports.get("node1").sendHeartbeat("node2", heartbeatFromNode1To("node2")));
+
+        assertTrue(answer.getAccepted(), answer.toString());
+        assertEquals(ManualRaftClusterFixture.serverIdOf("node2"), answer.getFollowerServerId());
+    }
+
+    @Test
+    void aPartitionStopsHeartbeatsAsItStopsEveryOtherRequest() throws Exception {
+        build("node1", "node2");
+        startAll(nodes.values().toArray(RaftNode[]::new));
+        electAndFollow("node1");
+        InMemoryTransportSimulatorFixture.createPartition(Set.of("node1"), Set.of("node2"));
+
+        Throwable failure = transports.get("node1").sendHeartbeat("node2", heartbeatFromNode1To("node2"))
+                .handle((ignored, error) -> error).get(10, TimeUnit.SECONDS);
+
+        assertEquals("Network partition", failure == null ? null : failure.getMessage());
+    }
+
+    private HeartbeatRequest heartbeatFromNode1To(String target) {
+        return HeartbeatRequest.newBuilder().setTerm(node("node1").getCurrentTerm()).setLeaderId("node1")
+                .setLeaderServerId(ManualRaftClusterFixture.serverIdOf("node1"))
+                .setTargetServerId(ManualRaftClusterFixture.serverIdOf(target)).build();
     }
 
     @Test
