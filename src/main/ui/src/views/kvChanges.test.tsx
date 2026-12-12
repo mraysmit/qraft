@@ -18,7 +18,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { type Access, unrestricted } from '../access';
-import type { AuthorizationCheck, QraftApi, Read, ReadOptions, Scope } from '../api/client';
+import { ApiError, type AuthorizationCheck, type QraftApi, type Read, type ReadOptions, type Scope } from '../api/client';
 import type { KvEntry } from '../api/schemas';
 import { BOOTSTRAP, fakeApi, kvEntry, manualScheduler, read } from './testing';
 
@@ -185,6 +185,42 @@ describe('changing an entry', () => {
     expect(await screen.findByText('This value is binary, which the interface does not edit.')).toBeInTheDocument();
     expect(screen.queryByText('Edit', { selector: 'button' })).toBeNull();
     expect(screen.getByText('Delete', { selector: 'button' })).toBeInTheDocument();
+  });
+
+  it('does not edit flags above the safe integers, which would be written back rounded, and still deletes the entry', async () => {
+    at('/ui/kv?path=app%2Fconfig');
+    renderApp(fakeApi({ authorize: writing('app/config').authorize,
+      kvEntry: () => read(kvEntry('app/config', 'text', { Flags: 2 ** 64 - 1 }), 30) }));
+
+    expect(await screen.findByText('These flags cannot be written back exactly, so the interface does not edit this entry.'))
+      .toBeInTheDocument();
+    expect(screen.queryByText('Edit', { selector: 'button' })).toBeNull();
+    expect(screen.getByText('Delete', { selector: 'button' })).toBeInTheDocument();
+  });
+
+  const NOW: [string, KvEntry | null, string][] = [
+    ['the entry as it is now', kvEntry('app/config', '{"replicas":5}', { Flags: 7, ModifyIndex: 25 }),
+      'The entry is at index 25 now, its value 14 bytes.'],
+    ['that the key is gone', null, 'No key app/config exists now.'],
+  ];
+  it.each(NOW)('after a deletion with an unknown outcome, reads %s', async (_, now, said) => {
+    at('/ui/kv?path=app%2Fconfig');
+    let reads = 0;
+    renderApp(fakeApi({
+      authorize: writing('app/config').authorize,
+      kvEntry: () => {
+        reads += 1;
+        return read(reads === 1 ? kvEntry('app/config', '{"replicas":3}', { Flags: 7 }) : now, 30);
+      },
+      kvDelete: () => Promise.reject(new ApiError('/v1/kv/app/config', 0, 'outcome_unknown', 'no answer', false, null, null)),
+    }));
+
+    await pressed('Delete');
+    fireEvent.click(screen.getAllByText('Delete', { selector: 'button, button span' }).at(-1)!);
+    expect((await outcome()).textContent).toContain('Outcome unknown');
+    press('Read the current state');
+
+    expect(await screen.findByText(said)).toBeInTheDocument();
   });
 });
 
