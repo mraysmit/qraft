@@ -22,6 +22,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 
+import dev.mars.qraft.raft.grpc.HeartbeatRequest;
+import dev.mars.qraft.raft.grpc.HeartbeatResponse;
 import dev.mars.qraft.raft.grpc.JoinRequest;
 import dev.mars.qraft.raft.grpc.MembershipResponse;
 import dev.mars.qraft.raft.grpc.PreVoteRequest;
@@ -48,7 +50,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -292,6 +296,27 @@ class GrpcRaftIntegrationTest {
         assertEquals(termBefore, answer.getTerm(), "and carries that server's own term");
         assertEquals(termBefore, peer.node().getCurrentTerm(), "asking it adopted nothing");
         assertEquals(RaftNode.State.FOLLOWER, peer.node().getState());
+    }
+
+    @Test
+    void aHeartbeatIsAnsweredOverGrpcByTheServerAskedAndChangesNothingThere() throws Exception {
+        List<Member> cluster = startCluster("node1", "node2", "node3");
+        Member sender = cluster.get(0);
+        Member peer = cluster.get(1);
+        long termBefore = peer.node().getCurrentTerm();
+
+        HeartbeatResponse answer = sender.transport().sendHeartbeat("node2", HeartbeatRequest.newBuilder()
+                .setTerm(termBefore + 1).setLeaderId("node1")
+                .setLeaderServerId(ManualRaftClusterFixture.serverIdOf("node1"))
+                .setTargetServerId(ManualRaftClusterFixture.serverIdOf("node2")).build()).get(10, TimeUnit.SECONDS);
+
+        assertEquals(ManualRaftClusterFixture.serverIdOf("node2"), answer.getFollowerServerId(),
+                "the answer comes from the server that was asked");
+        assertEquals(termBefore, answer.getTerm(), "and carries that server's own term");
+        assertFalse(answer.getAccepted(), "a server that follows no leader in that term does not accept it");
+        assertEquals(termBefore, peer.node().getCurrentTerm(), "a heartbeat adopts no term");
+        assertEquals(RaftNode.State.FOLLOWER, peer.node().getState());
+        assertNull(peer.node().getLeaderId(), "and makes no leader known");
     }
 
     @Test
