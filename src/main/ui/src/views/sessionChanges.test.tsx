@@ -19,7 +19,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { type Access, unrestricted } from '../access';
 import { ApiError, type AuthorizationCheck, type QraftApi, type SessionBody } from '../api/client';
-import { BOOTSTRAP, fakeApi, manualScheduler, node, read, SESSION_A, SESSION_B } from './testing';
+import { BOOTSTRAP, changingRead, fakeApi, manualScheduler, node, read, SESSION_A, SESSION_B, SESSIONS } from './testing';
 
 // UI-6 Sessions, Locks and Watches task list, Phase 2: creating, renewing and destroying sessions through the mutation
 // workflow, each behind session:write on the session's node (decisions 7 and 8).
@@ -200,6 +200,28 @@ describe("a session's changes", () => {
     fireEvent.click(review.querySelector('button.ant-btn-primary')!);
     expect((await outcome()).textContent).toContain('Committed and applied.');
     expect(destroyed).toEqual([SESSION_A]);
+  });
+
+  it("keep a destruction's outcome on the page once the live read finds the session gone, until it is closed", async () => {
+    // UI test additions task list, step 4: the page's blocking read answers without the session as soon as it is
+    // destroyed, and the outcome went with the session.
+    at(`/ui/sessions/${SESSION_A}`);
+    const sessions = changingRead(() => read(SESSIONS(), 44),
+      () => read({ ...SESSIONS(), Sessions: SESSIONS().Sessions.filter((session) => session.ID !== SESSION_A) }, 45));
+    renderApp({ ...fakeApi({ authorize: writing('node-a').authorize, destroySession: () => {
+      sessions.change();
+      return read(true, null);
+    } }), sessions: sessions.read });
+
+    await pressed('Destroy');
+    const review = await screen.findByLabelText(`Destroy session ${SESSION_A}`);
+    fireEvent.click(review.querySelector('button.ant-btn-primary')!);
+
+    expect(await screen.findByText(`No session ${SESSION_A} exists: it has ended, or never existed.`)).toBeInTheDocument();
+    expect((await outcome()).textContent).toContain('Committed and applied.');
+    press('Close');
+    expect(screen.queryByLabelText('Outcome')).toBeNull();
+    expect(screen.queryByText('Destroy', { selector: 'button, button span' })).toBeNull();
   });
 
   it('offer no renewal for a session without a TTL', async () => {
