@@ -20,8 +20,9 @@ repository are in [AGENTS.md](../AGENTS.md). The Jenkins job itself is described
   alone. `EmbeddedUiResourcesTest` reads what that build embeds, so it passes only after a Maven build.
   `AdminUiDataContractTest` saves each answer it reads from a real server in `target/ui-contract/`, and Vitest, which
   Maven runs as `npm test -- --mode=maven`, parses each with the schema the interface reads it with
-  (`src/main/ui/src/api/contract.test.ts`). In that mode a missing answer fails the run; a run of Vitest outside
-  Maven, with no saved answers, skips the contract test.
+  (`src/main/ui/src/api/contract.test.ts`), and reads the event stream it saved, in `target/ui-contract/streams/`,
+  with the interface's own watch. In that mode a missing answer fails the run; a run of Vitest outside Maven, with no
+  saved answers, skips the contract test.
 
 In PowerShell, quote every `-D` argument, for example `"-Dtest=RaftNodeTest"`; otherwise PowerShell splits the
 argument at the dot.
@@ -181,8 +182,10 @@ The Docker tests deploy themselves; nothing is deployed by hand first.
 
 `DockerAdminUiBrowserTest` drives the interface in a real browser: a `selenium/standalone-chromium` container, of the
 Selenium version `pom.xml` names, joins the cluster's network and loads the page a server container serves. The first
-run on a machine pulls the image, about 1.5 GB. The test fails on any warning or error in the browser's console, a
-content security policy violation included, and a failing run leaves the page as the browser showed it in
+run on a machine pulls the image, about 1.5 GB. Its journeys share one cluster and one signed-in browser: a service
+arriving live, every view in the navigation and a page of each thing one names, and a key changed through the
+interface. Each fails on any warning or error in the browser's console, a content security policy violation included,
+but those it declares by a pattern of its own, and a failing journey leaves the page as the browser showed it in
 `target/browser-screenshots/`. The browser container's own output is archived and audited with the cluster's.
 
 `DockerStartCommandsTest` runs every start command of `docker/` and of `start-observability`: the shell scripts on
@@ -333,7 +336,9 @@ class on any of these:
    definitions exist. `TEMPO_METRICS_WAL_STARTUP` is Tempo's `error tailing WAL` race at start-up, accepted once per
    source and only with a later `Done replaying WAL` for the same tenant, remote name and endpoint.
    `GRAFANA_SQLITE_LOCK_RETRY` is Grafana's INFO-level `database is locked` retry, which `DockerStartCommandsTest`
-   declares. `DockerStartCommandsTest` also checks the stacks' live output before it stops them.
+   declares. A retry that runs out is an error: on Jenkins build 97 Grafana's five ran out at start, and the compose
+   files now set `GF_DATABASE_WAL=true`, `GF_DATABASE_TRANSACTION_RETRIES=20` and `GF_DATABASE_QUERY_RETRIES=10`.
+   `DockerStartCommandsTest` also checks the stacks' live output before it stops them.
 
 An archived lock conflict, from `logs/docker/DockerDurableRestartTest/lock-contender.log`:
 
