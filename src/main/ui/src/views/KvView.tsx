@@ -23,7 +23,7 @@ import type { KvEntry } from '../api/schemas';
 import { useEventFeed } from '../eventFeed';
 import { useLiveRead } from '../live';
 import { RouteLink, useRouter } from '../routing';
-import { Failure, PlainTable, ReadMeta, scopeText } from './common';
+import { Failure, PlainTable, ReadMeta, scopeText, useLastSeen } from './common';
 import { EphemeralNote, EventsTable, FeedState } from './EventsTable';
 import { EntryChanges, FolderChanges, useKeyWrite } from './KvChanges';
 import { LockChanges } from './LockChanges';
@@ -112,6 +112,7 @@ function Entry({ api, scope, keyName }: { api: QraftApi; scope: Scope; keyName: 
     (read) => read.index,
   );
   const shown = state.status === 'ready' ? state.value : state.previous;
+  const changing = useLastSeen(keyName, shown?.data ?? undefined);
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
       <Typography.Title level={2}>{keyName}</Typography.Title>
@@ -125,8 +126,10 @@ function Entry({ api, scope, keyName }: { api: QraftApi; scope: Scope; keyName: 
         <Typography.Text>{`No key ${keyName} is stored in ${scopeText(scope)}.`}</Typography.Text>
       )}
       {shown !== undefined && shown.data !== null && <EntryFields entry={shown.data} scope={scope} />}
-      {shown !== undefined && shown.data !== null && (
-        <EntryChanges api={api} scope={scope} entry={shown.data} writable={writable} />
+      {shown !== undefined && changing !== undefined && (
+        // Keyed, so that Space keeps it, and its open change, when the entry's fields go before it.
+        <EntryChanges key="changes" api={api} scope={scope} entry={changing} gone={shown.data === null}
+          writable={writable} />
       )}
       {shown !== undefined && shown.data !== null && (
         <LockChanges api={api} scope={scope} entry={shown.data} writable={writable} />
