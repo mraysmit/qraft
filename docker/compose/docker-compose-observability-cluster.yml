@@ -122,6 +122,11 @@ services:
       # No update checks: the stack does not depend on the internet, and a failed one logs an error.
       - GF_ANALYTICS_CHECK_FOR_UPDATES=false
       - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+      # SQLite's write-ahead log: a reader never waits for the writer, so start-up writes are not locked out; and
+      # retries for one writer waiting on another, which Grafana's default five can exhaust on a busy machine.
+      - GF_DATABASE_WAL=true
+      - GF_DATABASE_TRANSACTION_RETRIES=20
+      - GF_DATABASE_QUERY_RETRIES=10
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
