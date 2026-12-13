@@ -19,7 +19,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { type Access, unrestricted } from '../access';
 import { ApiError, type QraftApi } from '../api/client';
-import { BOOTSTRAP, fakeApi, manualScheduler, read, SESSION_A } from './testing';
+import { BOOTSTRAP, changingRead, fakeApi, manualScheduler, read, SCOPES, SESSION_A } from './testing';
 
 // UI-6 Tenants, Namespaces and Audit task list, Phase 2: tenants and namespaces created, described and deleted through
 // the mutation workflow, each with operator:write (decisions 3 and 10).
@@ -153,6 +153,27 @@ describe("a tenant's changes", () => {
     expect(deleted).toEqual(['acme']);
   });
 
+  it("keep a deletion's outcome on the page once the live read finds the tenant gone, until it is closed", async () => {
+    // UI test additions task list, step 4: the page's blocking read answers without the tenant as soon as its
+    // deletion commits, and the outcome went with the tenant.
+    at('/ui/tenants/acme');
+    const scopes = changingRead(() => read(SCOPES(), 40),
+      () => read({ ...SCOPES(), Tenants: SCOPES().Tenants.filter((tenant) => tenant.Name !== 'acme') }, 41));
+    renderApp({ ...fakeApi({ deleteTenant: () => {
+      scopes.change();
+      return read(true, null);
+    } }), scopes: scopes.read });
+
+    await pressed('Delete this tenant');
+    await submit('Delete tenant acme')();
+
+    expect(await screen.findByText('No tenant acme exists.')).toBeInTheDocument();
+    expect((await outcome()).textContent).toContain('Committed and applied.');
+    press('Close');
+    expect(screen.queryByLabelText('Outcome')).toBeNull();
+    expect(screen.queryByText('Delete this tenant', { selector: 'button, button span' })).toBeNull();
+  });
+
   it('offer no deletion of the default tenant', async () => {
     at('/ui/tenants/default');
     renderApp(fakeApi());
@@ -206,6 +227,26 @@ describe("a namespace's changes", () => {
     await submit('Delete namespace acme/prod')();
     expect((await outcome()).textContent).toContain('Not found');
     expect(screen.getByText('It was deleted already.')).toBeInTheDocument();
+  });
+
+  it("keep a deletion's outcome on the page once the live read finds the namespace gone, until it is closed", async () => {
+    at('/ui/namespaces/acme/prod');
+    const without = () => ({ ...SCOPES(), Tenants: SCOPES().Tenants.map((tenant) => tenant.Name !== 'acme' ? tenant
+      : { ...tenant, Namespaces: tenant.Namespaces.filter((namespace) => namespace.Name !== 'prod') }) });
+    const scopes = changingRead(() => read(SCOPES(), 40), () => read(without(), 41));
+    renderApp({ ...fakeApi({ deleteNamespace: () => {
+      scopes.change();
+      return read(true, null);
+    } }), scopes: scopes.read });
+
+    await pressed('Delete this namespace');
+    await submit('Delete namespace acme/prod')();
+
+    expect(await screen.findByText('No namespace prod exists in tenant acme.')).toBeInTheDocument();
+    expect((await outcome()).textContent).toContain('Committed and applied.');
+    press('Close');
+    expect(screen.queryByLabelText('Outcome')).toBeNull();
+    expect(screen.queryByText('Delete this namespace', { selector: 'button, button span' })).toBeNull();
   });
 
   it('offer no deletion of a default namespace', async () => {
