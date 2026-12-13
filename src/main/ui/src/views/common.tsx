@@ -15,7 +15,7 @@
  */
 
 import { Alert, Button, Space, Tag, Typography } from 'antd';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import { ApiError, DEFAULT_SCOPE, MalformedResponseError, type QraftApi, type Read, type ReadOptions, type Scope } from '../api/client';
 import type { Health, HealthEntry, NodeStatus, ServiceNames } from '../api/schemas';
 import { useLive } from '../live';
@@ -220,6 +220,17 @@ export function formatSince(millis: number): string {
   if (millis < 1000) return `${millis} ms ago`;
   if (millis < 60_000) return `${(millis / 1000).toFixed(1)} s ago`;
   return `${Math.round(millis / 60_000)} min ago`;
+}
+
+/**
+ * What a page last showed of the thing `name` names: the thing while a read finds it, and after it goes, as it was,
+ * so that a change open on it, its deletion's outcome above all, stays on the page (UI test additions task list,
+ * step 4). A page of another name starts afresh.
+ */
+export function useLastSeen<T>(name: string, value: T | undefined): T | undefined {
+  const last = useRef<{ name: string; value: T } | null>(null);
+  if (value !== undefined) last.current = { name, value };
+  return value ?? (last.current?.name === name ? last.current.value : undefined);
 }
 
 /** A count with its noun, singular or plural: `1 service`, `0 transitions`. */
