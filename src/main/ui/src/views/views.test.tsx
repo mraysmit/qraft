@@ -252,6 +252,17 @@ describe('service detail', () => {
     expect(within(row).getByText('timeout')).toBeInTheDocument();
   });
 
+  it('says by when a check that has not expired must be renewed', async () => {
+    at('/ui/services/web');
+    render(<App bootstrap={BOOTSTRAP} api={fakeApi()} />);
+
+    fireEvent.click(await screen.findByText('Health Checks', { selector: '.ant-tabs-tab-btn' }));
+
+    const row = (await screen.findByText('http')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('Renew by 2026-11-14 03:16:30 UTC')).toBeInTheDocument();
+    expect(within(row).queryByText(/Expired/)).toBeNull();
+  });
+
   it('shows tags, metadata and the indexes', async () => {
     at('/ui/services/web');
     render(<App bootstrap={BOOTSTRAP} api={fakeApi()} />);
