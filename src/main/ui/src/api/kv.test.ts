@@ -208,4 +208,17 @@ describe('a line difference', () => {
     ]);
     expect(lineDiff('same', 'same')).toEqual([{ kind: 'same', text: 'same' }]);
   });
+
+  it('gives the whole of each value, removed then added, past the most lines it compares one by one', () => {
+    // 1,001 lines against 1,000 passes the million comparisons the line-by-line difference is limited to.
+    const before = Array.from({ length: 1001 }, (_, line) => `old ${line}`).join('\n');
+    const after = Array.from({ length: 1000 }, (_, line) => (line === 0 ? 'old 0' : `new ${line}`)).join('\n');
+
+    const diff = lineDiff(before, after);
+
+    expect(diff).toHaveLength(2001);
+    expect(diff.slice(0, 1001).every((line) => line.kind === 'removed')).toBe(true);
+    expect(diff.slice(1001).every((line) => line.kind === 'added')).toBe(true);
+    expect(diff[1001]).toEqual({ kind: 'added', text: 'old 0' });
+  });
 });
