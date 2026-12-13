@@ -113,6 +113,23 @@ describe('service changes', () => {
       metadata: { owner: 'platform', tier: 'front' }, enabled: true } }]);
   });
 
+  it('says of a node no client runs on that it is reaped, with its instances, once it stops heartbeating', async () => {
+    const { api } = changing();
+    await openChanges(api);
+    fireEvent.click(await screen.findByText('Register an instance', { selector: 'button, button span' }));
+
+    type('Node', 'bare-node');
+    type('Instance ID', 'web-3');
+    type('Address', '10.0.0.7');
+    type('Port', '8083');
+    fireEvent.click(button('Review'));
+
+    const review = (await screen.findByLabelText('Register an instance')).textContent;
+    expect(review).toContain('No client runs on node bare-node: a node that stops heartbeating is reaped, and its '
+      + 'instances with it.');
+    expect(review).not.toContain('A client runs on node');
+  });
+
   it('offers only the nodes the catalog has, and creates none', async () => {
     const { api } = changing();
     await openChanges(api);
