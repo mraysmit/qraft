@@ -80,6 +80,16 @@ describe('the Audit page', () => {
       '/ui/events?category=audit&correlation=r5');
   });
 
+  it('gives a record of a type it does not know by its type, across the row', async () => {
+    at('/ui/audit');
+    renderApp(fakeApi({ audit: () => read({ ...FILE, Records: [{ Type: 'audit.future_kind' }, request({})] }, null) }));
+
+    await waitFor(() => expect(rows()).toEqual([
+      ['A record of type audit.future_kind.'],
+      ['2026-11-17 10:00:05 UTC', 'a2', 'default/default', 'r5', 'GET /v1/acl/tokens', '200', 'Allowed'],
+    ]));
+  });
+
   it('states the durability and retention, what was read, and that there is no committed index', async () => {
     at('/ui/audit');
     renderApp(fakeApi({ audit: () => read({ ...FILE, Scanned: 1024, Complete: false }, null) }));
