@@ -152,6 +152,39 @@ describe('the Watches page', () => {
     expect(log()[3]).toEqual(['Delivered', '—', 'Read the journal: 1 event.']);
   });
 
+  it('logs a read that failed, and the delivery once the read is tried again', async () => {
+    at('/ui/watches?target=key&name=app%2Fname');
+    const time = manualScheduler();
+    let reachable = false;
+    render(<App bootstrap={BOOTSTRAP} scheduler={time.scheduler} api={{ ...fakeApi(), kvEntry: (_key, _scope, options) =>
+      !reachable ? Promise.reject(new Error('connection refused'))
+        : options?.index === undefined ? read(kvEntry('app/name', 'shop'), 30) : unchanged(options.signal) }} />);
+
+    await waitFor(() => expect(log()[0]).toEqual(['Failed', '—', 'The read failed: connection refused. It is tried again.']));
+
+    reachable = true;
+    act(() => time.fire());
+
+    await waitFor(() => expect(log()[0]).toEqual(['Delivered', '30', 'Modified at index 24; 4 bytes; no session holds it.']));
+  });
+
+  it('logs a watch of the event stream that failed, once, and follows again from its last event', async () => {
+    at('/ui/watches?target=events');
+    const recorder = watchRecorder();
+    const time = manualScheduler();
+    render(<App bootstrap={BOOTSTRAP} scheduler={time.scheduler}
+      api={{ ...fakeApi(), watchEvents: recorder.watchEvents, events: () => read(eventPage([qraftEvent(1)]), null) }} />);
+    await waitFor(() => expect(recorder.watches).toHaveLength(1));
+
+    act(() => recorder.watches[0]!.handlers.onError(new Error('connection reset')));
+
+    await waitFor(() => expect(log()[0]).toEqual(['Failed', '—', 'The watch failed, and is tried again from its last event.']));
+    act(() => time.fire());
+    await waitFor(() => expect(recorder.watches).toHaveLength(2));
+    expect(recorder.watches[1]?.query).toEqual({ after: cursor(1) });
+    expect(log().filter((row) => row[0] === 'Failed')).toHaveLength(1);
+  });
+
   it('logs an overflow and another boot as resynchronizations of their own', async () => {
     at('/ui/watches?target=events');
     const recorder = watchRecorder();
