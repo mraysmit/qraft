@@ -176,6 +176,14 @@ describe("a namespace's page", () => {
     await waitFor(() => expect(asked[0]).toEqual({ limit: 1000, tenant: 'acme', namespace: 'prod' }));
   });
 
+  it('says a namespace that does not exist in its tenant is not there', async () => {
+    at('/ui/namespaces/acme/gone');
+    renderApp(fakeApi());
+
+    expect(await screen.findByText('No namespace gone exists in tenant acme.')).toBeInTheDocument();
+    expect(screen.getByText('Namespace acme/gone', { selector: 'h2' })).toBeInTheDocument();
+  });
+
   it('opens from the Namespaces page', async () => {
     at('/ui/namespaces');
     renderApp(fakeApi());
