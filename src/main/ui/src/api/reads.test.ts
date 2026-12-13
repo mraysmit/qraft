@@ -228,6 +228,28 @@ describe('the event watch', () => {
     expect(errors.some((error) => error instanceof ApiError && error.code === 'watch_closed')).toBe(true);
   });
 
+  it('reports an event that is not JSON as an answer not in the expected form, and delivers nothing after it', async () => {
+    const body = stream();
+    const { fetcher } = server(() => body.response());
+    const events: QraftEvent[] = [];
+    const errors: unknown[] = [];
+
+    createApi('/', fetcher).watchEvents({}, {
+      onEvent: (event) => events.push(event),
+      onEnd: () => undefined,
+      onError: (error) => errors.push(error),
+    });
+    body.write(`id: ${cursor(1)}\nevent: service.registered\ndata: {not json\n\n`);
+    body.write(`id: ${cursor(2)}\nevent: service.registered\ndata: ${JSON.stringify(SERVICE_EVENT)}\n\n`);
+    await settle();
+
+    expect(events).toEqual([]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toBeInstanceOf(MalformedResponseError);
+    expect((errors[0] as MalformedResponseError).message).toBe(
+      "The server's answer to /v1/operator/events/watch is not in the expected form: an event is not JSON");
+  });
+
   it('says nothing more once it is closed', async () => {
     const body = stream();
     const { calls, fetcher } = server(() => body.response());
