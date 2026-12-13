@@ -177,10 +177,15 @@ function EditDescription({ title, current, panel, setPanel, submit, close }: {
 }
 
 /** A tenant's changes: a namespace created in it, its description, and its deletion. */
-export function TenantChanges({ api, tenant }: { api: QraftApi; tenant: TenantHoldings }) {
+/**
+ * A tenant's changes. `gone` says the tenant is no longer read: a change open then stays, its deletion's outcome
+ * above all, and none is offered anew.
+ */
+export function TenantChanges({ api, tenant, gone = false }: { api: QraftApi; tenant: TenantHoldings; gone?: boolean }) {
   const writable = useOperatorWrite();
   const [panel, setPanel] = useState<ScopePanel>({ kind: 'none' });
   const close = () => setPanel({ kind: 'none' });
+  if (gone && panel.kind === 'none') return null;
   if (!writable) return <Typography.Text>{NO_WRITE}</Typography.Text>;
   if (panel.kind === 'edit' || panel.kind === 'review') {
     return <EditDescription title={`Update tenant ${tenant.Name}`} current={tenant.Description} panel={panel}
@@ -219,11 +224,18 @@ export function TenantChanges({ api, tenant }: { api: QraftApi; tenant: TenantHo
 }
 
 /** A namespace's changes: its description, and its deletion after a review of what it holds. */
-export function NamespaceChanges({ api, scope, namespace }: { api: QraftApi; scope: Scope; namespace: NamespaceHoldings }) {
+/** A namespace's changes; `gone` as for {@link TenantChanges}. */
+export function NamespaceChanges({ api, scope, namespace, gone = false }: {
+  api: QraftApi;
+  scope: Scope;
+  namespace: NamespaceHoldings;
+  gone?: boolean;
+}) {
   const writable = useOperatorWrite();
   const [panel, setPanel] = useState<ScopePanel>({ kind: 'none' });
   const close = () => setPanel({ kind: 'none' });
   const label = `${scope.tenant}/${scope.namespace}`;
+  if (gone && panel.kind === 'none') return null;
   if (!writable) return <Typography.Text>{NO_WRITE}</Typography.Text>;
   if (panel.kind === 'edit' || panel.kind === 'review') {
     return <EditDescription title={`Update namespace ${label}`} current={namespace.Description} panel={panel}
