@@ -23,7 +23,7 @@ import { behaviourText, endReason, heldBy, lockDelayText, timeLeftText } from '.
 import { useEventFeed } from '../eventFeed';
 import { useLiveRead, useNow } from '../live';
 import { RouteLink, useRouter } from '../routing';
-import { Failure, formatInstant, PlainTable, ReadMeta } from './common';
+import { Failure, formatInstant, PlainTable, ReadMeta, useLastSeen } from './common';
 import { EphemeralNote, EventsTable, FeedState } from './EventsTable';
 import { CreateSession, SessionChanges } from './SessionChanges';
 
@@ -119,6 +119,7 @@ export function SessionView({ api, id }: { api: QraftApi; id: string }) {
     (read) => read.index);
   const shown = state.status === 'ready' ? state.value : state.previous;
   const session = shown?.data.Sessions.find((candidate) => candidate.ID === id);
+  const changing = useLastSeen(id, session);
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
       <Typography.Title level={2}>{`Session ${session === undefined || session.Name === '' ? id : session.Name}`}</Typography.Title>
@@ -145,7 +146,14 @@ export function SessionView({ api, id }: { api: QraftApi; id: string }) {
             ['Lapses', lapses(session, shown.data, now)],
           ]} />
           {!shown.data.TtlKnown && <Typography.Text type="warning">{FOLLOWER}</Typography.Text>}
-          <SessionChanges api={api} session={session} />
+        </>
+      )}
+      {changing !== undefined && (
+        // Keyed, so that Space keeps it, and its open change, when the session's fields go before it.
+        <SessionChanges key="changes" api={api} session={changing} gone={session === undefined} />
+      )}
+      {shown !== undefined && session !== undefined && (
+        <>
           <Typography.Title level={3}>Held keys</Typography.Title>
           <HeldKeys api={api} id={id} />
         </>
