@@ -223,6 +223,19 @@ describe('explanations', () => {
       tenant: 'default', namespace: 'default' }]);
   });
 
+  it('says, as a failure and with the reason, when the server could not explain a decision', async () => {
+    at('/ui/access/explain');
+    show(writer({ explain: () => Promise.reject(new ApiError('/v1/acl/explain', 404, 'token_not_found',
+      'No token has this accessor ID', false, 'req-9', null)) }));
+
+    type(await screen.findByLabelText('Accessor ID').then(() => 'Accessor ID'), TOKEN.accessorId);
+    type('Resource', 'node');
+    fireEvent.click(button('Explain'));
+
+    const answer = await screen.findByText('The server could not explain it: No token has this accessor ID');
+    expect(answer.closest('.ant-alert')).toHaveClass('ant-alert-error');
+  });
+
   it('names the service identity, in its scope, when its rule decides', async () => {
     at('/ui/access/explain');
     const answer = ExplanationSchema.parse({ accessorId: TOKEN.accessorId, allowed: true, defaultPolicy: 'deny',
