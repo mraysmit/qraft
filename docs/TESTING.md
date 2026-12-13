@@ -1,6 +1,6 @@
 # Running and Auditing the Tests
 
-**Last updated:** 2026-12-12
+**Last updated:** 2026-12-13
 
 This document says how to run Qraft's tests and how to audit what they log. The rules that tests must follow are in
 [PROJECT_STANDARDS.md, section 4](PROJECT_STANDARDS.md#4-testing); the rules for an assistant working in this
@@ -18,6 +18,10 @@ repository are in [AGENTS.md](../AGENTS.md). The Jenkins job itself is described
   `target/node`, runs `npm ci` on the committed lockfile, and builds into `target/generated-resources/ui`. In `test`,
   Vitest runs the interface's tests after the Java tests. `-DskipTests` skips both; `-DskipVitest=true` skips Vitest
   alone. `EmbeddedUiResourcesTest` reads what that build embeds, so it passes only after a Maven build.
+  `AdminUiDataContractTest` saves each answer it reads from a real server in `target/ui-contract/`, and Vitest, which
+  Maven runs as `npm test -- --mode=maven`, parses each with the schema the interface reads it with
+  (`src/main/ui/src/api/contract.test.ts`). In that mode a missing answer fails the run; a run of Vitest outside
+  Maven, with no saved answers, skips the contract test.
 
 In PowerShell, quote every `-D` argument, for example `"-Dtest=RaftNodeTest"`; otherwise PowerShell splits the
 argument at the dot.
@@ -175,6 +179,12 @@ The Docker tests deploy themselves; nothing is deployed by hand first.
 3. Each class starts its clusters from the compose files in `src/test/resources`, with the `docker/config/*-acceptance`
    configurations, and removes them when it finishes.
 
+`DockerAdminUiBrowserTest` drives the interface in a real browser: a `selenium/standalone-chromium` container, of the
+Selenium version `pom.xml` names, joins the cluster's network and loads the page a server container serves. The first
+run on a machine pulls the image, about 1.5 GB. The test fails on any warning or error in the browser's console, a
+content security policy violation included, and a failing run leaves the page as the browser showed it in
+`target/browser-screenshots/`. The browser container's own output is archived and audited with the cluster's.
+
 `DockerStartCommandsTest` runs every start command of `docker/` and of `start-observability`: the shell scripts on
 Linux and the PowerShell scripts on Windows. It uses a Compose project of its own, `qraft-start-commands`, with
 `PUBLISHED_PORT=0`, so it publishes on free host ports and removes only its own containers and volumes. It fails while
@@ -199,6 +209,8 @@ commands themselves are in [docker/README.md](../docker/README.md).
 | `target/surefire-reports/` | One XML and one text file per class, with its time; a `*.dumpstream` file when a forked JVM corrupted its channel to Surefire |
 | `target/site/jacoco/index.html` | The coverage report, written in `test` |
 | `target/site/ui-coverage/index.html` | The interface's coverage report, written by Vitest in `test` |
+| `target/ui-contract/` | The answers `AdminUiDataContractTest` read from a real server, which Vitest's contract test parses |
+| `target/browser-screenshots/` | The page as the browser showed it, from a failing run of `DockerAdminUiBrowserTest` |
 | `logs/qraft-maven-tests-<timestamp>.log` | The application log of a test JVM, from `src/test/resources/logback-test.xml`. Each JVM writes its own file, named for the second it started, so a helper JVM on the test classpath writes one too |
 | `logs/docker/<TestClass>/` | One archive per container or helper process of a Docker class, audited and flagged at class teardown |
 | `logs/phase3-runtime-process-<mode>-<id>/` | The console and file logs of the fresh server and client JVMs that `RuntimeLoggingTest` starts with the production Logback configuration |

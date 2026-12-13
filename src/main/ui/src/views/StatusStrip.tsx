@@ -40,19 +40,21 @@ export function StatusStrip({ api, bootstrap }: { api: QraftApi; bootstrap: Boot
     <section aria-label="Cluster status" style={{ padding: '8px 24px', borderBottom: '1px solid #f0f0f0' }}>
       <Space wrap split="|">
         <Typography.Text>The cluster&apos;s status needs operator:read.</Typography.Text>
-        <Security bootstrap={bootstrap} />
+        {securityItems(bootstrap)}
       </Space>
     </section>
   );
 }
 
-function Security({ bootstrap }: { bootstrap: Bootstrap }) {
-  return (
-    <>
-      <Typography.Text>Security profile: {bootstrap.securityProfile}</Typography.Text>
-      <Typography.Text>Access control: {bootstrap.authMode === 'none' ? 'off' : 'on'}</Typography.Text>
-    </>
-  );
+/**
+ * The security profile and whether access control is on, as two items: a `Space` separates the items of an array,
+ * where a fragment would be one item and run them together.
+ */
+function securityItems(bootstrap: Bootstrap): ReactNode[] {
+  return [
+    <Typography.Text key="profile">Security profile: {bootstrap.securityProfile}</Typography.Text>,
+    <Typography.Text key="access">Access control: {bootstrap.authMode === 'none' ? 'off' : 'on'}</Typography.Text>,
+  ];
 }
 
 function LiveStatusStrip({ api, bootstrap }: { api: QraftApi; bootstrap: Bootstrap }) {
@@ -62,7 +64,7 @@ function LiveStatusStrip({ api, bootstrap }: { api: QraftApi; bootstrap: Bootstr
   }, [api]);
   const [membership] = useLiveRead(({ signal }) => api.members({ signal }), [api]);
 
-  const security = <Security bootstrap={bootstrap} />;
+  const security = securityItems(bootstrap);
 
   let body: ReactNode;
   if (state.status === 'failed') {

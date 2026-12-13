@@ -135,4 +135,8 @@ the workspace with the changed files copied over it. Jenkins could not be reache
   `vite.config.ts` had sent reports to `target/` at 19:49:30, so a runner outside the build that ignores the config
   wrote it, with Vitest's default directory and reporters. Test output has no place below `src/main`; nothing in it
   was tracked, and it was removed at the owner's word.
-- **Still to do:** the three suites on Jenkins once the owner has pushed, with their logs audited.
+- **Jenkins build 96** (2026-12-12), on `f43c081`, which holds this list's work: default 2,154 and Vitest 431 through
+  `npm test`, the interface's coverage as measured locally and every JaCoCo gate met; end-to-end 38; Docker and
+  `slow` 52; no failures, errors or skips, in 31 min 24 s. The audit read 924 files, the console and the whole archive
+  with its 25 Docker folders: no unflagged error line, no unflagged stack trace, no crash file. Build 95, on the same
+  commit, passed its default and end-to-end stages and was cut off when Jenkins restarted during its Docker stage.

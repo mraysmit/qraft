@@ -19,6 +19,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <junit.version>5.14.3</junit.version>
         <testcontainers.version>2.0.3</testcontainers.version>
+        <!-- The browser test's client; the Chromium image it drives runs the same Grid version -->
+        <selenium.version>4.55.0</selenium.version>
         <jacoco.version>0.8.15</jacoco.version>
         <raftlog.version>1.5.0</raftlog.version>
         <slf4j.version>2.0.17</slf4j.version>
@@ -219,6 +221,26 @@
             <version>${testcontainers.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- The administrative interface in a real browser, in the Docker suite: a Chromium container driven by
+             Selenium (DockerAdminUiBrowserTest). The module leaves the Selenium version to the project. -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-selenium</artifactId>
+            <version>${testcontainers.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.seleniumhq.selenium</groupId>
+            <artifactId>selenium-remote-driver</artifactId>
+            <version>${selenium.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.seleniumhq.selenium</groupId>
+            <artifactId>selenium-chrome-driver</artifactId>
+            <version>${selenium.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -316,7 +338,9 @@
                             <goal>npm</goal>
                         </goals>
                         <configuration>
-                            <arguments>test</arguments>
+                            <!-- Maven's mode: the contract test then requires the answers AdminUiDataContractTest
+                                 saved below target/ui-contract/, which surefire's run in this phase writes first -->
+                            <arguments>test -- --mode=maven</arguments>
                             <skip>${skipVitest}</skip>
                         </configuration>
                     </execution>

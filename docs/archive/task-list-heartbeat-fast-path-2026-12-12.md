@@ -165,5 +165,9 @@ stamped with the time of the copy; the logs are under `C:\qx11\logs\`. Jenkins c
   archives hold three check-quorum step-downs, in `DockerRunningPartitionTest`, `DockerDurableRestartTest` and
   `DockerClientTopologyTest`, the tests that partition or stop servers, as in build 94. Maven's warnings are the
   shade plugin's overlapping resources and the frontend plugin's deprecated parameter.
-- **Still to do:** the three suites on Jenkins once the owner has pushed, with their logs audited.
+- **Jenkins build 96** (2026-12-12), on `f43c081`, which holds this list's work: default 2,154 and Vitest 431, every
+  coverage gate met; end-to-end 38; Docker and `slow` 52; no failures, errors or skips, in 31 min 24 s. The audit read
+  924 files, the console and the whole archive with its 25 Docker folders: no unflagged error line, no unflagged stack
+  trace, no crash file; the native error fields are flagged or `err=null`. Build 95, on the same commit, passed its
+  default and end-to-end stages and was cut off when Jenkins restarted during its Docker stage.
 

@@ -42,17 +42,21 @@ import dev.mars.qraft.state.NodeCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,32 +65,32 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * The administrative interface's Stage 1 views read a server in server mode through the same public API this test
- * reads: below the base path the page's bootstrap object names, the reads of {@code src/main/ui/src/api/client.ts},
- * answered in the fields and types its zod schemas ({@code schemas.ts}) require. A field renamed or retyped on the
- * server fails here, and not only in a browser.
+ * The administrative interface's views read a server in server mode through the same public API this test reads:
+ * below the base path the page's bootstrap object names, the reads and writes of {@code src/main/ui/src/api/client.ts}.
+ * Each answer is saved below {@code target/ui-contract/} as {@code <answer>--<case>.json}, and
+ * {@code src/main/ui/src/api/contract.test.ts}, which Maven runs after this test, parses each with the schema the
+ * interface reads it with ({@code schemas.ts}): the schemas are the one definition of the fields, and a field renamed
+ * or retyped on either side fails the build, not only a browser. This test checks what the schemas cannot: the
+ * status, the headers, the values the scenario produces, and fields absent rather than null.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-11-14
- * @version 1.0
+ * @version 1.1
  */
 class AdminUiDataContractTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern BOOTSTRAP = Pattern.compile(
             "<script id=\"qraft-bootstrap\" type=\"application/json\" nonce=\"[^\"]+\">(.*?)</script>");
-    private static final Set<String> HEALTH = Set.of("UNKNOWN", "PASSING", "WARNING", "CRITICAL", "MAINTENANCE");
-    private static final Set<String> NODE_STATUS = Set.of("registering", "healthy", "unreachable");
-
-    /** The JSON types of schemas.ts. */
-    private enum Type { TEXT, TEXT_OR_NULL, INTEGER, INTEGER_OR_NULL, BOOLEAN, TEXT_MAP, TEXT_LIST, LIST, OBJECT }
+    /** Where the answers are saved for {@code contract.test.ts}; below target/, where nothing is committed. */
+    private static final Path ANSWERS = Path.of("target", "ui-contract");
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private RaftExecutorsFixture runtime;
@@ -98,6 +102,17 @@ class AdminUiDataContractTest {
 
     @TempDir
     Path dataDirectory;
+
+    /** Each run saves its own answers: none from an earlier run is left for the contract test to read. */
+    @BeforeAll
+    static void clearSavedAnswers() throws IOException {
+        if (Files.exists(ANSWERS)) {
+            try (Stream<Path> saved = Files.walk(ANSWERS)) {
+                for (Path path : saved.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+        Files.createDirectories(ANSWERS);
+    }
 
     @AfterEach
     void stop() throws Exception {
@@ -112,7 +127,7 @@ class AdminUiDataContractTest {
     }
 
     @Test
-    void theViewsDataIsAnsweredBelowTheBootstrapsBasePathInTheFieldsTheInterfaceReads() throws Exception {
+    void theViewsDataIsAnsweredBelowTheBootstrapsBasePath() throws Exception {
         startServer();
         URI origin = URI.create("http://127.0.0.1:" + server.port());
         catalog = new HttpCatalogClient(HttpClient.newHttpClient(), JSON, List.of(origin), "client-a", "default",
@@ -129,50 +144,18 @@ class AdminUiDataContractTest {
         String apiBase = bootstrap(get(origin, "/ui/")).path("apiBasePath").asText();
         URI api = origin.resolve(apiBase);
 
-        JsonNode status = read(api, "raft/status", false);
-        fields(status, "raft status", Map.ofEntries(Map.entry("nodeId", Type.TEXT),
-                Map.entry("serverId", Type.TEXT_OR_NULL), Map.entry("state", Type.TEXT), Map.entry("term", Type.INTEGER),
-                Map.entry("leaderId", Type.TEXT_OR_NULL), Map.entry("commitIndex", Type.INTEGER),
-                Map.entry("lastApplied", Type.INTEGER), Map.entry("lastLogIndex", Type.INTEGER),
-                Map.entry("snapshotLastIndex", Type.INTEGER), Map.entry("fenced", Type.BOOLEAN),
-                Map.entry("fenceReason", Type.TEXT_OR_NULL), Map.entry("removed", Type.BOOLEAN)));
-        assertTrue(Set.of("FOLLOWER", "CANDIDATE", "LEADER").contains(status.path("state").asText()), status.toString());
+        saved("raft-status--leader", read(api, "raft/status", false));
+        assertEquals("ready", saved("ready--ready", read(api, "health/ready", false)).path("status").asText());
 
-        assertEquals("ready", read(api, "health/ready", false).path("status").asText());
-
-        JsonNode services = read(api, "v1/catalog/services", true);
-        assertTrue(services.isObject(), services.toString());
+        JsonNode services = saved("catalog-services--web", read(api, "v1/catalog/services", true));
         assertEquals(List.of("http"), JSON.convertValue(services.path("web"), List.class));
 
-        JsonNode entries = read(api, "v1/health/service/web", true);
+        JsonNode entries = saved("health-service--web", read(api, "v1/health/service/web", true));
         assertEquals(1, entries.size(), entries.toString());
-        JsonNode entry = entries.get(0);
-        fields(entry, "health entry", Map.of("service", Type.OBJECT, "checks", Type.LIST));
-        assertTrue(NODE_STATUS.contains(entry.path("nodeStatus").asText()), entry.toString());
-        fields(entry.path("service"), "service instance", Map.ofEntries(Map.entry("serviceId", Type.TEXT),
-                Map.entry("serviceName", Type.TEXT), Map.entry("nodeId", Type.TEXT_OR_NULL),
-                Map.entry("address", Type.TEXT), Map.entry("port", Type.INTEGER), Map.entry("tags", Type.TEXT_LIST),
-                Map.entry("metadata", Type.TEXT_MAP), Map.entry("health", Type.TEXT), Map.entry("tenantId", Type.TEXT),
-                Map.entry("namespace", Type.TEXT), Map.entry("datacenter", Type.TEXT_OR_NULL),
-                Map.entry("region", Type.TEXT_OR_NULL), Map.entry("enabled", Type.BOOLEAN),
-                Map.entry("createIndex", Type.INTEGER), Map.entry("modifyIndex", Type.INTEGER)));
-        assertTrue(HEALTH.contains(entry.path("service").path("health").asText()), entry.toString());
-        JsonNode check = entry.path("checks").path(0);
-        fields(check, "check", Map.ofEntries(Map.entry("checkId", Type.TEXT), Map.entry("status", Type.TEXT),
-                Map.entry("required", Type.BOOLEAN), Map.entry("sequenceNumber", Type.INTEGER),
-                Map.entry("observedAt", Type.TEXT), Map.entry("acceptedAt", Type.TEXT), Map.entry("deadline", Type.TEXT),
-                Map.entry("expired", Type.BOOLEAN), Map.entry("output", Type.TEXT_OR_NULL),
-                Map.entry("deregisterAfterMillis", Type.INTEGER)));
-        assertEquals("PASSING", check.path("status").asText());
+        assertEquals("PASSING", entries.get(0).path("checks").path(0).path("status").asText());
 
-        JsonNode nodes = read(api, "v1/catalog/nodes", true);
+        JsonNode nodes = saved("catalog-nodes--client", read(api, "v1/catalog/nodes", true));
         assertEquals(1, nodes.size(), nodes.toString());
-        fields(nodes.get(0), "node", Map.ofEntries(Map.entry("name", Type.TEXT), Map.entry("id", Type.TEXT_OR_NULL),
-                Map.entry("address", Type.TEXT), Map.entry("datacenter", Type.TEXT_OR_NULL),
-                Map.entry("region", Type.TEXT_OR_NULL), Map.entry("metadata", Type.TEXT_MAP),
-                Map.entry("status", Type.TEXT), Map.entry("registrationTime", Type.TEXT_OR_NULL),
-                Map.entry("lastHeartbeat", Type.TEXT_OR_NULL)));
-        assertTrue(NODE_STATUS.contains(nodes.get(0).path("status").asText()), nodes.toString());
         assertEquals("1.0-test", nodes.get(0).path("metadata").path("qraft.version").asText());
     }
 
@@ -184,16 +167,14 @@ class AdminUiDataContractTest {
         HttpResponse<String> refused = get(origin, "/v1/catalog/services?dc=dc-2");
 
         assertEquals(400, refused.statusCode());
-        JsonNode envelope = JSON.readTree(refused.body());
-        fields(envelope, "error envelope", Map.of("code", Type.TEXT, "message", Type.TEXT, "retryable", Type.BOOLEAN,
-                "requestId", Type.TEXT_OR_NULL));
+        JsonNode envelope = saved("error--refused-read", JSON.readTree(refused.body()));
         assertEquals(refused.headers().firstValue("X-Request-Id").orElse(""), envelope.path("requestId").asText());
     }
 
     @Test
-    void theScopedReadsAreAnsweredInTheScopeTheHeadersNameInTheFieldsTheInterfaceReads() throws Exception {
+    void theScopedReadsAreAnsweredInTheScopeTheHeadersName() throws Exception {
         // UI-2 task list, Step 4: the scope selector's tenancy reads, the services summary and the check listing, as
-        // client.ts sends them and schemas.ts reads them.
+        // client.ts sends them.
         startServer();
         URI origin = URI.create("http://127.0.0.1:" + server.port());
         assertEquals(200, send(origin, "PUT", "/v1/tenant", "{\"Name\":\"acme\"}", Map.of()).statusCode());
@@ -210,78 +191,44 @@ class AdminUiDataContractTest {
         URI api = origin.resolve(bootstrap(get(origin, "/ui/")).path("apiBasePath").asText());
         Map<String, String> acmeProd = Map.of("X-Qraft-Tenant", "acme", "X-Qraft-Namespace", "prod");
 
-        JsonNode tenants = read(api, "v1/tenants", false, Map.of());
-        for (JsonNode tenant : tenants) fields(tenant, "tenant", Map.of("Name", Type.TEXT, "Description", Type.TEXT));
+        JsonNode tenants = saved("tenants--all", read(api, "v1/tenants", false, Map.of()));
         assertTrue(tenants.findValuesAsText("Name").contains("acme"), tenants.toString());
-        JsonNode namespaces = read(api, "v1/namespaces", false, Map.of("X-Qraft-Tenant", "acme"));
-        for (JsonNode namespace : namespaces) {
-            fields(namespace, "namespace", Map.of("Name", Type.TEXT, "Tenant", Type.TEXT, "Description", Type.TEXT));
-        }
+        JsonNode namespaces = saved("namespaces--acme", read(api, "v1/namespaces", false,
+                Map.of("X-Qraft-Tenant", "acme")));
         assertEquals(List.of("default", "prod"), namespaces.findValuesAsText("Name"));
 
-        JsonNode summary = read(api, "v1/internal/ui/services", true, acmeProd);
+        JsonNode summary = saved("services-summary--acme-prod", read(api, "v1/internal/ui/services", true, acmeProd));
         assertEquals(1, summary.size(), summary.toString());
-        fields(summary.get(0), "service summary", Map.ofEntries(Map.entry("name", Type.TEXT),
-                Map.entry("tenantId", Type.TEXT), Map.entry("namespace", Type.TEXT), Map.entry("tags", Type.TEXT_LIST),
-                Map.entry("instanceCount", Type.INTEGER), Map.entry("health", Type.OBJECT),
-                Map.entry("datacenters", Type.TEXT_LIST), Map.entry("regions", Type.TEXT_LIST),
-                Map.entry("modifyIndex", Type.INTEGER)));
-        fields(summary.get(0).path("health"), "health counts", Map.of("unknown", Type.INTEGER, "passing", Type.INTEGER,
-                "warning", Type.INTEGER, "critical", Type.INTEGER, "maintenance", Type.INTEGER));
         assertEquals("prod", summary.get(0).path("namespace").asText());
         assertEquals(1, summary.get(0).path("health").path("warning").asInt());
 
-        JsonNode checks = read(api, "v1/health/state/any", true, acmeProd);
+        JsonNode checks = saved("health-state--acme-prod", read(api, "v1/health/state/any", true, acmeProd));
         assertEquals(1, checks.size(), checks.toString());
-        fields(checks.get(0), "check entry", Map.ofEntries(Map.entry("serviceId", Type.TEXT),
-                Map.entry("serviceName", Type.TEXT), Map.entry("nodeId", Type.TEXT_OR_NULL),
-                Map.entry("tenantId", Type.TEXT), Map.entry("namespace", Type.TEXT), Map.entry("checkId", Type.TEXT),
-                Map.entry("status", Type.TEXT), Map.entry("required", Type.BOOLEAN),
-                Map.entry("sequenceNumber", Type.INTEGER), Map.entry("observedAt", Type.TEXT),
-                Map.entry("acceptedAt", Type.TEXT), Map.entry("deadline", Type.TEXT), Map.entry("expired", Type.BOOLEAN),
-                Map.entry("output", Type.TEXT_OR_NULL), Map.entry("deregisterAfterMillis", Type.INTEGER)));
         assertTrue(checks.get(0).has("nodeStatus"), "nodeStatus is present, null for a node with no entry");
-        assertTrue(HEALTH.contains(checks.get(0).path("status").asText()), checks.toString());
-        assertEquals(0, read(api, "v1/health/state/any", true, Map.of()).size(), "the default scope holds no check");
+        assertEquals(0, saved("health-state--default", read(api, "v1/health/state/any", true, Map.of())).size(),
+                "the default scope holds no check");
     }
 
     @Test
-    void theOperatorReadsAreAnsweredInTheFieldsTheOperateViewsRead() throws Exception {
-        // UI-3 task list, Phase 2: the membership and storage reads, as client.ts sends them and schemas.ts reads them.
+    void theOperatorReadsAreAnsweredAsTheOperateViewsReadThem() throws Exception {
+        // UI-3 task list, Phase 2: the membership and storage reads, as client.ts sends them.
         startServer();
         URI origin = URI.create("http://127.0.0.1:" + server.port());
         URI api = origin.resolve(bootstrap(get(origin, "/ui/")).path("apiBasePath").asText());
 
-        JsonNode members = read(api, "v1/operator/raft/members", false);
-        fields(members, "membership", Map.of("view", Type.TEXT, "answeredBy", Type.TEXT, "leaderId", Type.TEXT_OR_NULL,
-                "term", Type.INTEGER, "commitIndex", Type.INTEGER, "lastLogIndex", Type.INTEGER, "quorum", Type.OBJECT,
-                "servers", Type.LIST));
+        JsonNode members = saved("members--single-leader", read(api, "v1/operator/raft/members", false));
         assertEquals("leader", members.path("view").asText(), "the single server leads");
-        fields(members.path("quorum"), "quorum", Map.of("voters", Type.INTEGER, "quorumSize", Type.INTEGER,
-                "reachableVoters", Type.INTEGER, "failureTolerance", Type.INTEGER, "healthy", Type.BOOLEAN));
-        fields(members.path("servers").get(0), "member", Map.ofEntries(Map.entry("serverId", Type.TEXT),
-                Map.entry("name", Type.TEXT), Map.entry("address", Type.TEXT), Map.entry("voter", Type.BOOLEAN),
-                Map.entry("leader", Type.BOOLEAN), Map.entry("self", Type.BOOLEAN), Map.entry("matchIndex", Type.INTEGER),
-                Map.entry("nextIndex", Type.INTEGER), Map.entry("lag", Type.INTEGER),
-                Map.entry("lastContactMillis", Type.INTEGER), Map.entry("reachable", Type.BOOLEAN),
-                Map.entry("healthy", Type.BOOLEAN)));
 
-        JsonNode storage = read(api, "v1/operator/raft/storage", false);
-        fields(storage, "storage", Map.ofEntries(Map.entry("answeredBy", Type.TEXT),
-                Map.entry("snapshotLastIndex", Type.INTEGER), Map.entry("snapshotLastTerm", Type.INTEGER),
-                Map.entry("firstLogIndex", Type.INTEGER), Map.entry("lastLogIndex", Type.INTEGER),
-                Map.entry("commitIndex", Type.INTEGER), Map.entry("lastApplied", Type.INTEGER),
-                Map.entry("fenced", Type.BOOLEAN), Map.entry("fenceReason", Type.TEXT_OR_NULL),
-                Map.entry("transitionQueueDepth", Type.INTEGER)));
+        JsonNode storage = saved("storage--leader", read(api, "v1/operator/raft/storage", false));
         for (String nullable : List.of("storageBytes", "snapshotAgeSeconds", "lastSnapshotFailure")) {
             assertTrue(storage.has(nullable), nullable + " is present, null where unknown: " + storage);
         }
     }
 
     @Test
-    void theEventConfigurationAndReadMetadataAreAnsweredInTheFieldsTheInterfaceReads() throws Exception {
+    void theEventsTheConfigurationAndTheReadMetadataAreAnswered() throws Exception {
         // UI-4 task list, Phase 0: the event query, the configuration read, and the headers naming the answering
-        // server and the consistency, as client.ts sends them and schemas.ts reads them.
+        // server and the consistency, as client.ts sends them.
         startServer();
         URI origin = URI.create("http://127.0.0.1:" + server.port());
         catalog = new HttpCatalogClient(HttpClient.newHttpClient(), JSON, List.of(origin), "client-c", "default",
@@ -290,27 +237,16 @@ class AdminUiDataContractTest {
                 "127.0.0.1", 8081, List.of(), Map.of(), true)).get(10, TimeUnit.SECONDS));
         URI api = origin.resolve(bootstrap(get(origin, "/ui/")).path("apiBasePath").asText());
 
-        JsonNode page = read(api, "v1/operator/events?service=web&tenant=default&namespace=default&limit=1000", false);
-        fields(page, "event page", Map.of("events", Type.LIST, "next", Type.TEXT, "status", Type.TEXT,
-                "capacity", Type.INTEGER));
+        JsonNode page = saved("events--service", read(api,
+                "v1/operator/events?service=web&tenant=default&namespace=default&limit=1000", false));
         assertEquals(1, page.path("events").size(), page.toString());
-        JsonNode event = page.path("events").get(0);
-        fields(event, "event", Map.ofEntries(Map.entry("cursor", Type.TEXT), Map.entry("node", Type.TEXT),
-                Map.entry("observedAt", Type.TEXT), Map.entry("category", Type.TEXT), Map.entry("severity", Type.TEXT),
-                Map.entry("term", Type.INTEGER), Map.entry("committedIndex", Type.INTEGER),
-                Map.entry("tenant", Type.TEXT), Map.entry("namespace", Type.TEXT), Map.entry("type", Type.TEXT),
-                Map.entry("event", Type.OBJECT)));
-        assertEquals("web", event.path("event").path("serviceName").asText());
-        JsonNode system = read(api, "v1/operator/events?category=system", false).path("events").get(0);
-        fields(system, "system event", Map.of("cursor", Type.TEXT, "severity", Type.TEXT, "type", Type.TEXT));
+        assertEquals("web", page.path("events").get(0).path("event").path("serviceName").asText());
+        JsonNode system = saved("events--system", read(api, "v1/operator/events?category=system", false))
+                .path("events").get(0);
         assertTrue(!system.has("tenant") && !system.has("committedIndex"), "absent, not null: " + system);
 
-        JsonNode configuration = read(api, "v1/operator/configuration", false);
-        fields(configuration, "configuration", Map.of("server", Type.TEXT_OR_NULL, "file", Type.TEXT_OR_NULL,
-                "readAt", Type.TEXT, "settings", Type.LIST));
+        JsonNode configuration = saved("configuration--server", read(api, "v1/operator/configuration", false));
         for (JsonNode setting : configuration.path("settings")) {
-            fields(setting, "setting", Map.of("key", Type.TEXT, "source", Type.TEXT, "redacted", Type.BOOLEAN,
-                    "restartRequired", Type.BOOLEAN));
             assertTrue(setting.has("value"), "value is present, null where none: " + setting);
         }
 
@@ -324,7 +260,7 @@ class AdminUiDataContractTest {
     }
 
     @Test
-    void theAccessAnswersAndTheWritesAreAnsweredInTheFieldsTheInterfaceReads() throws Exception {
+    void theAccessAnswersAndTheWritesAreAnswered() throws Exception {
         // UI-5 task list, Phase 0: sign-in by self, the token menu, permission-shaped navigation, the security status,
         // Tokens, Policies, explanations, and a service's registration and deregistration, as client.ts sends them.
         startServer(new AclHttpSettings(true, dataDirectory, AclDefaultPolicy.DENY), SecurityProfile.PRODUCTION);
@@ -338,96 +274,66 @@ class AdminUiDataContractTest {
         HttpResponse<String> unknown = send(origin, "GET", "/v1/acl/token/self", "",
                 Map.of("X-Qraft-Token", "00000000-0000-4000-8000-00000000abcd"));
         assertEquals(403, unknown.statusCode());
-        assertEquals("token_not_found", JSON.readTree(unknown.body()).path("code").asText(),
-                "sign-in tells an unknown secret by its code");
+        JsonNode refusal = saved("error--unknown-token", JSON.readTree(unknown.body()));
+        assertEquals("token_not_found", refusal.path("code").asText(), "sign-in tells an unknown secret by its code");
 
-        JsonNode self = written(origin, "GET", "/v1/acl/token/self", "", management);
-        token(self, "self");
+        JsonNode self = saved("token--self", written(origin, "GET", "/v1/acl/token/self", "", management));
         assertEquals("<hidden>", self.path("secretId").asText());
         assertEquals("global-management", self.path("policies").path(0).path("name").asText());
 
-        JsonNode authorized = written(origin, "POST", "/v1/internal/acl/authorize",
+        JsonNode authorized = saved("authorizations--three", written(origin, "POST", "/v1/internal/acl/authorize",
                 "[{\"resource\":\"operator\",\"access\":\"write\"},{\"resource\":\"acl\",\"access\":\"read\"},"
                         + "{\"resource\":\"service\",\"segment\":\"web\",\"access\":\"write\","
-                        + "\"tenant\":\"default\",\"namespace\":\"default\"}]", management);
+                        + "\"tenant\":\"default\",\"namespace\":\"default\"}]", management));
         assertEquals(3, authorized.size(), authorized.toString());
-        authorized.forEach(check -> fields(check, "authorization", Map.of("resource", Type.TEXT, "access", Type.TEXT,
-                "allow", Type.BOOLEAN)));
 
-        JsonNode policy = written(origin, "PUT", "/v1/acl/policy",
+        JsonNode policy = saved("policy--created", written(origin, "PUT", "/v1/acl/policy",
                 "{\"name\":\"web-writer\",\"description\":\"writes web\",\"rules\":"
-                        + "{\"service\":{\"web\":{\"policy\":\"write\"}}}}", management);
-        fields(policy, "policy", Map.of("id", Type.TEXT, "name", Type.TEXT, "description", Type.TEXT_OR_NULL,
-                "rules", Type.OBJECT));
-        JsonNode policies = written(origin, "GET", "/v1/acl/policies", "", management);
+                        + "{\"service\":{\"web\":{\"policy\":\"write\"}}}}", management));
+        JsonNode policies = saved("policies--all", written(origin, "GET", "/v1/acl/policies", "", management));
         assertTrue(policies.size() >= 3, "the two built-ins and the new one: " + policies);
 
-        JsonNode created = written(origin, "PUT", "/v1/acl/token", "{\"description\":\"web deployer\","
+        JsonNode created = saved("token--created", written(origin, "PUT", "/v1/acl/token",
+                "{\"description\":\"web deployer\","
                 + "\"policies\":[{\"name\":\"web-writer\"}],\"nodeIdentities\":[{\"nodeName\":\"node-a\"}],"
                 + "\"serviceIdentities\":[{\"serviceName\":\"api\",\"tenant\":\"default\","
-                + "\"namespace\":\"default\"}],\"expirationTtl\":\"30m\"}", management);
-        token(created, "created token");
+                + "\"namespace\":\"default\"}],\"expirationTtl\":\"30m\"}", management));
         assertFalse(created.path("secretId").asText().equals("<hidden>"), "the create answers the secret once");
         assertTrue(created.path("expirationTime").isTextual());
         String accessor = created.path("accessorId").asText();
-        JsonNode linked = written(origin, "GET", "/v1/acl/tokens?policy=" + policy.path("id").asText(), "", management);
+        JsonNode linked = saved("tokens--by-policy", written(origin, "GET",
+                "/v1/acl/tokens?policy=" + policy.path("id").asText(), "", management));
         assertEquals(accessor, linked.path(0).path("accessorId").asText());
         assertEquals("<hidden>", linked.path(0).path("secretId").asText());
-        token(written(origin, "PUT", "/v1/acl/token/" + accessor, "{\"description\":\"web deployer, renamed\","
-                + "\"policies\":[{\"name\":\"web-writer\"}]}", management), "updated token");
+        saved("token--updated", written(origin, "PUT", "/v1/acl/token/" + accessor,
+                "{\"description\":\"web deployer, renamed\",\"policies\":[{\"name\":\"web-writer\"}]}", management));
 
-        JsonNode explained = written(origin, "POST", "/v1/acl/explain", "{\"accessorId\":\"" + accessor + "\","
-                + "\"resource\":\"service\",\"name\":\"web\",\"access\":\"write\"}", management);
-        fields(explained, "explanation", Map.of("accessorId", Type.TEXT, "allowed", Type.BOOLEAN,
-                "defaultPolicy", Type.TEXT, "decidedBy", Type.TEXT, "policy", Type.OBJECT, "rule", Type.OBJECT));
-        fields(explained.path("rule"), "explained rule", Map.of("resource", Type.TEXT, "prefix", Type.BOOLEAN,
-                "access", Type.TEXT));
+        saved("explanation--policy-rule", written(origin, "POST", "/v1/acl/explain", "{\"accessorId\":\"" + accessor
+                + "\",\"resource\":\"service\",\"name\":\"web\",\"access\":\"write\"}", management));
 
-        JsonNode status = written(origin, "GET", "/v1/internal/ui/acl/status", "", management);
-        fields(status, "security status", Map.ofEntries(Map.entry("enabled", Type.BOOLEAN),
-                Map.entry("defaultPolicy", Type.TEXT), Map.entry("securityProfile", Type.TEXT),
-                Map.entry("transport", Type.OBJECT), Map.entry("readAt", Type.TEXT),
-                Map.entry("expiringWithinMinutes", Type.INTEGER), Map.entry("managementTokens", Type.LIST),
-                Map.entry("anonymous", Type.OBJECT), Map.entry("aclWriters", Type.LIST),
-                Map.entry("expiringSoon", Type.LIST)));
-        fields(status.path("transport"), "transport", Map.of("https", Type.BOOLEAN,
-                "clientCertificateRequired", Type.BOOLEAN));
-        fields(status.path("managementTokens").path(0), "management token", Map.of("accessorId", Type.TEXT,
-                "description", Type.TEXT_OR_NULL, "installedFromFile", Type.BOOLEAN, "expirationTime",
-                Type.TEXT_OR_NULL));
-        fields(status.path("anonymous"), "anonymous", Map.of("accessorId", Type.TEXT, "policies", Type.LIST,
-                "writes", Type.TEXT_LIST));
-        fields(status.path("aclWriters").path(0), "acl writer", Map.of("accessorId", Type.TEXT,
-                "description", Type.TEXT_OR_NULL));
-        JsonNode expiring = status.path("expiringSoon").path(0);
-        fields(expiring, "expiring token", Map.of("accessorId", Type.TEXT, "description", Type.TEXT_OR_NULL,
-                "expirationTime", Type.TEXT, "nodeIdentities", Type.LIST, "serviceIdentities", Type.LIST,
-                "holdsAclWrite", Type.BOOLEAN));
-        assertEquals(accessor, expiring.path("accessorId").asText());
+        JsonNode status = saved("acl-status--management", written(origin, "GET", "/v1/internal/ui/acl/status", "",
+                management));
+        assertEquals(accessor, status.path("expiringSoon").path(0).path("accessorId").asText());
 
         Map<String, String> onNode = new LinkedHashMap<>(management);
         onNode.put("X-Qraft-Node", "node-a");
         onNode.put("X-Qraft-Tenant", "default");
         onNode.put("X-Qraft-Namespace", "default");
-        JsonNode registered = written(origin, "PUT", "/v1/catalog/register", "{\"node\":{\"address\":\"127.0.0.1\"},"
-                + "\"service\":{\"serviceId\":\"web-1\",\"serviceName\":\"web\",\"address\":\"127.0.0.1\","
-                + "\"port\":8081,\"tags\":[\"http\"],\"metadata\":{},\"enabled\":false}}", onNode);
-        fields(registered, "registration", Map.of("node", Type.TEXT, "service", Type.OBJECT));
-        fields(registered.path("service"), "registered service", Map.of("serviceId", Type.TEXT,
-                "serviceName", Type.TEXT, "tenantId", Type.TEXT, "namespace", Type.TEXT, "registered", Type.BOOLEAN));
-        JsonNode deregistered = written(origin, "PUT", "/v1/catalog/deregister", "{\"serviceId\":\"web-1\"}", onNode);
-        fields(deregistered, "deregistration", Map.of("node", Type.TEXT, "serviceId", Type.TEXT,
-                "deregistered", Type.BOOLEAN));
+        saved("registration--web", written(origin, "PUT", "/v1/catalog/register",
+                "{\"node\":{\"address\":\"127.0.0.1\"},\"service\":{\"serviceId\":\"web-1\",\"serviceName\":\"web\","
+                + "\"address\":\"127.0.0.1\",\"port\":8081,\"tags\":[\"http\"],\"metadata\":{},\"enabled\":false}}",
+                onNode));
+        saved("deregistration--web", written(origin, "PUT", "/v1/catalog/deregister", "{\"serviceId\":\"web-1\"}",
+                onNode));
 
-        assertTrue(written(origin, "DELETE", "/v1/acl/token/" + accessor, "", management).asBoolean(),
-                "a deletion answers true");
+        assertTrue(saved("write-outcome--token-deleted", written(origin, "DELETE", "/v1/acl/token/" + accessor, "",
+                management)).asBoolean(), "a deletion answers true");
     }
 
-    /** A token's answer in the fields the token menu, the token pages and sign-in read. */
     @Test
-    void theKeyValueAnswersAreAnsweredInTheFieldsTheInterfaceReads() throws Exception {
+    void theKeyValueAnswersAreAnswered() throws Exception {
         // UI-6 Key/Value task list, Phase 0: a folder's keys, an entry, a held entry, a filtered listing, a write's
-        // true and a stale compare-and-set's false, and a key's events, as client.ts will send and read them.
+        // true and a stale compare-and-set's false, and a key's events, as client.ts sends and reads them.
         startServer(new AclHttpSettings(true, dataDirectory, AclDefaultPolicy.DENY), SecurityProfile.PRODUCTION);
         URI origin = URI.create("http://127.0.0.1:" + server.port());
         URI api = origin.resolve(bootstrap(get(origin, "/ui/")).path("apiBasePath").asText());
@@ -436,17 +342,17 @@ class AdminUiDataContractTest {
         Map<String, String> management = Map.of("X-Qraft-Token",
                 JSON.readTree(bootstrapped.body()).path("secretId").asText());
 
-        assertEquals(JSON.readTree("true"), written(origin, "PUT", "/v1/kv/app/config?flags=3", "{\"a\":1}", management));
+        assertEquals(JSON.readTree("true"), saved("write-outcome--kv-set",
+                written(origin, "PUT", "/v1/kv/app/config?flags=3", "{\"a\":1}", management)));
         assertEquals(JSON.readTree("true"), written(origin, "PUT", "/v1/kv/app/db/url", "jdbc", management));
         assertEquals(JSON.readTree("true"), written(origin, "PUT", "/v1/kv/other", "x", management));
-        assertEquals(JSON.readTree("false"), written(origin, "PUT", "/v1/kv/app/config?cas=0", "{}", management),
+        assertEquals(JSON.readTree("false"), saved("write-outcome--kv-stale",
+                written(origin, "PUT", "/v1/kv/app/config?cas=0", "{}", management)),
                 "a stale compare-and-set is answered false, 200");
 
-        JsonNode level = read(api, "v1/kv/app/?keys&separator=/", true, management);
+        JsonNode level = saved("kv-keys--folder", read(api, "v1/kv/app/?keys&separator=/", true, management));
         assertEquals(JSON.readTree("[\"app/config\",\"app/db/\"]"), level, "a folder's keys, a folder ending in /");
-        JsonNode entry = read(api, "v1/kv/app/config", true, management).get(0);
-        fields(entry, "entry", Map.of("Key", Type.TEXT, "Value", Type.TEXT, "Flags", Type.INTEGER,
-                "CreateIndex", Type.INTEGER, "ModifyIndex", Type.INTEGER, "LockIndex", Type.INTEGER));
+        JsonNode entry = saved("kv-entries--entry", read(api, "v1/kv/app/config", true, management)).get(0);
         assertFalse(entry.has("Session"), "absent while no session holds it: " + entry);
 
         assertInstanceOf(RaftCommandResult.Success.class, node.submitCommand(NodeCommand.register(
@@ -454,8 +360,8 @@ class AdminUiDataContractTest {
         String session = written(origin, "PUT", "/v1/session/create", "{\"Node\":\"node-a\"}", management).path("ID")
                 .asText();
         assertEquals(JSON.readTree("true"), written(origin, "PUT", "/v1/kv/app/lock?acquire=" + session, "", management));
-        JsonNode held = read(api, "v1/kv/app/lock", true, management).get(0);
-        fields(held, "held entry", Map.of("Session", Type.TEXT, "LockIndex", Type.INTEGER));
+        JsonNode held = saved("kv-entries--held", read(api, "v1/kv/app/lock", true, management)).get(0);
+        assertEquals(session, held.path("Session").asText());
 
         written(origin, "PUT", "/v1/acl/policy", "{\"name\":\"app-reader\",\"rules\":"
                 + "{\"key_prefix\":{\"app/\":{\"policy\":\"read\"}}}}", management);
@@ -465,22 +371,21 @@ class AdminUiDataContractTest {
                 .header("X-Qraft-Token", reader).timeout(Duration.ofSeconds(5)).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(200, filtered.statusCode(), filtered.body());
-        assertEquals(JSON.readTree("[\"app/\"]"), JSON.readTree(filtered.body()));
+        assertEquals(JSON.readTree("[\"app/\"]"), saved("kv-keys--filtered", JSON.readTree(filtered.body())));
         assertEquals("true", filtered.headers().firstValue("X-Qraft-Results-Filtered-By-ACLs").orElse(null),
                 "the browser says the server left keys out");
 
-        JsonNode events = read(api, "v1/operator/events?key=app/config&tenant=default&namespace=default", false,
-                management).path("events");
+        JsonNode events = saved("events--key", read(api,
+                "v1/operator/events?key=app/config&tenant=default&namespace=default", false, management))
+                .path("events");
         assertEquals(1, events.size(), events.toString());
-        fields(events.get(0), "key event", Map.of("type", Type.TEXT, "committedIndex", Type.INTEGER,
-                "event", Type.OBJECT));
         assertEquals("app/config", events.get(0).path("event").path("key").asText());
         assertFalse(events.toString().contains("{\\\"a\\\":1}") || events.toString().contains("eyJhIjoxfQ"),
                 "an event never carries the value");
     }
 
     @Test
-    void theCoordinationAnswersAreAnsweredInTheFieldsTheInterfaceReads() throws Exception {
+    void theCoordinationAnswersAreAnswered() throws Exception {
         // UI-6 Sessions, Locks and Watches task list, Phase 0: a session with the leader's timer, a renewal, a held key,
         // an acquisition's true and a refused one's false, a running lock delay, and a session's events.
         startServer(new AclHttpSettings(true, dataDirectory, AclDefaultPolicy.DENY), SecurityProfile.PRODUCTION);
@@ -504,44 +409,35 @@ class AdminUiDataContractTest {
                     .path("ID").asText();
             String other = written(origin, "PUT", "/v1/session/create", "{\"Node\":\"node-a\"}", management).path("ID")
                     .asText();
-            JsonNode sessions = read(api, "v1/internal/ui/sessions", true, management);
-            fields(sessions, "sessions read", Map.of("Sessions", Type.LIST, "TtlKnown", Type.BOOLEAN));
+            JsonNode sessions = saved("sessions--with-timer", read(api, "v1/internal/ui/sessions", true, management));
             assertTrue(sessions.path("TtlKnown").asBoolean(), "the leader keeps the timers");
-            Map<String, Type> session = Map.of("ID", Type.TEXT, "Name", Type.TEXT, "Node", Type.TEXT,
-                    "LockDelay", Type.INTEGER, "Behavior", Type.TEXT, "TTL", Type.TEXT, "CreateIndex", Type.INTEGER,
-                    "ModifyIndex", Type.INTEGER, "RenewedAt", Type.TEXT_OR_NULL, "ExpiresAt", Type.TEXT_OR_NULL);
-            sessions.path("Sessions").forEach(entry -> fields(entry, "session", session));
             JsonNode timed = sessions.path("Sessions").get(holder.compareTo(other) < 0 ? 0 : 1);
             assertEquals(holder, timed.path("ID").asText());
             assertTrue(timed.path("ExpiresAt").isTextual(), "a session with a TTL lapses: " + timed);
-            JsonNode renewed = written(origin, "PUT", "/v1/session/renew/" + holder, "", management);
-            fields(renewed.get(0), "renewed session", Map.of("ID", Type.TEXT, "TTL", Type.TEXT));
-            fields(read(api, "v1/session/info/" + holder, true, management).get(0), "session info",
-                    Map.of("ID", Type.TEXT, "Node", Type.TEXT, "Behavior", Type.TEXT, "LockDelay", Type.INTEGER));
+            assertEquals(holder, saved("renewed-session--holder", written(origin, "PUT", "/v1/session/renew/" + holder,
+                    "", management)).path(0).path("ID").asText());
 
-            assertEquals(JSON.readTree("true"), written(origin, "PUT", "/v1/kv/app/lock?acquire=" + holder, "",
-                    management), "an acquisition answers true");
-            assertEquals(JSON.readTree("false"), written(origin, "PUT", "/v1/kv/app/lock?acquire=" + other, "",
-                    management), "a key another session holds is refused false, 200");
-            JsonNode locks = read(api, "v1/internal/ui/locks", true, management);
-            fields(locks, "locks read", Map.of("Held", Type.LIST, "Delays", Type.LIST));
-            fields(locks.path("Held").get(0), "held key", Map.of("Tenant", Type.TEXT, "Namespace", Type.TEXT,
-                    "Key", Type.TEXT, "Session", Type.TEXT, "LockIndex", Type.INTEGER, "CreateIndex", Type.INTEGER,
-                    "ModifyIndex", Type.INTEGER));
+            assertEquals(JSON.readTree("true"), saved("write-outcome--acquired", written(origin, "PUT",
+                    "/v1/kv/app/lock?acquire=" + holder, "", management)), "an acquisition answers true");
+            assertEquals(JSON.readTree("false"), saved("write-outcome--acquire-refused", written(origin, "PUT",
+                    "/v1/kv/app/lock?acquire=" + other, "", management)),
+                    "a key another session holds is refused false, 200");
+            JsonNode locks = saved("locks--held", read(api, "v1/internal/ui/locks", true, management));
+            assertEquals(holder, locks.path("Held").path(0).path("Session").asText(), locks.toString());
 
-            assertEquals(JSON.readTree("true"), written(origin, "PUT", "/v1/session/destroy/" + holder, "", management));
-            JsonNode delayed = read(api, "v1/internal/ui/locks", true, management);
+            assertEquals(JSON.readTree("true"), saved("write-outcome--session-destroyed", written(origin, "PUT",
+                    "/v1/session/destroy/" + holder, "", management)));
+            JsonNode delayed = saved("locks--delayed", read(api, "v1/internal/ui/locks", true, management));
             assertEquals(0, delayed.path("Held").size(), delayed.toString());
-            fields(delayed.path("Delays").get(0), "lock delay", Map.of("Tenant", Type.TEXT, "Namespace", Type.TEXT,
-                    "Key", Type.TEXT, "Until", Type.TEXT));
             Instant.parse(delayed.path("Delays").get(0).path("Until").asText());
 
-            JsonNode events = read(api, "v1/operator/events?session=" + holder, false, management).path("events");
+            JsonNode events = saved("events--session", read(api, "v1/operator/events?session=" + holder, false,
+                    management)).path("events");
             List<String> types = new java.util.ArrayList<>();
             events.forEach(event -> types.add(event.path("type").asText()));
             // The destroyed session's lock is released, and says so (code defects list, item 9).
             assertEquals(List.of("session.created", "lock.acquired", "lock.released", "session.destroyed"), types);
-            fields(events.get(3).path("event"), "session event", Map.of("id", Type.TEXT, "reason", Type.TEXT));
+            assertEquals(holder, events.get(3).path("event").path("id").asText());
             assertEquals("destroyed", events.get(3).path("event").path("reason").asText());
         } finally {
             timers.shutdownNow();
@@ -549,7 +445,7 @@ class AdminUiDataContractTest {
     }
 
     @Test
-    void theGovernanceAnswersAreAnsweredInTheFieldsTheInterfaceReads() throws Exception {
+    void theGovernanceAnswersAreAnswered() throws Exception {
         // UI-6 Tenants, Namespaces and Audit task list, Phase 0: the tenancy reads and writes, what each scope holds,
         // a scope's events, and the audit read of a file this server writes.
         startServer(new AclHttpSettings(true, dataDirectory, AclDefaultPolicy.DENY), SecurityProfile.PRODUCTION);
@@ -564,34 +460,24 @@ class AdminUiDataContractTest {
             Map<String, String> management = Map.of("X-Qraft-Token",
                     JSON.readTree(bootstrapped.body()).path("secretId").asText());
 
-            fields(written(origin, "PUT", "/v1/tenant", "{\"Name\":\"acme\",\"Description\":\"Acme Ltd\"}", management),
-                    "created tenant", Map.of("Name", Type.TEXT, "Description", Type.TEXT, "CreateIndex", Type.INTEGER,
-                            "ModifyIndex", Type.INTEGER));
-            fields(written(origin, "PUT", "/v1/namespace", "{\"Name\":\"prod\",\"Tenant\":\"acme\",\"Description\":\"\"}",
-                    management), "created namespace", Map.of("Name", Type.TEXT, "Tenant", Type.TEXT,
-                    "Description", Type.TEXT, "CreateIndex", Type.INTEGER, "ModifyIndex", Type.INTEGER));
+            saved("tenant--created", written(origin, "PUT", "/v1/tenant",
+                    "{\"Name\":\"acme\",\"Description\":\"Acme Ltd\"}", management));
+            saved("namespace--created", written(origin, "PUT", "/v1/namespace",
+                    "{\"Name\":\"prod\",\"Tenant\":\"acme\",\"Description\":\"\"}", management));
             assertEquals(JSON.readTree("true"), written(origin, "PUT", "/v1/kv/app/a", "x", Map.of("X-Qraft-Token",
                     management.get("X-Qraft-Token"), "X-Qraft-Tenant", "acme", "X-Qraft-Namespace", "prod")));
 
-            JsonNode scopes = read(api, "v1/internal/ui/scopes", true, management);
+            JsonNode scopes = saved("scopes--holdings", read(api, "v1/internal/ui/scopes", true, management));
             JsonNode acme = scopes.path("Tenants").get(0);
-            fields(acme, "tenant's holdings", Map.of("Name", Type.TEXT, "Description", Type.TEXT,
-                    "CreateIndex", Type.INTEGER, "ModifyIndex", Type.INTEGER, "Namespaces", Type.LIST));
-            fields(acme.path("Namespaces").get(1), "namespace's holdings", Map.of("Name", Type.TEXT,
-                    "Description", Type.TEXT, "CreateIndex", Type.INTEGER, "ModifyIndex", Type.INTEGER,
-                    "Services", Type.INTEGER, "Instances", Type.INTEGER, "Keys", Type.INTEGER, "HeldKeys", Type.INTEGER,
-                    "Sessions", Type.TEXT_LIST));
             assertEquals(1, acme.path("Namespaces").get(1).path("Keys").asInt(), scopes.toString());
 
-            JsonNode events = read(api, "v1/operator/events?tenant=acme&namespace=prod&category=domain", false, management)
-                    .path("events");
-            fields(events.get(0), "tenancy event", Map.of("type", Type.TEXT, "event", Type.OBJECT, "tenant", Type.TEXT,
-                    "namespace", Type.TEXT));
+            JsonNode events = saved("events--tenancy", read(api,
+                    "v1/operator/events?tenant=acme&namespace=prod&category=domain", false, management)).path("events");
             assertEquals("namespace.created", events.get(0).path("type").asText(), events.toString());
 
-            assertEquals(JSON.readTree("true"), written(origin, "DELETE", "/v1/namespace/prod", "",
-                    Map.of("X-Qraft-Token", management.get("X-Qraft-Token"), "X-Qraft-Tenant", "acme")),
-                    "a deletion answers true");
+            assertEquals(JSON.readTree("true"), saved("write-outcome--namespace-deleted", written(origin, "DELETE",
+                    "/v1/namespace/prod", "", Map.of("X-Qraft-Token", management.get("X-Qraft-Token"),
+                            "X-Qraft-Tenant", "acme"))), "a deletion answers true");
 
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             JsonNode audit = read(api, "v1/internal/ui/audit?tenant=acme", false, management);
@@ -599,21 +485,14 @@ class AdminUiDataContractTest {
                 Thread.sleep(50);
                 audit = read(api, "v1/internal/ui/audit?tenant=acme", false, management);
             }
-            fields(audit, "audit read", Map.of("Configured", Type.BOOLEAN, "File", Type.TEXT, "Size", Type.INTEGER,
-                    "Scanned", Type.INTEGER, "Complete", Type.BOOLEAN, "Next", Type.INTEGER_OR_NULL,
-                    "Records", Type.LIST));
-            fields(audit.path("Records").get(0), "audit record", Map.of("Type", Type.TEXT, "Timestamp", Type.TEXT,
-                    "Node", Type.TEXT, "AccessorId", Type.TEXT, "Method", Type.TEXT, "Route", Type.TEXT,
-                    "Status", Type.INTEGER, "Tenant", Type.TEXT, "Namespace", Type.TEXT, "RequestId", Type.TEXT));
+            assertFalse(saved("audit--tenant", audit).path("Records").isEmpty(), audit.toString());
         }
     }
 
-    private static void token(JsonNode token, String what) {
-        fields(token, what, Map.ofEntries(Map.entry("accessorId", Type.TEXT), Map.entry("secretId", Type.TEXT),
-                Map.entry("description", Type.TEXT_OR_NULL), Map.entry("policies", Type.LIST),
-                Map.entry("roles", Type.LIST), Map.entry("nodeIdentities", Type.LIST),
-                Map.entry("serviceIdentities", Type.LIST), Map.entry("createTime", Type.TEXT),
-                Map.entry("expirationTime", Type.TEXT_OR_NULL), Map.entry("installedFromFile", Type.BOOLEAN)));
+    /** Saves an answer for the contract test of {@code src/api/contract.test.ts}, and returns it. */
+    private static JsonNode saved(String answer, JsonNode content) throws IOException {
+        Files.writeString(ANSWERS.resolve(answer + ".json"), JSON.writeValueAsString(content));
+        return content;
     }
 
     /** A request the interface sends, answered 200 with JSON and the answering server named. */
@@ -650,36 +529,6 @@ class AdminUiDataContractTest {
                     path + " carries its applied index");
         }
         return JSON.readTree(response.body());
-    }
-
-    private static void fields(JsonNode object, String what, Map<String, Type> expected) {
-        Map<String, String> wrong = new LinkedHashMap<>();
-        expected.forEach((name, type) -> {
-            JsonNode value = object.get(name);
-            if (value == null || !is(value, type)) wrong.put(name, type + " but was " + value);
-        });
-        if (!wrong.isEmpty()) fail(what + " fields not as the interface reads them: " + wrong + " in " + object);
-    }
-
-    private static boolean is(JsonNode value, Type type) {
-        return switch (type) {
-            case TEXT -> value.isTextual();
-            case TEXT_OR_NULL -> value.isTextual() || value.isNull();
-            case INTEGER -> value.isIntegralNumber();
-            case INTEGER_OR_NULL -> value.isIntegralNumber() || value.isNull();
-            case BOOLEAN -> value.isBoolean();
-            case OBJECT -> value.isObject();
-            case LIST -> value.isArray();
-            case TEXT_LIST -> value.isArray() && allMatch(value.elements(), JsonNode::isTextual);
-            case TEXT_MAP -> value.isObject() && allMatch(value.elements(), JsonNode::isTextual);
-        };
-    }
-
-    private static boolean allMatch(java.util.Iterator<JsonNode> values, java.util.function.Predicate<JsonNode> test) {
-        while (values.hasNext()) {
-            if (!test.test(values.next())) return false;
-        }
-        return true;
     }
 
     private static JsonNode bootstrap(HttpResponse<String> index) throws Exception {

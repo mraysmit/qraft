@@ -63,8 +63,8 @@ export function App({ bootstrap, api, scheduler, access }: {
     <RouterProvider uiPath={bootstrap.uiPath}>
       <LiveProvider scheduler={scheduler}>
       <Layout style={{ minHeight: '100vh' }}>
-        <Layout.Header style={{ display: 'flex', alignItems: 'center', gap: 32 }}>
-          <Typography.Title level={1} style={{ color: '#fff', margin: 0, fontSize: 20 }}>
+        <Layout.Header style={HEADER}>
+          <Typography.Title level={1} style={{ color: '#fff', margin: 0, fontSize: 20, whiteSpace: 'nowrap' }}>
             Qraft
           </Typography.Title>
           <nav aria-label="Primary">
@@ -130,6 +130,23 @@ const GOVERN_TITLES: Readonly<Record<string, string>> = { tenants: 'Tenants', te
   namespaces: 'Namespaces', namespace: 'Namespaces', audit: 'Audit' };
 
 const NAV_GROUP = { color: 'rgba(255, 255, 255, 0.65)', fontSize: 12, textTransform: 'uppercase' as const };
+
+/**
+ * The header grows with what it holds: Ant Design's is 64 px high, so a window too narrow for the navigation on one
+ * line wrapped it below the header, under the banners, where its white links could be neither read nor clicked
+ * (interface contract task list, step 5; DockerAdminUiBrowserTest). Its parts wrap onto rows of their own instead.
+ */
+const HEADER = {
+  display: 'flex',
+  flexWrap: 'wrap' as const,
+  alignItems: 'center',
+  columnGap: 32,
+  rowGap: 8,
+  height: 'auto',
+  minHeight: 64,
+  lineHeight: 'normal',
+  padding: '12px 24px',
+};
 
 /**
  * The navigation in the groups of UI/UX design section 4.3 (UI-6 Tenants, Namespaces and Audit task list, decision 8),

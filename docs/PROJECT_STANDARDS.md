@@ -1,6 +1,6 @@
 # Qraft Project Standards
 
-**Last updated:** 2026-12-12
+**Last updated:** 2026-12-13
 
 ## 1. Purpose
 
@@ -291,6 +291,11 @@ The embedded interface is TypeScript and React, in `src/main/ui`, built into the
   added.
 - A slow test is made lighter rather than given a longer limit. The limits, 60 s per test and 15 s per wait, exist
   only to report a hang.
+- The schemas in `src/api/schemas.ts` are the one definition of what the interface reads. A new read is added to
+  `AdminUiDataContractTest`, which saves the real server's answer, and to the table of `src/api/contract.test.ts`,
+  which parses it with the schema the read uses; no Java test keeps its own list of the fields.
+- What only a browser does, such as layout, the content security policy and the live watch's stream, is checked by
+  `DockerAdminUiBrowserTest` in the Docker suite, which fails on any warning or error in the browser's console.
 
 ## 9. Dependency management
 

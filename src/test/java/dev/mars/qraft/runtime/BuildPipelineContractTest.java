@@ -88,6 +88,21 @@ class BuildPipelineContractTest {
                 "@vitest/coverage-v8 is pinned to vitest's version, " + vitest);
     }
 
+    /**
+     * Maven runs Vitest in its own mode, after the Java tests, so the contract test ({@code src/api/contract.test.ts})
+     * requires the answers {@code AdminUiDataContractTest} saved, where a run outside the build skips without them.
+     */
+    @Test
+    void theBuildRunsVitestInMavensModeAfterTheJavaTestsHaveSavedTheirAnswers() throws Exception {
+        String pom = Files.readString(REPOSITORY.resolve("pom.xml"));
+
+        int vitest = pom.indexOf("<id>vitest</id>");
+        assertTrue(vitest > 0, "the vitest execution");
+        String execution = pom.substring(vitest, pom.indexOf("</execution>", vitest));
+        assertTrue(execution.contains("<arguments>test -- --mode=maven</arguments>"), execution);
+        assertTrue(execution.contains("<phase>test</phase>"), "in test, which surefire's tests start first");
+    }
+
     /** The exact version package.json pins for a dependency. */
     private static String version(String packageJson, String name) {
         String key = "\"" + name + "\": \"";

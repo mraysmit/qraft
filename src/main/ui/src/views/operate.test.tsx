@@ -52,6 +52,17 @@ describe('the full status strip', () => {
     expect(within(strip).getByText('Replication lag: 0')).toBeInTheDocument();
   });
 
+  it('separates every item from the next, the security profile and access control as well', async () => {
+    // Interface contract task list, step 5: a real browser showed "Security profile: productionAccess control: on".
+    render(<App bootstrap={BOOTSTRAP} api={fakeApi()} />);
+
+    const strip = screen.getByLabelText('Cluster status');
+    await within(strip).findByText('Quorum: 3 of 3 voters reachable');
+    const items = Array.from(strip.querySelectorAll('.ant-space-item')).map((item) => item.textContent);
+    expect(items).toContain('Security profile: production');
+    expect(items).toContain('Access control: on');
+  });
+
   it('keeps a server the leader cannot reach in a persistent warning, with the lag it has', async () => {
     render(<App bootstrap={BOOTSTRAP} api={fakeApi({ members: () => read(UNREACHABLE) })} />);
 
