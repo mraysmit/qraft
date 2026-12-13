@@ -19,8 +19,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { type Access, unrestricted } from '../access';
 import type { AuthorizationCheck, EventQuery, QraftApi, ReadOptions, Scope } from '../api/client';
-import { BOOTSTRAP, eventPage, fakeApi, heldKey, kvEntry, manualScheduler, qraftEvent, read, SESSION_A, SESSION_B,
-  SESSIONS } from './testing';
+import { BOOTSTRAP, changingRead, eventPage, fakeApi, heldKey, kvEntry, manualScheduler, qraftEvent, read, SESSION_A,
+  SESSION_B, SESSIONS } from './testing';
 
 // UI-6 Sessions, Locks and Watches task list, Phase 3: the Locks page (decisions 4 and 5), and a key acquired and
 // released through a session on its entry's page (decision 9).
@@ -217,6 +217,29 @@ describe("a key's lock", () => {
       value: '{"replicas":3}', at: { flags: 7, session: SESSION_A } }]);
     expect(screen.queryByText('Acquire', { selector: 'button' })).toBeNull();
     expect(access.asked).toContainEqual({ resource: 'session', segment: 'node-a', access: 'write' });
+  });
+
+  it("keeps a release's outcome on the page once the live read finds the key released, until it is closed", async () => {
+    // Interface browser journeys task list, step 5: the page's blocking read answers with no holder as soon as the
+    // release commits, and the outcome went with the holder.
+    at('/ui/kv?path=app%2Fconfig');
+    const entry = changingRead(
+      () => read(kvEntry('app/config', '{"replicas":3}', { Flags: 7, Session: SESSION_A, LockIndex: 2 }), 30),
+      () => read(kvEntry('app/config', '{"replicas":3}', { Flags: 7, LockIndex: 2 }), 31));
+    const access = allowing((check) => keyWrite(check) || sessionWriteOn('node-a')(check));
+    renderApp({ ...fakeApi({ authorize: access.authorize, kvRelease: () => {
+      entry.change();
+      return read(true, null);
+    } }), kvEntry: (_key, _scope, options) => entry.read(options) }, TOKEN);
+
+    await pressed('Release');
+    fireEvent.click((await screen.findByLabelText('Release app/config')).querySelector('button.ant-btn-primary')!);
+
+    expect(await screen.findByText('None holds it')).toBeInTheDocument();
+    expect((await outcome()).textContent).toContain('Committed and applied.');
+    press('Close');
+    expect(screen.queryByLabelText('Outcome')).toBeNull();
+    expect(await screen.findByText('Acquire', { selector: 'button' })).toBeInTheDocument();
   });
 
   it("is not released without session:write on the holding session's node", async () => {

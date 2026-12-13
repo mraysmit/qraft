@@ -274,3 +274,11 @@ export function PlainTable<T>({ rows, columns, rowKey, empty, label }: {
     </table>
   );
 }
+
+/**
+ * Whether a read failed because what it names does not exist: answered 404, as the read of a token or policy deleted
+ * is (interface browser journeys task list, step 2).
+ */
+export function isGone(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}

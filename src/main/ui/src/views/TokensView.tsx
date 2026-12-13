@@ -21,7 +21,7 @@ import type { QraftApi, TokenBody } from '../api/client';
 import type { AclStatus, Policy, Token } from '../api/schemas';
 import { useLiveRead } from '../live';
 import { RouteLink, useRouter } from '../routing';
-import { Failure, formatInstant, PlainTable, ReadMeta } from './common';
+import { Failure, formatInstant, isGone, PlainTable, ReadMeta } from './common';
 import { ExplainPanel } from './ExplainPanel';
 import { Mutation } from './Mutation';
 
@@ -325,6 +325,8 @@ export function TokenView({ api, accessorId }: { api: QraftApi; accessorId: stri
   const known = policies.status === 'ready' ? policies.value.data : policies.previous?.data ?? [];
   const security = status.status === 'ready' ? status.value.data : status.previous?.data;
   const token = shown?.data;
+  // Deleted, here or elsewhere: the read is answered 404, and the page says so, keeping a change open on it.
+  const gone = state.status === 'failed' && isGone(state.error);
   const anonymous = accessorId === ANONYMOUS_ACCESSOR;
   const inUse = access.token?.accessorId === accessorId;
 
@@ -332,10 +334,14 @@ export function TokenView({ api, accessorId }: { api: QraftApi; accessorId: stri
     <Space direction="vertical" style={{ width: '100%' }}>
       <Typography.Title level={2}>{`Token ${token?.description || accessorId}`}</Typography.Title>
       <AccessNav />
-      {state.status === 'failed' && <Failure title="The token could not be read" error={state.error} onRetry={again} />}
-      {shown !== undefined && <ReadMeta read={shown} stale={state.status !== 'ready'} operator />}
+      {state.status === 'failed' && !gone && (
+        <Failure title="The token could not be read" error={state.error} onRetry={again} />
+      )}
+      {gone && <Typography.Text>{`No token ${accessorId} exists: it was deleted, or never existed.`}</Typography.Text>}
+      {shown !== undefined && !gone && <ReadMeta read={shown} stale={state.status !== 'ready'} operator />}
       {token !== undefined && (
         <>
+          {!gone && (
           <dl style={{ display: 'grid', gridTemplateColumns: 'max-content auto', columnGap: 16, rowGap: 4 }}>
             <Field label="Accessor ID">{token.accessorId}</Field>
             <Field label="Description">{token.description || 'None'}</Field>
@@ -368,26 +374,31 @@ export function TokenView({ api, accessorId }: { api: QraftApi; accessorId: stri
               ))}
             </Field>
           </dl>
-          {anonymous && (
+          )}
+          {!gone && anonymous && (
             <Typography.Text>
               The anonymous token cannot be deleted. Its policies can be changed: every caller without a token gets them.
             </Typography.Text>
           )}
-          {inUse && <Typography.Text>This is the token in use: sign in with another token to delete it.</Typography.Text>}
-          {access.may.aclWrite && panel === 'none' && (
+          {!gone && inUse && (
+            <Typography.Text>This is the token in use: sign in with another token to delete it.</Typography.Text>
+          )}
+          {!gone && access.may.aclWrite && panel === 'none' && (
             <Space>
               <Button onClick={() => setPanel('edit')}>Edit</Button>
               {!anonymous && <Button onClick={() => setPanel('replace')}>Replace</Button>}
               {!anonymous && !inUse && <Button danger onClick={() => setPanel('delete')}>Delete</Button>}
             </Space>
           )}
-          {panel === 'edit' && <UpdateToken api={api} token={token} policies={known} inUse={inUse} onClose={() => setPanel('none')} />}
+          {/* Keyed, so that Space keeps an open change, and its outcome, when the details before it go. */}
+          {panel === 'edit' && <UpdateToken key="edit" api={api} token={token} policies={known} inUse={inUse} onClose={() => setPanel('none')} />}
           {panel === 'delete' && (
-            <DeleteToken api={api} token={token} status={security}
+            <DeleteToken key="delete" api={api} token={token} status={security}
               onClose={(deleted) => (deleted ? navigate({ view: 'tokens' }) : setPanel('none'))} />
           )}
           {panel === 'replace' && (
             <Mutation
+              key="replace"
               title="Replace token"
               identity={[['Accessor ID', token.accessorId], ['Description', token.description || 'None']]}
               review={(
@@ -414,7 +425,7 @@ export function TokenView({ api, accessorId }: { api: QraftApi; accessorId: stri
               onClose={() => setPanel('none')}
             />
           )}
-          {access.may.aclRead && <ExplainPanel api={api} accessorId={token.accessorId} />}
+          {!gone && access.may.aclRead && <ExplainPanel api={api} accessorId={token.accessorId} />}
         </>
       )}
     </Space>

@@ -21,7 +21,7 @@ import type { PolicyBody, QraftApi } from '../api/client';
 import type { Policy, Token } from '../api/schemas';
 import { useLiveRead } from '../live';
 import { RouteLink, useRouter } from '../routing';
-import { Failure, PlainTable, ReadMeta } from './common';
+import { Failure, isGone, PlainTable, ReadMeta } from './common';
 import { ExplainPanel } from './ExplainPanel';
 import { Mutation } from './Mutation';
 import { PRECEDENCE, ruleText, rulesOf, rulesSummary } from './rules';
@@ -189,6 +189,8 @@ export function PolicyView({ api, id }: { api: QraftApi; id: string }) {
   const [deleted, setDeleted] = useState(false);
   const shown = state.status === 'ready' ? state.value : state.previous;
   const policy = shown?.data;
+  // Deleted, here or elsewhere: the read is answered 404, and the page says so, keeping a change open on it.
+  const gone = state.status === 'failed' && isGone(state.error);
   const linked = tokens.status === 'ready' ? tokens.value.data : tokens.previous?.data;
   const builtIn = BUILT_IN.has(id);
   const affected = linked === undefined ? 'The linked tokens are being read.'
@@ -203,10 +205,15 @@ export function PolicyView({ api, id }: { api: QraftApi; id: string }) {
     <Space direction="vertical" style={{ width: '100%' }}>
       <Typography.Title level={2}>{`Policy ${policy?.name ?? id}`}</Typography.Title>
       <AccessNav />
-      {state.status === 'failed' && <Failure title="The policy could not be read" error={state.error} onRetry={again} />}
-      {shown !== undefined && <ReadMeta read={shown} stale={state.status !== 'ready'} operator />}
+      {state.status === 'failed' && !gone && (
+        <Failure title="The policy could not be read" error={state.error} onRetry={again} />
+      )}
+      {gone && <Typography.Text>{`No policy ${id} exists: it was deleted, or never existed.`}</Typography.Text>}
+      {shown !== undefined && !gone && <ReadMeta read={shown} stale={state.status !== 'ready'} operator />}
       {policy !== undefined && (
         <>
+          {!gone && (
+          <>
           <Typography.Text>{policy.description || 'No description.'}</Typography.Text>
           <RulesTable rules={policy.rules} />
           <pre>{JSON.stringify(policy.rules, null, 2)}</pre>
@@ -224,15 +231,19 @@ export function PolicyView({ api, id }: { api: QraftApi; id: string }) {
             </ul>
           </section>
           {builtIn && <Typography.Text>A built-in policy cannot be deleted.</Typography.Text>}
-          {may.aclWrite && panel === 'none' && (
+          </>
+          )}
+          {!gone && may.aclWrite && panel === 'none' && (
             <Space>
               <Button onClick={() => setPanel('edit')}>Edit</Button>
               {!builtIn && <Button danger onClick={() => setPanel('delete')}>Delete</Button>}
             </Space>
           )}
-          {panel === 'edit' && body === null && <PolicyForm initial={policy} onReview={setBody} onCancel={close} />}
+          {/* Keyed, so that Space keeps an open change, and its outcome, when the details before it go. */}
+          {panel === 'edit' && body === null && <PolicyForm key="form" initial={policy} onReview={setBody} onCancel={close} />}
           {panel === 'edit' && body !== null && (
             <Mutation
+              key="update"
               title="Update policy"
               identity={[['ID', policy.id], ['Name', body.name]]}
               review={(
@@ -250,6 +261,7 @@ export function PolicyView({ api, id }: { api: QraftApi; id: string }) {
           )}
           {panel === 'delete' && (
             <Mutation
+              key="delete"
               title="Delete policy"
               identity={[['ID', policy.id], ['Name', policy.name]]}
               review={(
@@ -275,7 +287,7 @@ export function PolicyView({ api, id }: { api: QraftApi; id: string }) {
               onClose={() => (deleted ? navigate({ view: 'policies' }) : close())}
             />
           )}
-          {panel === 'none' && <ExplainPanel api={api} />}
+          {!gone && panel === 'none' && <ExplainPanel api={api} />}
         </>
       )}
     </Space>

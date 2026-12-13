@@ -91,4 +91,9 @@ with the changed files copied over it.
   gate met; no failures, errors or skips, in 4 min 24 s. `DockerAdminUiBrowserTest` alone, on the jar of the same
   sources: its three journeys in 66 s. The audits read 613 and 589 files: no unflagged error line, no unflagged stack
   trace, no crash file, no Maven error line.
-- **Still to do:** the three suites on Jenkins once the owner has pushed, with their logs audited.
+- **Jenkins build 98** (2026-12-13), on `64a1eab`, which holds this list's work and the Grafana lock fix: default 2,156
+  and Vitest 473, every coverage gate met; end-to-end 38; Docker and `slow` 55, `DockerAdminUiBrowserTest`'s three
+  journeys in 54 s and `DockerStartCommandsTest` in 217 s; no failures, errors or skips, in 31 min 54 s. The audit
+  read 935 files, the console and the whole archive: no unflagged error line, no unflagged stack trace, no crash file;
+  the native error fields are flagged or `err=null`. Grafana applied the three database settings in both stacks and
+  logged two and one lock retries, each answered, and no error.

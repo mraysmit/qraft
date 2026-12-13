@@ -182,11 +182,29 @@ The Docker tests deploy themselves; nothing is deployed by hand first.
 
 `DockerAdminUiBrowserTest` drives the interface in a real browser: a `selenium/standalone-chromium` container, of the
 Selenium version `pom.xml` names, joins the cluster's network and loads the page a server container serves. The first
-run on a machine pulls the image, about 1.5 GB. Its journeys share one cluster and one signed-in browser: a service
-arriving live, every view in the navigation and a page of each thing one names, and a key changed through the
-interface. Each fails on any warning or error in the browser's console, a content security policy violation included,
-but those it declares by a pattern of its own, and a failing journey leaves the page as the browser showed it in
-`target/browser-screenshots/`. The browser container's own output is archived and audited with the cluster's.
+run on a machine pulls the image, about 1.5 GB. Its eleven journeys share one cluster and one browser, and each signs
+in for itself, so none depends on another's order:
+
+- a service arriving live; every view in the navigation and a page of each thing one names;
+- a key created, changed and deleted; a change refused as stale while another writer changed the key; a folder deleted;
+- a policy and a token created, changed, explained, replaced and deleted;
+- an operator with a token that may read one key prefix: what the navigation offers, what is refused, signing out,
+  an unknown secret, and a session ended by the token's revocation;
+- a service instance registered, changed, disabled and deregistered;
+- a session created and renewed, a key acquired, released and acquired with it, and the session destroyed;
+- a tenant and a namespace created, changed and deleted; a tenant and namespace chosen in the header's selector.
+
+Every change is checked twice: the page must show it committed, and the API, asked directly, must hold it.
+`DockerAdminUiFailoverBrowserTest` has its own cluster: the interface, served by a follower, follows the leader's
+container stopped to the leader the others elect, and a key created through it commits. Each journey fails on any
+warning or error in the browser's console, a content security policy violation included, but those it declares by a
+pattern of its own, matched whole: a 404 for what the journey deleted or a folder it left empty, and a 403 for what
+its restricted token is refused. A failing journey leaves the page as the browser showed it in
+`target/browser-screenshots/`. The browser container's own output is archived and audited with the cluster's. The
+browser, the sign-in, the journey and the API checks are `AdminUiBrowserFixture`.
+
+To watch the journeys, add `-Dqraft.browser=headed`: they run in a Chrome window on the machine, which reaches the
+servers by their published ports, with a ChromeDriver Selenium Manager matches to the installed Chrome.
 
 `DockerStartCommandsTest` runs every start command of `docker/` and of `start-observability`: the shell scripts on
 Linux and the PowerShell scripts on Windows. It uses a Compose project of its own, `qraft-start-commands`, with
@@ -213,7 +231,7 @@ commands themselves are in [docker/README.md](../docker/README.md).
 | `target/site/jacoco/index.html` | The coverage report, written in `test` |
 | `target/site/ui-coverage/index.html` | The interface's coverage report, written by Vitest in `test` |
 | `target/ui-contract/` | The answers `AdminUiDataContractTest` read from a real server, which Vitest's contract test parses |
-| `target/browser-screenshots/` | The page as the browser showed it, from a failing run of `DockerAdminUiBrowserTest` |
+| `target/browser-screenshots/` | The page as the browser showed it, from a failing journey of `DockerAdminUiBrowserTest` or `DockerAdminUiFailoverBrowserTest` |
 | `logs/qraft-maven-tests-<timestamp>.log` | The application log of a test JVM, from `src/test/resources/logback-test.xml`. Each JVM writes its own file, named for the second it started, so a helper JVM on the test classpath writes one too |
 | `logs/docker/<TestClass>/` | One archive per container or helper process of a Docker class, audited and flagged at class teardown |
 | `logs/phase3-runtime-process-<mode>-<id>/` | The console and file logs of the fresh server and client JVMs that `RuntimeLoggingTest` starts with the production Logback configuration |

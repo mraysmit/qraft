@@ -296,6 +296,8 @@ The embedded interface is TypeScript and React, in `src/main/ui`, built into the
   which parses it with the schema the read uses; no Java test keeps its own list of the fields.
 - What only a browser does, such as layout, the content security policy and the live watch's stream, is checked by
   `DockerAdminUiBrowserTest` in the Docker suite, which fails on any warning or error in the browser's console.
+- Every change the interface can make is made once by a browser journey against a real cluster, and its effect read
+  back through the API. A new change gets a journey, or a step in one.
 
 ## 9. Dependency management
 

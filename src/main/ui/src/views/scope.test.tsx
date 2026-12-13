@@ -17,6 +17,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
+import { type Access, unrestricted } from '../access';
 import { ApiError } from '../api/client';
 import { BOOTSTRAP, fakeApi, type ScopesAsked } from './testing';
 
@@ -137,5 +138,33 @@ describe('scope selector', () => {
     expect(await screen.findByText('web', { selector: 'a' })).toBeInTheDocument();
     expect(await screen.findByText(/the scopes could not be listed: permission denied/i)).toBeInTheDocument();
     expect(selected('Tenant')).toContain('acme');
+  });
+
+  it('lists no scope for a token without operator:read, keeps the selected one, and says why', async () => {
+    // Interface browser journeys task list, step 3: the tenancy reads need operator:read, and the selector asked for
+    // them on every page of a token the interface knew the server would refuse.
+    at('/ui/?tenant=acme&namespace=prod');
+    const listed: string[] = [];
+    const api = fakeApi({
+      tenants: () => {
+        listed.push('tenants');
+        return Promise.reject(new ApiError('/v1/tenants', 403, 'permission_denied', 'Permission denied', false, 'r-7', null));
+      },
+      namespaces: () => {
+        listed.push('namespaces');
+        return Promise.reject(new ApiError('/v1/namespaces', 403, 'permission_denied', 'Permission denied', false, 'r-8', null));
+      },
+    });
+    const access: Access = { ...unrestricted('token'), may: { operatorRead: false, operatorWrite: false, aclRead: false,
+      aclWrite: false } };
+
+    render(<App bootstrap={BOOTSTRAP} api={api} access={access} />);
+
+    expect(await screen.findByText('web', { selector: 'a' })).toBeInTheDocument();
+    expect(screen.getByText('The scopes are listed with operator:read.')).toBeInTheDocument();
+    expect(screen.queryByText(/the scopes could not be listed/i)).toBeNull();
+    expect(selected('Tenant')).toContain('acme');
+    expect(selected('Namespace')).toContain('prod');
+    expect(listed).toEqual([]);
   });
 });

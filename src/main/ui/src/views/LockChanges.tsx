@@ -36,7 +36,11 @@ const NOT_RELEASED: Outcome = { kind: 'conflict', code: 'not_released', message:
 const refusedWhenFalse = (refused: Outcome) => (answer: Read<boolean>) => (answer.data ? null : refused);
 const button = { marginRight: 8 };
 
-type Panel = { kind: 'none' } | { kind: 'choose'; session: string } | { kind: 'acquire'; session: string } | { kind: 'release' };
+/**
+ * The change open, with the session it is made with: a release keeps the holder it opened with, so that its outcome
+ * stays once the live read finds the key released (interface browser journeys task list, step 5).
+ */
+type Panel = { kind: 'none' } | { kind: 'choose' | 'acquire' | 'release'; session: string };
 
 export function LockChanges({ api, scope, entry, writable }: {
   api: QraftApi;
@@ -80,16 +84,16 @@ export function LockChanges({ api, scope, entry, writable }: {
       />
     );
   }
-  if (panel.kind === 'release' && holder !== undefined) {
+  if (panel.kind === 'release') {
     return (
       <Mutation<boolean>
         title={`Release ${keyName}`}
-        identity={[...identity, ['Session', holder]]}
-        review={<p>{`Released by session ${holder}, which holds it; its value is written again as read at index ${
+        identity={[...identity, ['Session', panel.session]]}
+        review={<p>{`Released by session ${panel.session}, which holds it; its value is written again as read at index ${
           entry.ModifyIndex}. No lock delay starts, as one does when a session ends.`}</p>}
         action="Release"
         idempotent
-        submit={() => api.kvRelease(keyName, scope, value.text, at(holder))}
+        submit={() => api.kvRelease(keyName, scope, value.text, at(panel.session))}
         judge={refusedWhenFalse(NOT_RELEASED)}
         onClose={close}
       />
@@ -119,7 +123,7 @@ export function LockChanges({ api, scope, entry, writable }: {
   }
   return (
     <div>
-      <button type="button" style={button} onClick={() => setPanel({ kind: 'release' })}>Release</button>
+      <button type="button" style={button} onClick={() => setPanel({ kind: 'release', session: holder })}>Release</button>
     </div>
   );
 }

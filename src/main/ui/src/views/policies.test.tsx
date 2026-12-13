@@ -14,13 +14,15 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { App } from '../App';
+import { unrestricted } from '../access';
 import { Root } from '../Root';
 import { ApiError, type AuthorizationCheck, type ExplainQuery, type PolicyBody, type QraftApi } from '../api/client';
 import { EXPLANATION, MANAGEMENT_POLICY_ID, POLICY, TOKEN } from '../api/fixtures';
 import { ExplanationSchema, PolicySchema, TokenSchema } from '../api/schemas';
-import { BOOTSTRAP, fakeApi, memorySession, read } from './testing';
+import { BOOTSTRAP, fakeApi, manualScheduler, memorySession, read } from './testing';
 
 // UI-5 task list, Phase 2: Policies (UI/UX design section 10.2.4), with the tokens linked to each, the editor with its
 // structured rules and precedence, the change and deletion reviews; and explanations (section 10.2.5), which the
@@ -146,6 +148,33 @@ describe('a policy', () => {
     expect(await screen.findByText('Rejected by validation: Unknown ACL resource "intentions" at intentions')).toBeInTheDocument();
     expect(sent[0]?.[0]).toBe(POLICY.id);
     expect(sent[0]?.[1].rules).toEqual({ intentions: 'read' });
+  });
+
+  it("says a deleted policy is gone at the page's next read, and keeps the deletion's outcome", async () => {
+    // Interface browser journeys task list, step 2: as a deleted token's page did, it showed the 404 acl_not_found of
+    // its next read as a failure beside the outcome that said the deletion committed.
+    at(`/ui/access/policies/${POLICY.id}`);
+    let deleted = false;
+    const time = manualScheduler();
+    render(<App bootstrap={BOOTSTRAP} scheduler={time.scheduler} access={{ ...unrestricted('token'), token: OPERATOR }}
+      api={writer({
+        policy: () => (deleted ? Promise.reject(new ApiError(`/v1/acl/policy/${POLICY.id}`, 404, 'acl_not_found',
+          'ACL not found: no such policy', false, 'r-9', null)) : read(POLICY, null)),
+        deletePolicy: () => {
+          deleted = true;
+          return read(true, 56);
+        },
+      })} />);
+    fireEvent.click(await screen.findByText('Delete', { selector: 'button, button span' }));
+    fireEvent.click(within(await screen.findByLabelText('Delete policy')).getByText('Delete', { selector: 'button span' }));
+    expect(await screen.findByText(/Committed and applied at index 56/)).toBeInTheDocument();
+
+    act(() => time.fire());
+
+    expect(await screen.findByText(`No policy ${POLICY.id} exists: it was deleted, or never existed.`)).toBeInTheDocument();
+    expect(screen.queryByLabelText('The policy could not be read')).toBeNull();
+    expect(screen.getByText(/Committed and applied at index 56/)).toBeInTheDocument();
+    expect(screen.queryByText('Edit', { selector: 'button, button span' })).toBeNull();
   });
 
   it('reviews a deletion by the linked tokens, which lose what it granted', async () => {

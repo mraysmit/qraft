@@ -14,13 +14,15 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { App } from '../App';
+import { unrestricted } from '../access';
 import { Root } from '../Root';
 import { ApiError, type AuthorizationCheck, type QraftApi, type TokenBody } from '../api/client';
 import { ACL_STATUS, ANONYMOUS_TOKEN, FILE_TOKEN, MANAGEMENT_TOKEN, POLICY, TOKEN } from '../api/fixtures';
 import { AclStatusSchema, TokenSchema } from '../api/schemas';
-import { BOOTSTRAP, CLONE_SECRET, CREATED_SECRET, fakeApi, memorySession, read } from './testing';
+import { BOOTSTRAP, CLONE_SECRET, CREATED_SECRET, fakeApi, manualScheduler, memorySession, read } from './testing';
 
 // UI-5 task list, Phase 2: Tokens (UI/UX design section 10.2.3): the list with its marks and filters, the detail with
 // its links, create with the one-time secret, update, delete, which is revocation, and replacement.
@@ -288,6 +290,34 @@ describe('a token', () => {
 
     expect(await screen.findByText(/Committed and applied at index 53/)).toBeInTheDocument();
     expect(deleted).toBe(TOKEN.accessorId);
+  });
+
+  it("says a deleted token is gone at the page's next read, and keeps the deletion's outcome", async () => {
+    // Interface browser journeys task list, step 2: the page's next read is answered 404 acl_not_found, and it showed
+    // that as a failure to read beside the outcome that said the deletion committed.
+    at(`/ui/access/tokens/${TOKEN.accessorId}`);
+    let deleted = false;
+    const time = manualScheduler();
+    render(<App bootstrap={BOOTSTRAP} scheduler={time.scheduler} access={{ ...unrestricted('token'), token: OPERATOR }}
+      api={writer({
+        token: () => (deleted ? Promise.reject(new ApiError(`/v1/acl/token/${TOKEN.accessorId}`, 404, 'acl_not_found',
+          'ACL not found: no such token', false, 'r-9', null)) : read(TOKEN, null)),
+        deleteToken: () => {
+          deleted = true;
+          return read(true, 53);
+        },
+      })} />);
+    fireEvent.click(await screen.findByText('Delete', { selector: 'button, button span' }));
+    fireEvent.click(within(await screen.findByLabelText('Delete token')).getByText('Delete', { selector: 'button span' }));
+    expect(await screen.findByText(/Committed and applied at index 53/)).toBeInTheDocument();
+
+    act(() => time.fire());
+
+    expect(await screen.findByText(`No token ${TOKEN.accessorId} exists: it was deleted, or never existed.`))
+      .toBeInTheDocument();
+    expect(screen.queryByLabelText('The token could not be read')).toBeNull();
+    expect(screen.getByText(/Committed and applied at index 53/)).toBeInTheDocument();
+    expect(screen.queryByText('Edit', { selector: 'button, button span' })).toBeNull();
   });
 
   it("warns that deleting the only token holding acl:write without an expiry is a lock-out the server refuses", async () => {
