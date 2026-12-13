@@ -331,6 +331,27 @@ class DockerDeploymentContractTest {
         }
     }
 
+    /**
+     * Jenkins build 97 (2026-12-13): Grafana's SQLite database stayed locked while it started, its five transaction
+     * retries ran out within a tenth of a second, and two start-up writes logged {@code database is locked} as errors;
+     * a plain query is not retried at all by default. With the write-ahead log a reader never waits for the writer,
+     * nor the writer for readers, and the retries left for writer against writer give a busy machine room.
+     */
+    @Test
+    void grafanaKeepsItsDatabaseInWriteAheadLogModeAndRetriesALockedOneSoItsStartUpWritesAreNotLockedOut()
+            throws IOException {
+        Path root = Path.of("").toAbsolutePath();
+        for (String relativePath : List.of("docker/compose/docker-compose-observability.yml",
+                "docker/compose/docker-compose-observability-cluster.yml")) {
+            String compose = Files.readString(root.resolve(relativePath));
+            for (String setting : List.of("GF_DATABASE_WAL=true", "GF_DATABASE_TRANSACTION_RETRIES=20",
+                    "GF_DATABASE_QUERY_RETRIES=10")) {
+                assertTrue(compose.contains(setting), relativePath + " needs " + setting
+                        + ": without it Grafana's start-up writes can be locked out");
+            }
+        }
+    }
+
     @Test
     void theCollectorStartsOnlyOnceTempoIsHealthySoItsFirstExportFindsTempoListening() throws IOException {
         // Jenkins build 66: the collector dialled tempo:4317 before Tempo listened, and gRPC logged the refusal,
