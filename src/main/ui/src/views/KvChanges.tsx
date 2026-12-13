@@ -131,10 +131,13 @@ type EntryPanel =
  * An entry's changes (decisions 5, 6, 9 and 10): its value and flags edited, and its deletion, each a compare-and-set
  * at the index the editor opened with. A live update never replaces the draft: the editor says the entry changed.
  */
-export function EntryChanges({ api, scope, entry, writable }: {
+export function EntryChanges({ api, scope, entry, gone = false, writable }: {
   api: QraftApi;
   scope: Scope;
+  /** The entry as read, or, once the key is gone, as last read. */
   entry: KvEntry;
+  /** Whether the key is gone: a change open then stays, its outcome above all, and none is offered anew. */
+  gone?: boolean;
   /** Whether the token may write the key, asked once for the page (`useKeyWrite`); null until answered. */
   writable: boolean | null;
 }) {
@@ -142,6 +145,7 @@ export function EntryChanges({ api, scope, entry, writable }: {
   const [panel, setPanel] = useState<EntryPanel>({ kind: 'none' });
   const close = () => setPanel({ kind: 'none' });
   if (writable === null) return null;
+  if (gone && panel.kind === 'none') return null;
   if (!writable) return <Typography.Text>Your token may not change this key: it needs key:write.</Typography.Text>;
   const identity: [string, string][] = [['Key', keyName], ['Scope', scopeLabel(scope)]];
   const changed = panel.kind !== 'none' && entry.ModifyIndex !== panel.base.ModifyIndex
