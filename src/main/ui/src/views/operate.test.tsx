@@ -33,6 +33,11 @@ function rowOf(text: string): HTMLElement {
   return cell.closest('tr') as HTMLElement;
 }
 
+async function waitForRow(text: string): Promise<HTMLElement> {
+  const cell = await screen.findByText(text, { selector: 'td, td *' });
+  return cell.closest('tr') as HTMLElement;
+}
+
 const UNREACHABLE = members({
   quorum: { voters: 3, quorumSize: 2, reachableVoters: 2, failureTolerance: 0, healthy: false },
   servers: members().servers.map((server) =>
@@ -127,6 +132,24 @@ describe('Cluster Overview', () => {
     expect(screen.getByText('1 client node')).toBeInTheDocument();
     expect(screen.getByText('1.5 MB; snapshot at index 30; 0 transitions queued')).toBeInTheDocument();
   });
+
+  it("says on a follower that the servers' progress and the quorum are known to the leader", async () => {
+    at('/ui/cluster');
+    render(<App bootstrap={BOOTSTRAP} api={fakeApi({ members: () => read(followerMembers()) })} />);
+
+    expect(await screen.findByText('3 servers; their progress is known to the leader, server-1')).toBeInTheDocument();
+    expect(screen.getByText('Known to the leader', { selector: 'td, td *' })).toBeInTheDocument();
+  });
+
+  it('says why the membership was not read, and still sums up what was', async () => {
+    at('/ui/cluster');
+    const denied = new ApiError('/v1/operator/raft/members', 403, 'permission_denied', 'Permission denied', false, 'r-2', null);
+    render(<App bootstrap={BOOTSTRAP} api={fakeApi({ members: () => Promise.reject(denied) })} />);
+
+    expect(await screen.findAllByText('Not read: Permission denied')).toHaveLength(2);
+    expect(await screen.findByText('1 service, 1 instance in the default tenant and namespace')).toBeInTheDocument();
+    expect(screen.getByText('1.5 MB; snapshot at index 30; 0 transitions queued')).toBeInTheDocument();
+  });
 });
 
 describe('Raft Members', () => {
@@ -146,6 +169,16 @@ describe('Raft Members', () => {
     expect(within(rowOf('server-2')).getByText('120 ms ago')).toBeInTheDocument();
     // UI-5, decision 8: a removal is the one membership change offered; servers join and are promoted by configuration.
     expect(screen.getByText(/only a removal is offered here/i)).toBeInTheDocument();
+  });
+
+  it('says of a server the leader has never heard from that it never answered', async () => {
+    at('/ui/members');
+    const silent = members({ servers: members().servers.map((server) =>
+      server.name === 'server-3' ? { ...server, lastContactMillis: null } : server) });
+    render(<App bootstrap={BOOTSTRAP} api={fakeApi({ members: () => read(silent) })} />);
+
+    await screen.findByText('Raft Members', { selector: 'h2' });
+    expect(await within(await waitForRow('server-3')).findByText('Never answered')).toBeInTheDocument();
   });
 
   it('says on a follower who it follows and that the progress is known only to the leader', async () => {
