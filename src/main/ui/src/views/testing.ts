@@ -101,6 +101,27 @@ export function read<T>(data: T, index: number | null = 12, meta: Partial<Omit<R
   });
 }
 
+/**
+ * A read whose answer changes when `change()` is called, as a server's does when a change commits: until then
+ * `before`, and a blocking read waits; after it `after`, and a blocking read already waiting is answered at once. Pass
+ * `read` after `fakeApi(...)`, whose own blocking reads wait for ever.
+ */
+export function changingRead<T>(before: () => Promise<Read<T>>, after: () => Promise<Read<T>>) {
+  let changed = false;
+  const waiting: ((answer: Promise<Read<T>>) => void)[] = [];
+  return {
+    read: (options?: ReadOptions): Promise<Read<T>> => {
+      if (changed) return after();
+      if (options?.index === undefined) return before();
+      return new Promise((resolve) => waiting.push(resolve));
+    },
+    change: () => {
+      changed = true;
+      waiting.splice(0).forEach((resolve) => resolve(after()));
+    },
+  };
+}
+
 /** A blocking query to a server where nothing changes: it waits until the view ends it. */
 export function unchanged<T>(signal: AbortSignal | undefined): Promise<T> {
   return new Promise((_resolve, reject) => {
