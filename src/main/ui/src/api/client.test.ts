@@ -158,6 +158,16 @@ describe('createApi', () => {
     expect((await createApi('/', notReady.fetcher).readiness()).data).toEqual({ ready: false, conditions: ['no_leader'] });
     expect(ready.calls[0]?.url).toBe('/health/ready');
   });
+
+  it('reports a readiness answer other than ready or not ready as a refusal, never as a server not ready', async () => {
+    const refused = server(() => json({ code: 'permission_denied', message: 'No', retryable: false, requestId: 'r-3' }, 403));
+    const unavailable = server(() => json({ code: 'leader_unavailable', message: 'No leader', retryable: true }, 503));
+
+    await expect(createApi('/', refused.fetcher).readiness()).rejects.toMatchObject({ status: 403,
+      code: 'permission_denied', requestId: 'r-3' });
+    await expect(createApi('/', unavailable.fetcher).readiness()).rejects.toMatchObject({ status: 503,
+      code: 'leader_unavailable', retryable: true });
+  });
 });
 
 // UI-2 task list, Step 3: every catalog and health read names the scope it reads in.
