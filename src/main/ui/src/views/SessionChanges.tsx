@@ -163,11 +163,16 @@ function NodeChoice({ api, node, onNode }: { api: QraftApi; node: string; onNode
 type SessionPanel = { kind: 'none' | 'renew' | 'destroy' };
 
 /** A session's renewal, when it has a TTL, and its destruction, behind session:write on its node. */
-export function SessionChanges({ api, session }: { api: QraftApi; session: SessionEntry }) {
+/**
+ * A session's changes. `gone` says the session is no longer read: a change open then stays, its destruction's outcome
+ * above all, and none is offered anew (UI test additions task list, step 4).
+ */
+export function SessionChanges({ api, session, gone = false }: { api: QraftApi; session: SessionEntry; gone?: boolean }) {
   const writable = useSessionWrite(api, session.Node);
   const [panel, setPanel] = useState<SessionPanel>({ kind: 'none' });
   const close = () => setPanel({ kind: 'none' });
   if (writable === null) return null;
+  if (gone && panel.kind === 'none') return null;
   if (!writable) {
     return (
       <Typography.Text>{`Your token may not change this session: it needs session:write on node ${session.Node}.`}</Typography.Text>
