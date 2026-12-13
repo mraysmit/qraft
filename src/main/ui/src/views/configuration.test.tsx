@@ -18,7 +18,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { ApiError } from '../api/client';
-import { BOOTSTRAP, fakeApi, manualScheduler } from './testing';
+import { CONFIGURATION } from '../api/fixtures';
+import { ConfigurationSchema } from '../api/schemas';
+import { BOOTSTRAP, fakeApi, manualScheduler, read } from './testing';
 
 // UI-4 task list, Phase 2: the Configuration page (UI/UX design section 9.6; decision 3).
 
@@ -49,6 +51,15 @@ describe('Configuration', () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Every setting here is static/)).toBeInTheDocument();
     expect(document.querySelector('[aria-label="Static configuration"] a')?.getAttribute('href')).toBe('/ui/members');
+  });
+
+  it('says when the server was given its configuration as a document rather than a file', async () => {
+    const document = ConfigurationSchema.parse({ ...CONFIGURATION, file: null, server: null });
+    render(<App bootstrap={BOOTSTRAP} api={fakeApi({ configuration: () => read(document, null) })}
+      scheduler={manualScheduler().scheduler} />);
+
+    expect(await screen.findByText('Read by the answering server; the server was given it as a document, not a file, '
+      + 'at 2026-11-15 08:59:58 UTC.')).toBeInTheDocument();
   });
 
   it('narrows the settings by key and by source', async () => {
