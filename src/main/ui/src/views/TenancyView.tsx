@@ -23,7 +23,7 @@ import { type FeedQuery, useEventFeed } from '../eventFeed';
 import { useLiveRead } from '../live';
 import { RouteLink, useRouter } from '../routing';
 import type { ReadState } from '../useRead';
-import { Failure, PlainTable, ReadMeta } from './common';
+import { Failure, PlainTable, ReadMeta, useLastSeen } from './common';
 import { EphemeralNote, EventsTable, FeedState } from './EventsTable';
 import { CreateTenant, NamespaceChanges, TenantChanges } from './TenancyChanges';
 
@@ -114,6 +114,7 @@ function ScopeEvents({ api, query, what }: { api: QraftApi; query: FeedQuery; wh
 export function TenantView({ api, name }: { api: QraftApi; name: string }) {
   const [state, shown, again] = useScopes(api);
   const tenant = shown?.data.Tenants.find((candidate) => candidate.Name === name);
+  const changing = useLastSeen(name, tenant);
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
       <Typography.Title level={2}>{`Tenant ${name}`}</Typography.Title>
@@ -121,13 +122,18 @@ export function TenantView({ api, name }: { api: QraftApi; name: string }) {
       <ScopesState state={state} shown={shown} again={again} />
       {shown !== undefined && tenant === undefined && <Typography.Text>{`No tenant ${name} exists.`}</Typography.Text>}
       {tenant !== undefined && (
+        <Fields fields={[
+          ['Description', tenant.Description === '' ? 'None' : tenant.Description],
+          ['Created at index', count(tenant.CreateIndex)],
+          ['Modified at index', count(tenant.ModifyIndex)],
+        ]} />
+      )}
+      {changing !== undefined && (
+        // Keyed, so that Space keeps it, and its open change, when the tenant's fields go before it.
+        <TenantChanges key="changes" api={api} tenant={changing} gone={tenant === undefined} />
+      )}
+      {tenant !== undefined && (
         <>
-          <Fields fields={[
-            ['Description', tenant.Description === '' ? 'None' : tenant.Description],
-            ['Created at index', count(tenant.CreateIndex)],
-            ['Modified at index', count(tenant.ModifyIndex)],
-          ]} />
-          <TenantChanges api={api} tenant={tenant} />
           <Typography.Title level={3}>Namespaces</Typography.Title>
           <NamespacesTable tenant={tenant.Name} namespaces={tenant.Namespaces} withTenant={false} />
         </>
@@ -184,6 +190,7 @@ export function NamespaceView({ api, tenant, name }: { api: QraftApi; tenant: st
   const [state, shown, again] = useScopes(api);
   const namespace = shown?.data.Tenants.find((candidate) => candidate.Name === tenant)?.Namespaces
     .find((candidate) => candidate.Name === name);
+  const changing = useLastSeen(`${tenant}/${name}`, namespace);
   const scope: Scope = { tenant, namespace: name };
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
@@ -194,17 +201,22 @@ export function NamespaceView({ api, tenant, name }: { api: QraftApi; tenant: st
         <Typography.Text>{`No namespace ${name} exists in tenant ${tenant}.`}</Typography.Text>
       )}
       {namespace !== undefined && (
+        <Fields fields={[
+          ['Description', namespace.Description === '' ? 'None' : namespace.Description],
+          ['Created at index', count(namespace.CreateIndex)],
+          ['Modified at index', count(namespace.ModifyIndex)],
+          ['Services', count(namespace.Services)],
+          ['Instances', count(namespace.Instances)],
+          ['Keys', count(namespace.Keys)],
+          ['Held keys', count(namespace.HeldKeys)],
+        ]} />
+      )}
+      {changing !== undefined && (
+        // Keyed, so that Space keeps it, and its open change, when the namespace's fields go before it.
+        <NamespaceChanges key="changes" api={api} scope={scope} namespace={changing} gone={namespace === undefined} />
+      )}
+      {namespace !== undefined && (
         <>
-          <Fields fields={[
-            ['Description', namespace.Description === '' ? 'None' : namespace.Description],
-            ['Created at index', count(namespace.CreateIndex)],
-            ['Modified at index', count(namespace.ModifyIndex)],
-            ['Services', count(namespace.Services)],
-            ['Instances', count(namespace.Instances)],
-            ['Keys', count(namespace.Keys)],
-            ['Held keys', count(namespace.HeldKeys)],
-          ]} />
-          <NamespaceChanges api={api} scope={scope} namespace={namespace} />
           <Typography.Title level={3}>Services</Typography.Title>
           <ScopeServices api={api} scope={scope} />
           <Typography.Title level={3}>Held keys</Typography.Title>
