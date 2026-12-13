@@ -177,6 +177,44 @@ describe('changing an entry', () => {
     expect(deleted).toEqual([['app/config', 24]]);
   });
 
+  it('keeps the outcome of a deletion on the page once the live read finds the key gone, until it is closed', async () => {
+    // UI test additions task list, step 4: in a real browser the key's blocking read answered "no key" as soon as the
+    // deletion committed, and the outcome, with its audit links, went with the entry.
+    at('/ui/kv?path=app%2Fconfig');
+    let deleted = false;
+    const waiting: ((answer: Read<KvEntry | null>) => void)[] = [];
+    const gone = () => read<KvEntry | null>(null, 31);
+    // After the fake API, whose blocking reads wait for ever: this one answers when the deletion commits.
+    renderApp({
+      ...fakeApi({
+        authorize: writing('app/config').authorize,
+        kvDelete: () => {
+          deleted = true;
+          waiting.splice(0).forEach((resolve) => void gone().then(resolve));
+          return read(true, null, { requestId: 'req-77' });
+        },
+      }),
+      kvEntry: (_key, _scope, options) => {
+        if (options?.index === undefined) return read<KvEntry | null>(kvEntry('app/config', '{"replicas":3}'), 30);
+        if (deleted) return gone();
+        return new Promise((resolve) => waiting.push(resolve));
+      },
+    });
+
+    await pressed('Delete');
+    fireEvent.click(screen.getAllByText('Delete', { selector: 'button, button span' }).at(-1)!);
+
+    expect(await screen.findByText('No key app/config is stored in the default tenant and namespace.')).toBeInTheDocument();
+    expect((await outcome()).textContent).toContain('Committed and applied.');
+    expect(screen.getByText('Audit events of this request', { selector: 'a' })).toBeInTheDocument();
+    expect(screen.queryByText('Edit', { selector: 'button' })).toBeNull();
+
+    press('Close');
+
+    expect(screen.queryByLabelText('Outcome')).toBeNull();
+    expect(screen.queryByText('Delete', { selector: 'button' })).toBeNull();
+  });
+
   it('does not edit a binary value or flags it cannot read exactly, and still deletes the entry', async () => {
     at('/ui/kv?path=bin');
     renderApp(fakeApi({ authorize: writing('bin').authorize, kvEntry: () => read({ ...kvEntry('bin', ''),
