@@ -64,6 +64,34 @@ describe('server removal', () => {
     expect(removed).toEqual([['server-3-id', undefined]]);
   });
 
+  it.each([
+    [{ reachable: false }, 'The server is unreachable.'],
+    [{ reachable: null }, 'Its reachability is known to the leader.'],
+  ] as const)('says in the review what is known of the server reaching the leader, %o', async (changes, said) => {
+    const changed = members({ servers: members().servers.map((server) =>
+      server.name === 'server-3' ? { ...server, ...changes } : server) });
+    const { api } = removing({ members: () => read(changed) });
+    render(<Root bootstrap={BOOTSTRAP} api={api} session={memorySession('held')} />);
+
+    fireEvent.click(await screen.findByText('Remove server-3', { selector: 'button, button span' }));
+
+    expect((await screen.findByLabelText('Remove server-3')).textContent).toContain(said);
+  });
+
+  it('reviews the removal of a non-voter as leaving the quorum as it is', async () => {
+    const changed = members({ servers: members().servers.map((server) =>
+      server.name === 'server-3' ? { ...server, voter: false } : server) });
+    const { api } = removing({ members: () => read(changed) });
+    render(<Root bootstrap={BOOTSTRAP} api={api} session={memorySession('held')} />);
+
+    fireEvent.click(await screen.findByText('Remove server-3', { selector: 'button, button span' }));
+
+    const review = (await screen.findByLabelText('Remove server-3')).textContent;
+    expect(review).toContain('A non-voter: the quorum does not change.');
+    expect(review).toContain('Voterno');
+    expect(review).not.toContain('Voters:');
+  });
+
   it('warns that removing the leader starts an election, and reports a refusal with its reason', async () => {
     const { api } = removing({ removeServer: () => Promise.reject(new ApiError('/v1/operator/raft/peer', 409, 'refused',
       'Removal refused: a configuration change is in progress', false, 'req-8', null)) });
