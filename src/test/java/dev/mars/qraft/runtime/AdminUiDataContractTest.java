@@ -245,6 +245,25 @@ class AdminUiDataContractTest {
                 .path("events").get(0);
         assertTrue(!system.has("tenant") && !system.has("committedIndex"), "absent, not null: " + system);
 
+        // The watch the Events page follows, from the journal's last cursor: one event, saved as the server sent it.
+        String after = read(api, "v1/operator/events?limit=1000", false).path("next").asText();
+        URI watching = api.resolve("v1/operator/events/watch?after="
+                + java.net.URLEncoder.encode(after, java.nio.charset.StandardCharsets.UTF_8));
+        HttpResponse<java.util.stream.Stream<String>> watch = http.sendAsync(HttpRequest.newBuilder(watching)
+                .header("Accept", "text/event-stream").GET().build(), HttpResponse.BodyHandlers.ofLines())
+                .get(10, TimeUnit.SECONDS);
+        assertEquals(200, watch.statusCode());
+        try (java.util.stream.Stream<String> lines = watch.body()) {
+            assertInstanceOf(CatalogOutcome.Success.class, catalog.register(new ServiceDefinition("web-2", "web",
+                    "127.0.0.1", 8082, List.of(), Map.of(), true)).get(10, TimeUnit.SECONDS));
+            String stream = java.util.concurrent.CompletableFuture.supplyAsync(() -> firstEventOf(lines))
+                    .get(10, TimeUnit.SECONDS);
+            assertTrue(stream.contains("\"serviceId\":\"web-2\""), stream);
+            // As a JSON string, which Vite imports from outside the interface's folder, where it refuses raw text.
+            Files.createDirectories(ANSWERS.resolve("streams"));
+            Files.writeString(ANSWERS.resolve("streams").resolve("service.json"), JSON.writeValueAsString(stream));
+        }
+
         JsonNode configuration = saved("configuration--server", read(api, "v1/operator/configuration", false));
         for (JsonNode setting : configuration.path("settings")) {
             assertTrue(setting.has("value"), "value is present, null where none: " + setting);
@@ -487,6 +506,19 @@ class AdminUiDataContractTest {
             }
             assertFalse(saved("audit--tenant", audit).path("Records").isEmpty(), audit.toString());
         }
+    }
+
+    /** A watch's text up to the end of its first event, comments included, each line ended as the stream ends it. */
+    private static String firstEventOf(java.util.stream.Stream<String> lines) {
+        StringBuilder text = new StringBuilder();
+        boolean data = false;
+        for (java.util.Iterator<String> line = lines.iterator(); line.hasNext(); ) {
+            String next = line.next();
+            text.append(next).append('\n');
+            if (next.startsWith("data:")) data = true;
+            if (next.isEmpty() && data) return text.toString();
+        }
+        throw new AssertionError("the watch ended before an event: " + text);
     }
 
     /** Saves an answer for the contract test of {@code src/api/contract.test.ts}, and returns it. */
