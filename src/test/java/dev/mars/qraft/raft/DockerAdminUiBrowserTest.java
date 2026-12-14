@@ -57,8 +57,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * The administrative interface in a real browser: a Chromium container on the cluster's network loads the page a
  * server container serves from the jar it was built from, under that server's content security policy, and an
- * operator uses it. Each change the interface makes is made here once, and the API, asked directly, must show what it
- * did (interface browser journeys task list, decision 3). Each journey fails on any warning or error in the browser's
+ * operator uses it. Each change the interface makes is made here once, but a server's removal, which
+ * {@link DockerAdminUiFailoverBrowserTest} makes, and the API, asked directly, must show what it did (interface browser
+ * journeys task list, decision 3). Which of the interface's other items a journey uses is the inventory of the
+ * interface browser coverage task list. Each journey fails on any warning or error in the browser's
  * console it did not declare: a script that failed to load, an uncaught exception, a request refused, or anything the
  * content security policy blocked, which jsdom, where the Vitest tests run, neither loads nor enforces. A failing
  * journey leaves the page as the browser showed it in {@code target/browser-screenshots/}. Each journey signs in for
@@ -70,7 +72,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-12
- * @version 2.0
+ * @version 2.1
  */
 @Tag("docker")
 @Timeout(value = 15, unit = TimeUnit.MINUTES)
@@ -512,8 +514,8 @@ class DockerAdminUiBrowserTest {
     }
 
     /**
-     * A tenant created through the Govern pages, a namespace created in it and its description changed, the namespace
-     * deleted, and the tenant deleted; each as the server then holds it.
+     * A tenant created through the Govern pages and its description changed, a namespace created in it and its
+     * description changed, the namespace deleted, and the tenant deleted; each as the server then holds it.
      */
     @Test
     void aTenantAndANamespaceAreCreatedChangedAndDeletedThroughTheInterface() throws Exception {
@@ -533,6 +535,16 @@ class DockerAdminUiBrowserTest {
 
             browser.click("//a[normalize-space()='Open tenant " + tenant + "']");
             browser.shown("//h2[normalize-space()='Tenant " + tenant + "']");
+            browser.button("Edit the description");
+            browser.replace("input[aria-label='Description']", "a tenant, changed");
+            browser.button("Review");
+            browser.shown("//section[@aria-label='Update tenant " + tenant
+                    + "']//p[normalize-space()='Description: a tenant → a tenant, changed']");
+            browser.commit("Save");
+            assertEquals("a tenant, changed", namedIn(browser.json("GET", "/v1/tenants", null), tenant)
+                    .path("Description").asText());
+            browser.closeOutcome();
+
             browser.button("Create a namespace");
             browser.type("input[aria-label='Name']", namespace);
             browser.button("Review");

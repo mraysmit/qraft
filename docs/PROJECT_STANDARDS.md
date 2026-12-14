@@ -1,6 +1,6 @@
 # Qraft Project Standards
 
-**Last updated:** 2026-12-13
+**Last updated:** 2026-12-14
 
 ## 1. Purpose
 
@@ -296,8 +296,11 @@ The embedded interface is TypeScript and React, in `src/main/ui`, built into the
   which parses it with the schema the read uses; no Java test keeps its own list of the fields.
 - What only a browser does, such as layout, the content security policy and the live watch's stream, is checked by
   `DockerAdminUiBrowserTest` in the Docker suite, which fails on any warning or error in the browser's console.
-- Every change the interface can make is made once by a browser journey against a real cluster, and its effect read
-  back through the API. A new change gets a journey, or a step in one.
+- Every item the interface offers, a menu item, tab, filter, control or change, is used by a browser journey against
+  a real cluster, and what it shows or does is checked against the API. A page opened only to see its heading does not
+  count. A new item gets a journey, or a step in one. The inventory of
+  [`task-list-ui-browser-coverage-2026-12-14.md`](../docs-design/task-list-ui-browser-coverage-2026-12-14.md) lists
+  each item and the journey that uses it; on 2026-12-14 most had none, and that list carries the work.
 
 ## 9. Dependency management
 

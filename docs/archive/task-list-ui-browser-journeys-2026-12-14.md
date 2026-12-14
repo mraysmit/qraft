@@ -1,10 +1,9 @@
 # Task List: Interface Browser Journeys
 
 **Date:** 2026-12-13
-**Status:** Complete and archived on 2026-12-13, uncommitted. At the owner's word of 2026-12-13, "ok", to the review
+**Status:** Archived on 2026-12-13, committed as `5689da3`. Its steps are done; its goal was not met (section 8). At the owner's word of 2026-12-13, "ok", to the review
 of the interface's tests that found its writes untested against a real server.
-**Last updated:** 2026-12-13 (written; steps 1 to 11 done; four interface defects the journeys found fixed test first;
-both browser classes passed locally with their logs audited; archived)
+**Last updated:** 2026-12-14 (Jenkins build 99 recorded; the goal's claim corrected in section 8: it was not met)
 **Standards:** [`PROJECT_STANDARDS.md`](../PROJECT_STANDARDS.md)
 
 ## 1. Goal
@@ -111,4 +110,15 @@ which Chromium logs as a failed resource, declared by the journeys that open one
   passed; the breaks were applied to the `C:\qx11` clone only and removed.
 - Vitest: 472 passed and 4 skipped outside Maven, with the coverage gate; `tsc` passes. `DockerLogCaptureTest` and
   `DockerDeploymentContractTest`, which read the Docker classes' sources, passed.
-- Jenkins: still to run, once the owner has pushed.
+- Jenkins build 99, on `5689da3`, 2026-12-14: every stage passed; Docker and `slow` 64, with this class's 11 journeys
+  in 156 s and the leader change in 26 s; the audit of 943 files clean.
+
+## 8. Correction (2026-12-14)
+
+This list was closed saying that its goal, every change the interface can make made once through a browser journey,
+was met. It was not. Two of the 25 writes the client can send were never sent by a journey: removing a server on
+Raft Members, and changing a tenant's description. The journey called "every view" loaded each page the navigation
+links to and checked its heading and that no read failed; it used nothing on the page. The owner found, looking at the
+interface, that most of its menu items, tabs, filters and controls were never used by a browser test. The inventory
+of [`task-list-ui-browser-coverage-2026-12-14.md`](../../docs-design/task-list-ui-browser-coverage-2026-12-14.md)
+counts 150 items, of which 47 were checked by these journeys and 86 not used at all; that list carries the work.

@@ -1,0 +1,359 @@
+# Task List: Interface Browser Coverage
+
+**Date:** 2026-12-14
+**Status:** In progress. At the owner's word of 2026-12-14, "yes proceed", to the inventory proposed after their
+finding that most of the interface's menu items were never used by a browser test.
+**Last updated:** 2026-12-14 (written; steps 1 to 3 done: the inventory, the claims corrected, and the two writes never
+sent; a race in the failover class's log audit found and made deterministic, section 8)
+**Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
+**Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
+
+## 1. Goal
+
+Every menu item, tab, filter, control and change the administrative interface offers is used by a browser journey
+against a real cluster, and what it shows or does is checked against the API. Where an item cannot be reached on a
+real cluster, this list says why and which test covers it instead.
+
+## 2. Why
+
+On 2026-12-13 the previous list was closed with the claim "every change the interface can make is made once by a
+browser journey", and the handover said "every view opens". The owner looked at the interface and found that most of
+its menu items were never used. The inventory below, built from the source of every view on 2026-12-14, shows the
+owner was right:
+
+- Of the 25 writes the client can send, 2 were never sent by a journey: `removeServer` (Raft Members) and
+  `updateTenant` (a tenant's description).
+- "Every view opens" meant that each of the 16 primary links, and 5 detail pages, loaded by address with a heading
+  and no failed read. Nothing on those pages was read or used.
+- Of the 150 items in section 5, 47 were checked by a journey; 86 were not used at all.
+- No journey used the consistency selector, resuming live updates, the token menu's details or "Change token", any
+  filter on any page, any tab of a service page but Changes, the Watches page, the Events page's filters or export,
+  the Audit page's filters, the Explain page, or any link from one page to another except the five "Open …" links a
+  committed create offers.
+
+The 477 Vitest tests do use these controls, in jsdom against a fake API whose answers come from the same reading of
+the API as the interface. They catch a wrong page; they do not catch a request the server reads differently.
+
+## 3. The references
+
+- **Consul's UI** runs its acceptance tests in headless Chrome against mocked API answers
+  (`@hashicorp/consul-api-double`), from memory and not read again for this list. Its tests walk every route and
+  filter, but against the double, not a server: the same split as the Vitest tests here.
+- **hashicorp/raft** has no interface. Its membership tests remove a server only after the cluster has a leader, and
+  check the configuration the leader then holds: the model for the removal journey.
+
+## 4. Decisions
+
+Taken under the working rule "where options remain, take the recommended one, say so, and record it as reversible".
+
+1. **"Checked" means the journey uses the item and asserts what it shows or did, against the API where the item
+   reads or writes.** A page loaded only to see its heading is "opened", not checked. Not reversible: it is the
+   measure this list exists for.
+2. **The removal journey goes in `DockerAdminUiFailoverBrowserTest`,** after its leader change: the stopped leader
+   is the server an operator removes, as `operator raft remove-peer` is used in Consul. The class already has its
+   own cluster and declares the peer-unreachable errors. Reversible.
+3. **The items that need a cluster without access control** (section 5.12) are used by one journey on the cluster
+   with a client, `startIsolatedThreeNodeClusterWithClient`, which also gives the Health Checks and Nodes pages a real
+   client's checks and node. Its servers (`docker/config/three-node-acceptance/`) have no ACLs, the default
+   `development` profile, which shows the banner, and an operator token, which the removal asks for without access
+   control. A class of its own, `DockerAdminUiOpenBrowserTest`. Reversible.
+4. **The Audit page's file mode needs a server with `server.audit.path`.** The ACL cluster keeps no audit file, so its
+   Audit page shows the journal. To be settled at step 9: a server configuration of the browser class's own, or an
+   audit path added to `docker/config/three-node-acl/`, after checking which other Docker classes read that cluster's
+   Audit answer.
+5. **An unknown outcome** ("Read the current state", "Submit again") needs a change applied whose answer is lost. A
+   journey may fail the answer through the DevTools protocol after the server has applied the request. Whether
+   Selenium reaches it in the browser container without another dependency is settled at step 12; if not, the reason
+   is recorded here and the Vitest tests remain its cover.
+
+## 5. Inventory
+
+Each item is marked **Checked** (decision 1), **Opened** (its page loaded by address, its heading seen), **Used**
+(clicked as a step, its own effect not asserted), or **None**. The journeys are named by their screenshot names:
+`arriving-service`, `every-view`, `key-changes`, `stale-change`, `folder-deletion`, `tokens-and-policies`, `restricted-operator`,
+`service-changes`, `sessions-and-locks`, `tenancy-changes`, `scope`, `leader-change`, and since step 3
+`server-removal`.
+
+### 5.1 Every page
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 1 | Primary navigation: 16 links in Discover, Coordinate, Operate, Govern, Access | Opened (each by its address); clicked: Events, Key/Value, Raft Members | `every-view`, `arriving-service`, `restricted-operator`, `scope`, `server-removal` |
+| 2 | Navigation groups a restricted token sees | Checked | `restricted-operator` |
+| 3 | Scope selector: Tenant | Checked | `scope` |
+| 4 | Scope selector: Namespace | Checked | `scope` |
+| 5 | "The scopes are listed with operator:read." | None | |
+| 6 | Consistency selector: Default, Consistent, Stale | None | |
+| 7 | Pause live updates | Checked | `restricted-operator` |
+| 8 | Resume live updates | None | |
+| 9 | Token menu button, its text | Checked | `restricted-operator` |
+| 10 | Token details: accessor ID, description, policies, roles, identities, expiry, expiry warning | None | |
+| 11 | Change token | None | |
+| 12 | Sign out | Checked | `restricted-operator` |
+| 13 | Management token banner | None | |
+| 14 | No-access-control banner | None (ACL cluster) | |
+| 15 | Status strip: answering node, role, leader, term, readiness, quorum, failure tolerance, lag, profile, access control | Leader and quorum checked; the rest none | `leader-change`, `server-removal` |
+| 16 | Status strip alerts: Servers unreachable, Not ready, No leader, Storage fenced, Removed | Servers unreachable checked; the rest none | `server-removal` |
+| 17 | Status strip for a token without operator:read | None | |
+| 18 | Sign-in: secret and Sign in | Checked | every journey |
+| 19 | Sign-in: unknown secret refused | Checked | `restricted-operator` |
+| 20 | Sign-in: session ended, with the reason | Checked | `restricted-operator` |
+| 21 | Sign-in: empty secret | None | |
+| 22 | Token check failed: Try again | None | |
+| 23 | A read that failed: its panel | Checked (a key outside the token's prefix) | `restricted-operator` |
+| 24 | A read that failed: Read again | None | |
+| 25 | Unknown address: "No such view" and its Services link | None | |
+| 26 | A page an operator token lacks: "Your token may not read …" | Checked (Cluster Overview) | `restricted-operator` |
+
+### 5.2 Every change (the `Mutation` panel)
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 27 | The action button, committed outcome with its index | Checked | each change journey |
+| 28 | Cancel on a review | Checked | `server-removal` |
+| 29 | Close on an outcome | Used | `tokens-and-policies` |
+| 30 | "Audit events of this request" link | None | |
+| 31 | "Audit records of this request" link | None | |
+| 32 | A refusal: conflict | Checked (stale) | `stale-change` |
+| 33 | A refusal: validation, permission, not found, integrity, retryable | None | |
+| 34 | Unknown outcome: Read the current state, Submit again | None | |
+
+### 5.3 Services
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 35 | Services list: a service's link | Checked (shown, not clicked) | `arriving-service` |
+| 36 | Services list columns: health, instances, by health, tags, scope, location, last change; order by health | None | |
+| 37 | Service page: Services link | None | |
+| 38 | Tab Overview | None (shown by default, not read) | |
+| 39 | Tab Instances | None | |
+| 40 | Tab Health Checks | None | |
+| 41 | Tab Metadata | None | |
+| 42 | Tab Events | None | |
+| 43 | Tab Changes: register with node, ID, address, port, tags, metadata | Checked | `service-changes` |
+| 44 | Tab Changes: the Enabled box on register or update | None | |
+| 45 | Tab Changes: update | Checked (port) | `service-changes` |
+| 46 | Tab Changes: disable | Checked | `service-changes` |
+| 47 | Tab Changes: enable | None | |
+| 48 | Tab Changes: deregister | Checked | `service-changes` |
+| 49 | Tab Changes: form Cancel; the form's problems (no node, port, metadata) | None | |
+| 50 | Tab Access: explain for the service | None | |
+
+### 5.4 Nodes and Clients, Health Checks
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 51 | Nodes: Servers table | Opened | `every-view` |
+| 52 | Nodes: Clients table, its counts of services and failing checks | Opened | `every-view` |
+| 53 | Nodes: explain for a node | None | |
+| 54 | Health Checks: the checks and their counts | Opened | `every-view` |
+| 55 | Health Checks: status filter (All, Critical, Warning, Maintenance, Unknown, Passing) | None | |
+| 56 | Health Checks: text filter | None | |
+| 57 | Health Checks: a service's link | None | |
+
+### 5.5 Key/Value
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 58 | Folder: the keys table, a folder's link, a key's link | None | |
+| 59 | Breadcrumbs | None | |
+| 60 | Create a key | Checked | `key-changes`, `scope`, `leader-change` |
+| 61 | Create a key: Cancel; a name ending in /; flags not a number | None | |
+| 62 | Create a key: "Open …" link | Checked | `key-changes` |
+| 63 | Create a key that exists: refused as exists | None | |
+| 64 | Delete this folder, its count | Checked | `folder-deletion` |
+| 65 | Key: value, size, flags, indexes, session | Value checked; the rest none | `restricted-operator` |
+| 66 | Key: Edit and Save | Checked | `key-changes` |
+| 67 | Key: Edit with flags changed | None | |
+| 68 | Key: "changed after you opened it", stale refusal, difference | Checked | `stale-change` |
+| 69 | Key: Delete | Checked | `key-changes` |
+| 70 | Key: no change offered without key:write | Checked | `restricted-operator` |
+| 71 | Key: Recent events | None | |
+| 72 | Key: Acquire with a session | Checked | `sessions-and-locks` |
+| 73 | Key: "Create a session first" link | None | |
+| 74 | Key: an acquisition refused, and why | None | |
+| 75 | Key: Release | Checked | `sessions-and-locks` |
+
+### 5.6 Sessions and Locks
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 76 | Create a session: node, name, TTL | Checked | `sessions-and-locks` |
+| 77 | Create a session: lock delay, behaviour Delete | None | |
+| 78 | Create a session: problems (no node, TTL, lock delay); Cancel | None | |
+| 79 | "Open the session" link | Checked | `sessions-and-locks` |
+| 80 | Sessions: node filter | None | |
+| 81 | Sessions: table columns, a session's link | None | |
+| 82 | Session page: its fields, time left | None | |
+| 83 | Session page: Renew | Checked | `sessions-and-locks` |
+| 84 | Session page: Destroy, its review naming the held key | Checked | `sessions-and-locks` |
+| 85 | Session page: Held keys table and its key link | None | |
+| 86 | Session page: All sessions link; Recent events; why it ended | None | |
+| 87 | Locks: Held keys table, its key and session links | Opened | `every-view` |
+| 88 | Locks: Lock delays table | Opened | `every-view` |
+| 89 | Locks: Recent invalidations | Opened | `every-view` |
+
+### 5.7 Watches
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 90 | Watch: a key | None (page opened) | `every-view` |
+| 91 | Watch: the keys under a prefix | None | |
+| 92 | Watch: a service's health | None | |
+| 93 | Watch: the sessions | None | |
+| 94 | Watch: the event stream | None | |
+| 95 | Watch: the problems (no key, no service); the log; the address it keeps | None | |
+
+### 5.8 Operate
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 96 | Cluster Overview: servers, quorum, services, client nodes, storage | Opened | `every-view` |
+| 97 | Cluster Overview: Raft Members, Storage & Snapshots, All events links; recent events | None | |
+| 98 | Raft Members: the table, the quorum | Checked (a server's reachability; its row gone once removed) | `server-removal` |
+| 99 | Raft Members: Remove a server, its review | Checked | `server-removal` |
+| 100 | Storage & Snapshots: its fields | Opened | `every-view` |
+| 101 | Events: following, a new event shown | Checked | `arriving-service` |
+| 102 | Events: Category | None | |
+| 103 | Events: Least severity | None | |
+| 104 | Events: tenant, namespace, term, correlation ID, least committed index | None | |
+| 105 | Events: Export the events shown | None | |
+| 106 | Configuration: settings, the file and time | Opened | `every-view` |
+| 107 | Configuration: source filter, setting filter, Raft Members link | None | |
+
+### 5.9 Govern
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 108 | Tenants: Create a tenant | Checked | `tenancy-changes` |
+| 109 | Tenants: the table, its counts, a tenant's link | None | |
+| 110 | Create: a name that breaks the rule; Cancel | None | |
+| 111 | Tenant page: Create a namespace | Checked | `tenancy-changes` |
+| 112 | Tenant page: Edit the description (`updateTenant`) | Checked | `tenancy-changes` |
+| 113 | Tenant page: Delete this tenant | Checked | `tenancy-changes` |
+| 114 | Tenant page: All tenants link, Namespaces table, Recent events | None | |
+| 115 | Namespaces: the table | Opened | `every-view` |
+| 116 | Namespace page: Edit the description | Checked | `tenancy-changes` |
+| 117 | Namespace page: Delete this namespace, its review | Checked | `tenancy-changes` |
+| 118 | Namespace page: Tenant link, Services and Held keys tables, Recent events | None | |
+| 119 | Audit: the journal shown without an audit file | Opened | `every-view` |
+| 120 | Audit: the filters and Apply; the Result choice | None | |
+| 121 | Audit: the records table, a request's link, Older and Newest records | None (no audit file) | |
+
+### 5.10 Access
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 122 | Access status page: profile, ACLs, management tokens, anonymous token, writers, expiring soon | Opened | `every-view` |
+| 123 | Access pages links: Status, Tokens, Policies, Explain | None | |
+| 124 | Tokens: Create token with description, a policy, a TTL | Checked | `tokens-and-policies` |
+| 125 | Tokens: node and service identities | None | |
+| 126 | Tokens: the secret shown once | Checked | `tokens-and-policies` |
+| 127 | Tokens: Copy | None | |
+| 128 | Tokens: the Policy, Identity and Expiring soon filters | None | |
+| 129 | Tokens: the table and a token's link | None | |
+| 130 | Token page: its fields and links to policies, nodes, services | None | |
+| 131 | Token page: Edit | Checked (description) | `tokens-and-policies` |
+| 132 | Token page: Edit its policies | None | |
+| 133 | Token page: Replace (clone), then delete | Checked | `tokens-and-policies` |
+| 134 | Token page: the Delete button and its review | None | |
+| 135 | Token page: explain | Checked | `tokens-and-policies` |
+| 136 | Token page: a deleted token said to be gone | Checked | `tokens-and-policies` |
+| 137 | Policies: Create policy | Checked | `tokens-and-policies` |
+| 138 | Policies: the table, linked counts, a policy's link | None | |
+| 139 | Policy form: rules that are not JSON; rules the server refuses | None | |
+| 140 | Policy page: Edit | Checked (description) | `tokens-and-policies` |
+| 141 | Policy page: rules table, linked tokens and their links | None | |
+| 142 | Policy page: Delete | Checked | `tokens-and-policies` |
+| 143 | Policy page: explain | None | |
+| 144 | Explain page | None | |
+
+### 5.11 Leader change
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 145 | A follower's interface shows the new leader and writes through it | Checked | `leader-change` |
+
+### 5.12 Without access control
+
+| # | Item | Status | By |
+|---|------|--------|----|
+| 146 | The no-access-control banner, "No access control" as the token, the Access page's warning | None | |
+| 147 | Tokens, policies and explain pages: "This server has no access control" | None | |
+| 148 | A change's warning that anyone can change the cluster | None | |
+| 149 | Remove a server: the operator token asked for that request | None | |
+| 150 | A service's Changes: the note that a client registers its instance again | None | |
+
+**Totals,** counted from the tables above with `awk`, not by hand:
+
+| When | Checked | Partly checked | Opened or used | None |
+|------|---------|----------------|----------------|------|
+| Before this list (2026-12-14) | 47 | 2 (items 15, 65) | 15 | 86 |
+| After step 3 | 51 | 3 (items 15, 16, 65) | 14 | 82 |
+
+## 6. What is not a browser item
+
+The inventory leaves out what no operator does on a page: the address of each view, which `routing.test.tsx` covers;
+layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks once; and the schemas, which
+`AdminUiDataContractTest` checks against a real server.
+
+## 7. Steps
+
+1. [x] The inventory of section 5, from the source of every view and the two browser classes.
+2. [x] Correct the claims the inventory disproves: the archived browser-journeys list, `PROJECT_STANDARDS.md`
+   section 8.2, `docs/TESTING.md` and the handover.
+3. [x] **The two writes never sent.** In `DockerAdminUiFailoverBrowserTest`, after the leader change: Raft Members
+   on the new leader shows the old one unreachable and the strip names it; Remove is reviewed (voters 3 → 2, quorum
+   2 of 3 → 2 of 2), cancelled, reviewed again and committed; the leader's configuration then lacks it. In
+   `DockerAdminUiBrowserTest`: a tenant's description edited (items 99, 16, 28, 112).
+4. [ ] **Services and nodes.** Every tab of a service page read against the catalog; an instance enabled; the
+   Enabled box; the form's problems and Cancel; the service's Access tab; the Services list's columns and order; the
+   Health Checks filters and link; the Nodes tables and a node's explanation (items 35 to 57).
+5. [ ] **Key/Value navigation.** Folders, breadcrumbs, links, a key's fields and flags, its events, the create
+   problems and Cancel, a create refused as exists, "Create a session first", an acquisition refused (items 58 to 75).
+6. [ ] **Sessions and locks.** Lock delay and behaviour, the node filter, the links, a session's fields and held keys,
+   why it ended, and the Locks page's three tables (items 76 to 89).
+7. [ ] **Watches.** Each of the five targets started, a change made through the API, and its delivery logged
+   (items 90 to 95).
+8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API; their links; the Events
+   filters and export; the Configuration filters (items 96 to 107).
+9. [ ] **Govern.** The tenants and namespaces tables and links, the scope pages' tables and events, the name rule,
+   and the Audit page's filters, records and paging after decision 4 is settled (items 108 to 121).
+10. [ ] **Access.** The status page against `/v1/acl/status`, the Access links, identities, Copy, the token filters,
+    the token and policy pages' fields and links, the Delete button, a policy's linked tokens, the refusals of
+    section 5.2, and the Explain page (items 122 to 144, 33).
+11. [ ] **Every page.** The consistency selector, Resume, the token details and Change token, Read again once a
+    refusal is lifted, No such view, the strip against `/raft/status` and the members read, the empty secret, the
+    banners, a restricted token's strip and scope text, the audit links of an outcome (items 1 to 31).
+12. [ ] **Unknown outcome,** after decision 5 (item 34).
+13. [ ] **Without access control** (`DockerAdminUiOpenBrowserTest`, decision 3; items 146 to 150).
+14. [ ] Each new journey shown able to fail on a break of its own, all in one run; reverted.
+15. [ ] The browser classes run locally, the logs audited; the inventory's statuses updated; `docs/TESTING.md` and
+    the handover updated; Jenkins once the owner has pushed.
+
+## 8. Record
+
+- **Step 3** (2026-12-14). `server-removal` in `DockerAdminUiFailoverBrowserTest`, after the leader change, on the
+  new leader's interface: the strip names the stopped server unreachable and gives the quorum as 2 of 3 voters
+  reachable; Raft Members marks it unreachable; the review says voters 3 → 2, quorum 2 of 3 → 2 of 2, failure tolerance
+  after 0, and that it is unreachable; Cancel leaves the configuration's three servers; Remove commits, and the
+  configuration then holds the other two, the strip 2 of 2 voters, and the page neither its row nor the alert.
+  `tenancy-changes` in `DockerAdminUiBrowserTest` now edits the tenant's description, its review saying the change,
+  and reads it back from `/v1/tenants`. Both classes passed locally, 1 and 11 tests, with their logs audited clean.
+  With the removal sent by the server's address and the tenant's description saved unchanged, in `C:\qx11` alone,
+  each journey failed on its own break: "Not found: No configured server is server1:9080", and "expected: <a tenant,
+  changed> but was: <a tenant>"; the breaks were then removed.
+- **A race the break run found.** With the removal broken, the failover class also failed its log audit: six errors
+  "Failed to send InstallSnapshot chunk 1/1 to server1", the first DEADLINE_EXCEEDED, the rest UNAVAILABLE. The new
+  leader compacts its log and sends the stopped server a snapshot within seconds of its election; in the passing run
+  the transfer began at 10:37:30.4 and the removal came at 10:37:38.4, 2 s before the chunk's 10 s deadline, and ended
+  it. A clean log depended on that timing. The errors are caused by the test stopping the leader, as the
+  peer-unreachable errors it declares are, so the class now declares `RAFT_SNAPSHOT_CHUNK_UNANSWERED` and
+  `RAFT_SNAPSHOT_TRANSFER_INTERRUPTED`; each of the six lines matches exactly one of them, and their patterns are
+  unchanged. `RAFT_SNAPSHOT_CHUNK_UNANSWERED`'s Javadoc said a stopped peer refuses the connection instead; it now
+  also names the chunk sent on the connection a just-stopped container left without a reset, which this run showed.
+  Production was checked for the same race: a removed server's transfer is forgotten when the configuration changes
+  (`RaftNode.trackNewPeers`), so its later failure is not current and is not logged; one to a stopped server is
+  retried after a backoff, as `RaftNodeSnapshotRetryBackoffTest` covers; the ERROR level of that failure is
+  unchanged. `DockerLogCaptureTest` and `DockerDeploymentContractTest` passed, 78 tests, their log clean; the failover
+  class passed again after the declaration, its audit clean.

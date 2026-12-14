@@ -223,7 +223,9 @@ public enum IntentionalErrorFixture {
 
     /**
      * A partitioned Docker peer leaves a snapshot chunk unanswered, so the chunk fails at its deadline and the
-     * transfer is tried again after a backoff. A stopped peer refuses the connection instead; see above.
+     * transfer is tried again after a backoff. A stopped peer usually refuses the connection instead (see above); but a
+     * chunk sent on the connection a just-stopped container left without a reset waits out its deadline the same way,
+     * as DockerAdminUiFailoverBrowserTest saw on 2026-12-14.
      */
     RAFT_SNAPSHOT_CHUNK_UNANSWERED("dev.mars.qraft.raft.RaftNode", Level.ERROR,
             "Failed to send InstallSnapshot chunk \\d+/\\d+ to \\S+: DEADLINE_EXCEEDED:"
