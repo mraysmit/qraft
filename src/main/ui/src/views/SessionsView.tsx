@@ -17,7 +17,7 @@
 import { Space, Typography } from 'antd';
 import { type ReactNode, useState } from 'react';
 import { useAccess } from '../access';
-import type { QraftApi } from '../api/client';
+import type { Consistency, QraftApi } from '../api/client';
 import type { HeldKey, SessionEntry, Sessions } from '../api/schemas';
 import { behaviourText, endReason, heldBy, lockDelayText, timeLeftText } from '../api/sessions';
 import { useEventFeed } from '../eventFeed';
@@ -41,12 +41,20 @@ function timeLeft(session: SessionEntry, sessions: Sessions, now: number): strin
   return timeLeftText(Date.parse(session.ExpiresAt) - now);
 }
 
+/**
+ * Renewals change only the leader's timers. Keep blocking for changes to the applied index, but ask for the timers
+ * after at most 5 s, since an unchanged answer also has a 5 s pause before the next read.
+ */
+function useSessions(api: QraftApi, consistency: Consistency) {
+  return useLiveRead(({ index, signal }) => api.sessions(index === undefined
+    ? { consistency, signal } : { consistency, signal, index, wait: '5s' }), [api, consistency], (read) => read.index);
+}
+
 export function SessionsView({ api }: { api: QraftApi }) {
   const { consistency } = useRouter();
   const now = useNow();
   const [node, setNode] = useState('');
-  const [state, again] = useLiveRead((wait) => api.sessions({ consistency, ...wait }), [api, consistency],
-    (read) => read.index);
+  const [state, again] = useSessions(api, consistency);
   const [locks] = useLiveRead((wait) => api.locks({}, { consistency, ...wait }), [api, consistency],
     (read) => read.index);
   const shown = state.status === 'ready' ? state.value : state.previous;
@@ -115,8 +123,7 @@ export function SessionView({ api, id }: { api: QraftApi; id: string }) {
   const { consistency } = useRouter();
   const { may } = useAccess();
   const now = useNow();
-  const [state, again] = useLiveRead((wait) => api.sessions({ consistency, ...wait }), [api, consistency],
-    (read) => read.index);
+  const [state, again] = useSessions(api, consistency);
   const shown = state.status === 'ready' ? state.value : state.previous;
   const session = shown?.data.Sessions.find((candidate) => candidate.ID === id);
   const changing = useLastSeen(id, session);
@@ -150,7 +157,7 @@ export function SessionView({ api, id }: { api: QraftApi; id: string }) {
       )}
       {changing !== undefined && (
         // Keyed, so that Space keeps it, and its open change, when the session's fields go before it.
-        <SessionChanges key="changes" api={api} session={changing} gone={session === undefined} />
+        <SessionChanges key="changes" api={api} session={changing} gone={session === undefined} onRenewed={again} />
       )}
       {shown !== undefined && session !== undefined && (
         <>

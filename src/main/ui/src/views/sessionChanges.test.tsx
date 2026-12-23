@@ -19,7 +19,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { type Access, unrestricted } from '../access';
 import { ApiError, type AuthorizationCheck, type QraftApi, type SessionBody } from '../api/client';
-import { BOOTSTRAP, changingRead, fakeApi, manualScheduler, node, read, SESSION_A, SESSION_B, SESSIONS } from './testing';
+import { BOOTSTRAP, changingRead, fakeApi, manualScheduler, node, read, SESSION_A, SESSION_B, sessionEntry,
+  SESSIONS } from './testing';
 
 // UI-6 Sessions, Locks and Watches task list, Phase 2: creating, renewing and destroying sessions through the mutation
 // workflow, each behind session:write on the session's node (decisions 7 and 8).
@@ -146,6 +147,26 @@ describe("a session's changes", () => {
     expect(screen.queryByText('Renew', { selector: 'button' })).toBeNull();
     expect(screen.queryByText('Destroy', { selector: 'button' })).toBeNull();
     expect(none.asked).toEqual([{ resource: 'session', segment: 'node-a', access: 'write' }]);
+  });
+
+  it('show the new deadline immediately after Renew even while the blocking read waits', async () => {
+    at(`/ui/sessions/${SESSION_A}`);
+    let session = sessionEntry();
+    renderApp(fakeApi({
+      authorize: writing('node-a').authorize,
+      sessions: () => read({ Sessions: [session], TtlKnown: true }, 44),
+      renewSession: () => {
+        session = sessionEntry({ RenewedAt: '2026-11-17T12:00:00Z', ExpiresAt: '2026-11-17T12:01:00Z' });
+        return read([], null);
+      },
+    }));
+
+    await screen.findByText('Not renewed since this leader was elected');
+    await pressed('Renew');
+    press('Renew');
+    await screen.findByText('2026-11-17 12:00:00 UTC', { selector: 'dd[data-field="Last renewed"]' });
+    expect(screen.getByText('2026-11-17 12:01:00 UTC, in 1 min 0 s unless renewed')).toBeInTheDocument();
+    expect((await outcome()).textContent).toContain('Committed and applied.');
   });
 
   it('renew a session with a TTL', async () => {

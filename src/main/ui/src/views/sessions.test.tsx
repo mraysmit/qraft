@@ -45,6 +45,29 @@ const rows = (label: string) => Array.from(document.querySelectorAll(`table[aria
 
 const field = (label: string) => document.querySelector(`[data-field="${label}"]`)?.textContent ?? null;
 
+// A client's renewal changes the leader's timers without advancing the applied index.
+it.each(['/ui/sessions', `/ui/sessions/${SESSION_A}`])(
+  '%s follows a renewal at the same index with a short blocking wait', async (path) => {
+    at(path);
+    const asked: (ReadOptions | undefined)[] = [];
+    renderApp({ ...fakeApi(), sessions: (options) => {
+      asked.push(options);
+      const session = options?.index === undefined ? sessionEntry()
+        : sessionEntry({ RenewedAt: '2026-11-17T12:00:00Z', ExpiresAt: '2026-11-17T12:01:00Z' });
+      return read({ Sessions: [session], TtlKnown: true }, 44);
+    } });
+
+    await waitFor(() => expect(asked[1]).toMatchObject({ index: 44, wait: '5s' }));
+    expect(asked[0]?.index).toBeUndefined();
+    expect(asked[0]?.wait).toBeUndefined();
+    if (path === '/ui/sessions') {
+      await waitFor(() => expect(rows('Sessions')[0]?.[6]).toBe('1 min 0 s'));
+    } else {
+      await waitFor(() => expect(field('Last renewed')).toBe('2026-11-17 12:00:00 UTC'));
+      expect(field('Lapses')).toBe('2026-11-17 12:01:00 UTC, in 1 min 0 s unless renewed');
+    }
+  });
+
 describe('the Sessions page', () => {
   it('is in navigation after Key/Value', async () => {
     at('/ui/nowhere');

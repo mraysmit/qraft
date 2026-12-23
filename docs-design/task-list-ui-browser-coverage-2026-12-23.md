@@ -3,8 +3,8 @@
 **Date:** 2026-12-14
 **Status:** In progress. At the owner's word of 2026-12-14, "yes proceed", to the inventory proposed after their
 finding that most of the interface's menu items were never used by a browser test.
-**Last updated:** 2026-12-23 (steps 1 to 5 done and passed on Jenkins, builds 100 and 101; step 6, sessions and locks,
-written and not yet run; section 8 holds the record)
+**Last updated:** 2026-12-23. Steps 1 to 5 passed on builds 100 and 101. Build 102 reproduced the session renewal
+defect in step 6. The change in section 8 awaits verification.
 **Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
 **Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
 
@@ -73,7 +73,8 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 `arriving-service`, `every-view`, `key-changes`, `stale-change`, `folder-deletion`, `tokens-and-policies`, `restricted-operator`,
 `service-changes`, `sessions-and-locks`, `tenancy-changes`, `scope`, `leader-change`, since step 3
 `server-removal`, since step 4 `services` and `nodes-and-checks`, and since step 5 `key-navigation`, `key-refusals` and
-`lock-refusals`.
+`lock-refusals`. Step 6 adds `session-creation`, `sessions-pages`, `session-renewal` and `locks`. Its items stay out of
+the checked totals until the step passes.
 
 ### 5.1 Every page
 
@@ -180,19 +181,19 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 | # | Item | Status | By |
 |---|------|--------|----|
 | 76 | Create a session: node, name, TTL | Checked | `sessions-and-locks` |
-| 77 | Create a session: lock delay, behaviour Delete | Written, not yet run | `session-creation` |
-| 78 | Create a session: problems (no node, TTL, lock delay); Cancel | Written, not yet run | `session-creation` |
+| 77 | Create a session: lock delay, behaviour Delete | Passed on 102 | `session-creation` |
+| 78 | Create a session: problems (no node, TTL, lock delay); Cancel | Passed on 102 | `session-creation` |
 | 79 | "Open the session" link | Checked | `sessions-and-locks` |
-| 80 | Sessions: node filter | Written, not yet run | `sessions-pages` |
-| 81 | Sessions: table columns, a session's link | Written, not yet run | `sessions-pages` |
-| 82 | Session page: its fields, time left | Written, not yet run | `sessions-pages`, `session-renewal` |
+| 80 | Sessions: node filter | Passed on 102 | `sessions-pages` |
+| 81 | Sessions: table columns, a session's link | Passed on 102 | `sessions-pages` |
+| 82 | Session page: its fields, time left | Renewal failed on 102 | `sessions-pages`, `session-renewal` |
 | 83 | Session page: Renew | Checked | `sessions-and-locks` |
 | 84 | Session page: Destroy, its review naming the held key | Checked | `sessions-and-locks` |
-| 85 | Session page: Held keys table and its key link | Written, not yet run | `sessions-pages` |
-| 86 | Session page: All sessions link; Recent events; why it ended | Written, not yet run | `sessions-pages` |
-| 87 | Locks: Held keys table, its key and session links | Opened; written, not yet run | `every-view`; `locks` |
-| 88 | Locks: Lock delays table | Opened; written, not yet run | `every-view`; `locks` |
-| 89 | Locks: Recent invalidations | Opened; written, not yet run | `every-view`; `locks` |
+| 85 | Session page: Held keys table and its key link | Passed on 102 | `sessions-pages` |
+| 86 | Session page: All sessions link; Recent events; why it ended | Passed on 102 | `sessions-pages` |
+| 87 | Locks: Held keys table, its key and session links | Passed on 102 | `every-view`; `locks` |
+| 88 | Locks: Lock delays table | Passed on 102 | `every-view`; `locks` |
+| 89 | Locks: Recent invalidations | Passed on 102 | `every-view`; `locks` |
 
 ### 5.7 Watches
 
@@ -315,8 +316,8 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
 5. [x] **Key/Value navigation.** Folders, breadcrumbs, links, a key's fields and flags, its events, the create
    problems and Cancel, a create refused as exists, "Create a session first", an acquisition refused (items 58 to 75).
 6. [ ] **Sessions and locks.** Lock delay and behaviour, the node filter, the links, a session's fields and held keys,
-   why it ended, and the Locks page's three tables (items 76 to 89). Written; to be run on Jenkins once pushed, where
-   `session-renewal` is expected to fail until the defect it is for is fixed (section 8).
+   why it ended, and the Locks page's three tables (items 76 to 89). Verify both renewals on Jenkins after the
+   change in section 8.
 7. [ ] **Watches.** Each of the five targets started, a change made through the API, and its delivery logged
    (items 90 to 95).
 8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API, a server's match index,
@@ -416,7 +417,7 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   audits, of 960 and 957 files, were clean: every error carries its flag, and the five kinds of line left with the word
   are protoc's advice, a Vitest test's name, the Selenium image's list of its failure events, and Loki's
   `errors=false`, twice. The browser class's own servers logged no error, flagged or not.
-- **Step 6** (2026-12-23), written and not yet run: four journeys in `DockerAdminUiBrowserTest`. `session-creation` checks
+- **Step 6** (2026-12-23). Build 102 ran four new journeys in `DockerAdminUiBrowserTest`. `session-creation` checks
   what the form says of a missing node, a TTL and a lock delay out of range or unreadable, that Cancel creates nothing
   from the form or from its review, and that a session created with its own lock delay and the behaviour that deletes
   its keys does so. `sessions-pages` reads the Sessions table on a follower, which cannot tell when sessions lapse, and
@@ -424,12 +425,14 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   held keys in two scopes and events; and the three ways a session ends. `locks` compares the Locks page's three tables
   with the API while keys are held, freed and released, and follows their links. `session-renewal` is on its own, for
   the next item.
-- **A defect read from the source, not yet shown by a test.** A renewal is kept in the leader's memory and moves no
-  index. A session's page follows a blocking read that waits up to 30 s on the index and then pauses 5 s, so in a
-  cluster where nothing else is written it may show the old renewal and deadline for up to 35 s: after its own Renew,
-  and while a client renews the session every half TTL, when it may even say "due to lapse now". `session-renewal`
-  expects the page to show its own renewal within 5 s and another's within 15 s. The fix waits for that journey to be
-  seen to fail, which needs a build: Jenkins builds only what is pushed, and a failing Vitest test would stop the build
-  before the Docker stage, so the Vitest tests come with the fix. The fix considered, reversible: the page reads again
-  at once after its own renewal, and the sessions reads wait 5 s in place of 30 s. Consul's interface shows no
-  remaining lifetime, so it has no such case.
+- **Build 102 on `ac5ce97`.** Of the 20 journeys, only `session-renewal` failed. The leader recorded the page's
+  renewal at 12:39:14 UTC and the client's at 12:39:20 UTC. The page still showed "Not renewed since this leader was
+  elected" after the respective 5 s and 15 s limits. A renewal resets the leader's timer without moving the applied
+  index. With no other writes a blocking read could wait 30 s and then pause 5 s between answers. The default suite
+  (2,156), Vitest (477), coverage gates and end-to-end suite (38) passed. Docker and slow tests had one failure in
+  73. The audit of 958 files found no other failure.
+- **Change awaiting Jenkins verification, reversible.** The detail page reads again immediately after a successful
+  Renew. Both the Sessions list and detail page limit each blocking wait to 5 s. The existing 5 s pause after an
+  unchanged index remains. This keeps Consul's leader-local timer semantics. Consul's UI shows no remaining lifetime
+  and hashicorp/raft has no UI. Other views keep their existing waits. Three Vitest cases check the new deadline
+  after Renew and the two pages' handling of a client renewal at the same index.

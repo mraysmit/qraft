@@ -162,12 +162,16 @@ function NodeChoice({ api, node, onNode }: { api: QraftApi; node: string; onNode
 
 type SessionPanel = { kind: 'none' | 'renew' | 'destroy' };
 
-/** A session's renewal, when it has a TTL, and its destruction, behind session:write on its node. */
 /**
- * A session's changes. `gone` says the session is no longer read: a change open then stays, its destruction's outcome
- * above all, and none is offered anew (UI test additions task list, step 4).
+ * A session's changes require session:write on its node. When the session is gone, an open change stays to show
+ * its outcome and none is offered anew. A successful renewal asks the page to read the leader's new deadline.
  */
-export function SessionChanges({ api, session, gone = false }: { api: QraftApi; session: SessionEntry; gone?: boolean }) {
+export function SessionChanges({ api, session, gone = false, onRenewed }: {
+  api: QraftApi;
+  session: SessionEntry;
+  gone?: boolean;
+  onRenewed: () => void;
+}) {
   const writable = useSessionWrite(api, session.Node);
   const [panel, setPanel] = useState<SessionPanel>({ kind: 'none' });
   const close = () => setPanel({ kind: 'none' });
@@ -188,7 +192,11 @@ export function SessionChanges({ api, session, gone = false }: { api: QraftApi; 
         review={<p>{`It lapses twice its TTL, ${secondsText(2 * ttl)}, after the leader takes the renewal.`}</p>}
         action="Renew"
         idempotent
-        submit={() => api.renewSession(session.ID)}
+        submit={async () => {
+          const answer = await api.renewSession(session.ID);
+          onRenewed();
+          return answer;
+        }}
         detail={(outcome) => outcome.kind === 'not-found'
           ? <p>The session has ended: a renewal cannot bring it back.</p> : null}
         onClose={close}
