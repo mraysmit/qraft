@@ -120,5 +120,5 @@ was met. It was not. Two of the 25 writes the client can send were never sent by
 Raft Members, and changing a tenant's description. The journey called "every view" loaded each page the navigation
 links to and checked its heading and that no read failed; it used nothing on the page. The owner found, looking at the
 interface, that most of its menu items, tabs, filters and controls were never used by a browser test. The inventory
-of [`task-list-ui-browser-coverage-2026-12-14.md`](../../docs-design/task-list-ui-browser-coverage-2026-12-14.md)
+of [`task-list-ui-browser-coverage-2026-12-23.md`](../../docs-design/task-list-ui-browser-coverage-2026-12-23.md)
 counts 150 items, of which 47 were checked by these journeys and 86 not used at all; that list carries the work.

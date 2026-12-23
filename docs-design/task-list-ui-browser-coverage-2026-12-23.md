@@ -3,8 +3,8 @@
 **Date:** 2026-12-14
 **Status:** In progress. At the owner's word of 2026-12-14, "yes proceed", to the inventory proposed after their
 finding that most of the interface's menu items were never used by a browser test.
-**Last updated:** 2026-12-14 (written; steps 1 to 3 done: the inventory, the claims corrected, and the two writes never
-sent; a race in the failover class's log audit found and made deterministic, section 8)
+**Last updated:** 2026-12-23 (steps 1 to 5 done: the inventory, the claims corrected, the two writes never sent, the
+service, node and health check pages, and the key/value pages; section 8 holds the record)
 **Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
 **Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
 
@@ -71,14 +71,15 @@ Taken under the working rule "where options remain, take the recommended one, sa
 Each item is marked **Checked** (decision 1), **Opened** (its page loaded by address, its heading seen), **Used**
 (clicked as a step, its own effect not asserted), or **None**. The journeys are named by their screenshot names:
 `arriving-service`, `every-view`, `key-changes`, `stale-change`, `folder-deletion`, `tokens-and-policies`, `restricted-operator`,
-`service-changes`, `sessions-and-locks`, `tenancy-changes`, `scope`, `leader-change`, and since step 3
-`server-removal`.
+`service-changes`, `sessions-and-locks`, `tenancy-changes`, `scope`, `leader-change`, since step 3
+`server-removal`, since step 4 `services` and `nodes-and-checks`, and since step 5 `key-navigation`, `key-refusals` and
+`lock-refusals`.
 
 ### 5.1 Every page
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 1 | Primary navigation: 16 links in Discover, Coordinate, Operate, Govern, Access | Opened (each by its address); clicked: Events, Key/Value, Raft Members | `every-view`, `arriving-service`, `restricted-operator`, `scope`, `server-removal` |
+| 1 | Primary navigation: 16 links in Discover, Coordinate, Operate, Govern, Access | Opened (each by its address); clicked: Events, Key/Value, Raft Members, Nodes and Clients, Health Checks | `every-view`, `arriving-service`, `restricted-operator`, `scope`, `server-removal`, `nodes-and-checks`, `key-navigation` |
 | 2 | Navigation groups a restricted token sees | Checked | `restricted-operator` |
 | 3 | Scope selector: Tenant | Checked | `scope` |
 | 4 | Scope selector: Namespace | Checked | `scope` |
@@ -122,56 +123,56 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 35 | Services list: a service's link | Checked (shown, not clicked) | `arriving-service` |
-| 36 | Services list columns: health, instances, by health, tags, scope, location, last change; order by health | None | |
-| 37 | Service page: Services link | None | |
-| 38 | Tab Overview | None (shown by default, not read) | |
-| 39 | Tab Instances | None | |
-| 40 | Tab Health Checks | None | |
-| 41 | Tab Metadata | None | |
-| 42 | Tab Events | None | |
+| 35 | Services list: a service's link | Checked | `arriving-service`, `services` |
+| 36 | Services list columns: health, instances, by health, tags, scope, location, last change; order by health | Checked | `services` |
+| 37 | Service page: Services link | Checked | `services` |
+| 38 | Tab Overview | Checked | `services` |
+| 39 | Tab Instances | Checked | `services` |
+| 40 | Tab Health Checks | Checked | `services` |
+| 41 | Tab Metadata | Checked | `services` |
+| 42 | Tab Events | Checked | `services` |
 | 43 | Tab Changes: register with node, ID, address, port, tags, metadata | Checked | `service-changes` |
-| 44 | Tab Changes: the Enabled box on register or update | None | |
+| 44 | Tab Changes: the Enabled box on register or update | Checked (on register) | `service-changes` |
 | 45 | Tab Changes: update | Checked (port) | `service-changes` |
 | 46 | Tab Changes: disable | Checked | `service-changes` |
-| 47 | Tab Changes: enable | None | |
+| 47 | Tab Changes: enable | Checked | `service-changes` |
 | 48 | Tab Changes: deregister | Checked | `service-changes` |
-| 49 | Tab Changes: form Cancel; the form's problems (no node, port, metadata) | None | |
-| 50 | Tab Access: explain for the service | None | |
+| 49 | Tab Changes: form Cancel; the form's problems (no node, port, metadata) | Checked, and the problem of no instance ID | `service-changes` |
+| 50 | Tab Access: explain for the service | Checked (allowed and denied) | `services` |
 
 ### 5.4 Nodes and Clients, Health Checks
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 51 | Nodes: Servers table | Opened | `every-view` |
-| 52 | Nodes: Clients table, its counts of services and failing checks | Opened | `every-view` |
-| 53 | Nodes: explain for a node | None | |
-| 54 | Health Checks: the checks and their counts | Opened | `every-view` |
-| 55 | Health Checks: status filter (All, Critical, Warning, Maintenance, Unknown, Passing) | None | |
-| 56 | Health Checks: text filter | None | |
-| 57 | Health Checks: a service's link | None | |
+| 51 | Nodes: Servers table | Names, addresses, roles, votes and reachability checked; match index, lag and last contact none | `nodes-and-checks` |
+| 52 | Nodes: Clients table, its counts of services and failing checks | Checked | `nodes-and-checks` |
+| 53 | Nodes: explain for a node | Checked (allowed and denied) | `nodes-and-checks` |
+| 54 | Health Checks: the checks and their counts | Checked | `nodes-and-checks` |
+| 55 | Health Checks: status filter (All, Critical, Warning, Maintenance, Unknown, Passing) | Checked (Unknown lists none: a check never observed is not listed) | `nodes-and-checks` |
+| 56 | Health Checks: text filter | Checked | `nodes-and-checks` |
+| 57 | Health Checks: a service's link | Checked | `nodes-and-checks` |
 
 ### 5.5 Key/Value
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 58 | Folder: the keys table, a folder's link, a key's link | None | |
-| 59 | Breadcrumbs | None | |
+| 58 | Folder: the keys table, a folder's link, a key's link | Checked, and a key another writer adds arriving | `key-navigation` |
+| 59 | Breadcrumbs | Checked | `key-navigation` |
 | 60 | Create a key | Checked | `key-changes`, `scope`, `leader-change` |
-| 61 | Create a key: Cancel; a name ending in /; flags not a number | None | |
+| 61 | Create a key: Cancel; a name ending in /; flags not a number | Checked, and an empty name | `key-refusals` |
 | 62 | Create a key: "Open …" link | Checked | `key-changes` |
-| 63 | Create a key that exists: refused as exists | None | |
+| 63 | Create a key that exists: refused as exists | Checked | `key-refusals` |
 | 64 | Delete this folder, its count | Checked | `folder-deletion` |
-| 65 | Key: value, size, flags, indexes, session | Value checked; the rest none | `restricted-operator` |
+| 65 | Key: value, size, flags, indexes, session | Checked (text and JSON values) | `key-navigation`, `restricted-operator` |
 | 66 | Key: Edit and Save | Checked | `key-changes` |
-| 67 | Key: Edit with flags changed | None | |
+| 67 | Key: Edit with flags changed | Checked, on a key a session holds | `key-navigation` |
 | 68 | Key: "changed after you opened it", stale refusal, difference | Checked | `stale-change` |
 | 69 | Key: Delete | Checked | `key-changes` |
 | 70 | Key: no change offered without key:write | Checked | `restricted-operator` |
-| 71 | Key: Recent events | None | |
+| 71 | Key: Recent events | Checked | `key-navigation` |
 | 72 | Key: Acquire with a session | Checked | `sessions-and-locks` |
-| 73 | Key: "Create a session first" link | None | |
-| 74 | Key: an acquisition refused, and why | None | |
+| 73 | Key: "Create a session first" link | Checked | `lock-refusals` |
+| 74 | Key: an acquisition refused, and why | Checked (another holder, and the lock delay) | `lock-refusals` |
 | 75 | Key: Release | Checked | `sessions-and-locks` |
 
 ### 5.6 Sessions and Locks
@@ -290,6 +291,8 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 |------|---------|----------------|----------------|------|
 | Before this list (2026-12-14) | 47 | 2 (items 15, 65) | 15 | 86 |
 | After step 3 | 51 | 3 (items 15, 16, 65) | 14 | 82 |
+| After step 4 | 68 | 4 (items 15, 16, 51, 65) | 11 | 67 |
+| After step 5 | 77 | 3 (items 15, 16, 51) | 11 | 59 |
 
 ## 6. What is not a browser item
 
@@ -306,17 +309,18 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
    on the new leader shows the old one unreachable and the strip names it; Remove is reviewed (voters 3 → 2, quorum
    2 of 3 → 2 of 2), cancelled, reviewed again and committed; the leader's configuration then lacks it. In
    `DockerAdminUiBrowserTest`: a tenant's description edited (items 99, 16, 28, 112).
-4. [ ] **Services and nodes.** Every tab of a service page read against the catalog; an instance enabled; the
+4. [x] **Services and nodes.** Every tab of a service page read against the catalog; an instance enabled; the
    Enabled box; the form's problems and Cancel; the service's Access tab; the Services list's columns and order; the
    Health Checks filters and link; the Nodes tables and a node's explanation (items 35 to 57).
-5. [ ] **Key/Value navigation.** Folders, breadcrumbs, links, a key's fields and flags, its events, the create
+5. [x] **Key/Value navigation.** Folders, breadcrumbs, links, a key's fields and flags, its events, the create
    problems and Cancel, a create refused as exists, "Create a session first", an acquisition refused (items 58 to 75).
 6. [ ] **Sessions and locks.** Lock delay and behaviour, the node filter, the links, a session's fields and held keys,
    why it ended, and the Locks page's three tables (items 76 to 89).
 7. [ ] **Watches.** Each of the five targets started, a change made through the API, and its delivery logged
    (items 90 to 95).
-8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API; their links; the Events
-   filters and export; the Configuration filters (items 96 to 107).
+8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API, a server's match index,
+   lag and last contact with them (item 51); their links; the Events filters and export; the Configuration filters
+   (items 96 to 107).
 9. [ ] **Govern.** The tenants and namespaces tables and links, the scope pages' tables and events, the name rule,
    and the Audit page's filters, records and paging after decision 4 is settled (items 108 to 121).
 10. [ ] **Access.** The status page against `/v1/acl/status`, the Access links, identities, Copy, the token filters,
@@ -357,3 +361,51 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   retried after a backoff, as `RaftNodeSnapshotRetryBackoffTest` covers; the ERROR level of that failure is
   unchanged. `DockerLogCaptureTest` and `DockerDeploymentContractTest` passed, 78 tests, their log clean; the failover
   class passed again after the declaration, its audit clean.
+- **Step 4** (2026-12-23), three journeys in `DockerAdminUiBrowserTest`. `services` registers a service in each health,
+  named so that the order of names is the reverse of the order of health, and checks every cell of their rows in the
+  Services list, and the rows' order; opens the critical one by its link, leaves by the page's own Services link and
+  opens it again; and compares every tab with the catalog: two instances, one of them disabled, their check, tags,
+  metadata, indexes and events. `nodes-and-checks` does the same for the Servers and Clients tables and for Health Checks: its counts, its
+  order, each status, and the text filter by service, instance, node, check and output, alone and with a status, to a
+  service opened by its link. Both ask the explanation about a token that may only read the service, or the node:
+  allowed to read, denied to write, each by the rule and policy named. `service-changes` now also checks what the form
+  says is wrong with each field, that Cancel changes nothing, an instance registered disabled, and enabled.
+  Two notes on the inventory: Health Checks' Unknown filter can only be empty, since a check never observed is not
+  listed; and a server's match index, lag and last contact move between two reads, so item 51 is partly checked and
+  step 8 has the rest.
+- **What a cell shows is read in one script** (`AdminUiBrowserFixture.texts`), only where it is visible, and compared
+  with the API until the two agree (`reads`): the page follows the cluster, so both may move while it catches up. A tab
+  opened before stays on the page with `aria-hidden`, so a tab is read through `OPEN_TAB`.
+- **A change to an instance starts from the page's last read.** Update, Enable and Disable send the whole instance as
+  the page held it when the button was pressed. A journey that pressed the next button at once could therefore undo the
+  change before it, so `service-changes` waits until the page's applied index has reached that change (`reached`) and
+  then checks that disabling keeps the new port. The same holds for an operator: a change another writer makes while a
+  review is open is overwritten when the review is submitted, and the review does not say so. This was read from
+  `ServiceChanges.tsx`, not shown by a test. A key's edit is guarded against it by a compare-and-set;
+  `/v1/catalog/register` has none. Nothing was changed; whether to guard it is the owner's decision.
+- **Step 4's runs,** from `C:\qx11`. The three journeys passed. With one fault each in the interface there, the Services
+  list sorted by name alone, the text filter without a check's output, and the Enabled box not sent, each failed on its
+  own: the list in the order of names, "No check matches the filters." for a check's output, and a review without
+  "Enabled: no". The faults were then removed, the jar packaged again, and both browser classes run whole: 13 and 1
+  tests, no failures, errors or skips, in 260 s and 61 s. The audit of the run's 15 files was clean: the 12 flagged
+  errors are the failover class's `RAFT_PEER_UNREACHABLE`, and the other lines with the word are Surefire's zero counts
+  and the Selenium image's INFO list of its failure events.
+- **Step 5** (2026-12-23), three journeys in `DockerAdminUiBrowserTest`. `key-navigation` walks from the navigation down
+  three folders to a key by the links, back up by the breadcrumbs, and compares each folder's rows, their order, its
+  breadcrumbs and its address with the API; a key another writer adds appears in the open folder. On a key's page it
+  compares the value, its size in bytes, the flags, the three indexes and the session, before and after a session
+  acquires it; the flags are then changed alone, the value and the lock stay, and the events of all this are compared
+  with the journal. A JSON value is shown laid out, with its size as stored. `key-refusals` checks what the create form
+  says of an empty name, a name ending in / and flags that are no number, that Cancel writes nothing, and
+  that a create over a key that exists is refused, with its index and the difference, and leaves the key alone.
+  `lock-refusals` follows "Create a session first" to the Sessions page, and has an acquisition refused twice: while
+  another session holds the key, which the page names, and within the lock delay that session left, whose end it gives.
+- **Left to the Vitest tests on these pages:** a value that is not UTF-8 text, shown in base64 and not edited; flags
+  above the browser's safe integers; and a value over the server's limit. The inventory has no item for them.
+- **Step 5's runs,** from `C:\qx11`. The three journeys passed. With one fault each in the interface there, a save
+  sending the flags the entry had, a refused create taken for a commit, and the refusal looking for another key's lock
+  delay, each failed on its own: "expected: <7> but was: <42>", "Committed and applied" where the refusal was due, and
+  "Neither is the case now: it may be acquired." The faults were then removed, the jar packaged again, and
+  `DockerAdminUiBrowserTest` run whole: 16 tests, no failures, errors or skips, in 322 s, and the audit of the
+  run's 9 files clean, with no error, flagged or not. The failover class was not run again: nothing it uses had
+  changed since step 4's run.

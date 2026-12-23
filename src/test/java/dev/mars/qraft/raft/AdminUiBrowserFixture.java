@@ -44,6 +44,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.regex.Pattern;
 
@@ -60,7 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-13
- * @version 1.0
+ * @version 1.1
  */
 final class AdminUiBrowserFixture implements AutoCloseable {
     /**
@@ -82,6 +83,9 @@ final class AdminUiBrowserFixture implements AutoCloseable {
     /** Where a failing journey leaves the page as the browser showed it; below target/, where nothing is committed. */
     private static final Path SCREENSHOTS = Path.of("target", "browser-screenshots");
     static final Duration WAIT = Duration.ofSeconds(30);
+    /** The panel of the tab that is open, as an XPath's start; a tab opened before stays on the page, hidden. */
+    static final String OPEN_TAB = "//div[@role='tabpanel' and @aria-hidden='false']";
+    private static final Pattern APPLIED_INDEX = Pattern.compile("Applied index (\\d+)");
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -229,6 +233,37 @@ final class AdminUiBrowserFixture implements AutoCloseable {
     String text(String xpath) {
         shown(xpath);
         return page.findElement(By.xpath(xpath)).getText();
+    }
+
+    /**
+     * What a person reads in each element `xpath` finds, in the page's order, leaving out those not shown, as on a tab
+     * that is not open. One script reads them all, so the page cannot change between two of them.
+     */
+    @SuppressWarnings("unchecked")
+    List<String> texts(String xpath) {
+        return (List<String>) page.executeScript("""
+                const found = document.evaluate(arguments[0], document, null,
+                    XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+                return Array.from({ length: found.snapshotLength }, (_, item) => found.snapshotItem(item))
+                    .filter(element => element.checkVisibility())
+                    .map(element => element.innerText.trim());
+                """, xpath);
+    }
+
+    /**
+     * Waits until the elements `xpath` finds read as `expected`, which is asked again each time: the page follows the
+     * cluster, and what the API answers may move on while the page catches up.
+     */
+    void reads(String xpath, Supplier<List<String>> expected) {
+        await().atMost(WAIT).pollInterval(Duration.ofMillis(250))
+                .untilAsserted(() -> assertEquals(expected.get(), texts(xpath), xpath));
+    }
+
+    /** Waits until the page's own read holds `index`, so that the change it offers next starts from that state. */
+    void reached(long index) {
+        await().atMost(WAIT).pollInterval(Duration.ofMillis(250)).until(() ->
+                texts("//span[contains(., 'Applied index ')]").stream().map(APPLIED_INDEX::matcher)
+                        .anyMatch(read -> read.find() && Long.parseLong(read.group(1)) >= index));
     }
 
     void click(String xpath) {

@@ -33,17 +33,28 @@ import java.net.URLEncoder;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 import static dev.mars.qraft.raft.AdminUiBrowserFixture.MANAGEMENT;
 import static dev.mars.qraft.raft.AdminUiBrowserFixture.NODE;
+import static dev.mars.qraft.raft.AdminUiBrowserFixture.OPEN_TAB;
 import static dev.mars.qraft.raft.AdminUiBrowserFixture.WAIT;
 import static dev.mars.qraft.raft.AdminUiBrowserFixture.name;
 import static dev.mars.qraft.raft.AdminUiBrowserFixture.refused;
@@ -72,7 +83,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-12
- * @version 2.1
+ * @version 2.3
  */
 @Tag("docker")
 @Timeout(value = 15, unit = TimeUnit.MINUTES)
@@ -80,6 +91,13 @@ class DockerAdminUiBrowserTest {
     /** The accessor ID of the built-in global-management policy every server installs. */
     private static final String GLOBAL_MANAGEMENT_POLICY = "00000000-0000-0000-0000-000000000001";
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** Every health, what needs attention first, as the interface orders them. */
+    private static final List<String> HEALTHS =
+            List.of("CRITICAL", "WARNING", "MAINTENANCE", "UNKNOWN", "PASSING");
+    /** The panel that explains what a token may do, on any page but a token's own, as a CSS selector's start. */
+    private static final String EXPLAIN = "section[aria-label='Explain a decision'] ";
+    private static final DateTimeFormatter UTC =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
 
     private static ComposeContainer cluster;
     private static AdminUiBrowserFixture browser;
@@ -248,6 +266,192 @@ class DockerAdminUiBrowserTest {
     }
 
     /**
+     * The Key/Value pages walked by their links and breadcrumbs, each folder read against the keys the API holds, and a
+     * key another writer adds arriving in the folder that is open; then a key's page against its entry: its value, its
+     * size in bytes, its flags, indexes and events, and the session that acquires it. When its flags alone are changed,
+     * the value and the lock stay. A value that is JSON is laid out, and its size is that of what is stored.
+     */
+    @Test
+    void theKeyValuePagesShowTheFoldersAndWhatAKeyHolds() throws Exception {
+        String ui = browser.ui();
+        String folder = name() + "/";
+        String middle = folder + "middle/";
+        String key = folder + "a-key";
+        browser.journey("key-navigation", () -> {
+            // In the order of keys, middle/ comes between the two keys beside it; the page lists folders first.
+            browser.put(key + "?flags=42", "grüße");
+            browser.put(folder + "z-key", "{\"b\":[1,2],\"a\":\"x\"}");
+            browser.put(middle + "leaf", "a leaf");
+            browser.put(middle + "deep/leaf", "a deeper leaf");
+            browser.register(name());
+            String session = sessionWithLockDelay("0s");
+            browser.signIn(ui, MANAGEMENT);
+
+            browser.click("//nav[@aria-label='Primary']//a[normalize-space()='Key/Value']");
+            browser.shown("//*[normalize-space()='Keys in the default tenant and namespace.']");
+            folderShown(ui, "");
+            openInFolder(folder);
+            folderShown(ui, folder);
+            openInFolder("middle/");
+            folderShown(ui, middle);
+            openInFolder("deep/");
+            folderShown(ui, middle + "deep/");
+            openInFolder("leaf");
+            browser.shown("//h2[normalize-space()='" + middle + "deep/leaf']");
+            addressAndBreadcrumbsShown(ui, middle + "deep/leaf");
+            browser.reads("//pre[@aria-label='Value']", () -> List.of("a deeper leaf"));
+
+            openBreadcrumb("middle/");
+            folderShown(ui, middle);
+            openBreadcrumb(folder);
+            folderShown(ui, folder);
+            openBreadcrumb("Key/Value");
+            folderShown(ui, "");
+            openInFolder(folder);
+            folderShown(ui, folder);
+            browser.put(folder + "another-writer", "arrives");
+            folderShown(ui, folder);
+
+            openInFolder("a-key");
+            browser.shown("//h2[normalize-space()='" + key + "']");
+            addressAndBreadcrumbsShown(ui, key);
+            browser.reads("//pre[@aria-label='Value']", () -> List.of("grüße"));
+            entryShown(key, "7 bytes", "42", "None holds it");
+            assertAcquires(key + "?flags=42", session, "grüße");
+            entryShown(key, "7 bytes", "42", "Held by " + session);
+
+            browser.button("Edit");
+            assertEquals("grüße", held("textarea[aria-label='New value']"));
+            assertEquals("42", held("input[aria-label='Flags']"));
+            browser.replace("input[aria-label='Flags']", "7");
+            browser.button("Review");
+            browser.shown("//p[normalize-space()='Value: 7 bytes → 7 bytes']");
+            browser.shown("//p[normalize-space()='Flags: 42 → 7']");
+            browser.shown("//p[normalize-space()='It is held by session " + session + ": saving keeps the lock.']");
+            browser.commit("Save");
+            assertEquals(7, entryOf(key).path("Flags").asLong());
+            assertEquals("grüße", browser.raw(key));
+            assertEquals(session, holderOf(key));
+            browser.closeOutcome();
+            entryShown(key, "7 bytes", "7", "Held by " + session);
+            browser.reads(tableUnder("Recent events") + "/tbody/tr/td",
+                    () -> eventRows("key=" + URLEncoder.encode(key, StandardCharsets.UTF_8)));
+
+            browser.page.get(ui + keyValue(folder + "z-key"));
+            browser.shown("//*[normalize-space()='Laid out as JSON; stored as written.']");
+            browser.reads("//pre[@aria-label='Value']", () -> List.of("""
+                    {
+                      "b": [
+                        1,
+                        2
+                      ],
+                      "a": "x"
+                    }"""));
+            entryShown(folder + "z-key", "19 bytes", "0", "None holds it");
+
+            browser.json("PUT", "/v1/session/destroy/" + session, null);
+        });
+    }
+
+    /**
+     * A folder's create form says what is wrong with a key's name and flags and, cancelled, writes nothing; a key of a
+     * name already taken is refused as existing, with the difference from the value it holds, which stays.
+     */
+    @Test
+    void aKeyIsNotCreatedUnderAWrongNameOrOverAnother() throws Exception {
+        String ui = browser.ui();
+        String folder = name() + "/";
+        String taken = folder + "taken";
+        String wrongName = "A key name is not empty and does not end in /.";
+        String wrongFlags = "Flags are a whole number from 0 to 9007199254740991.";
+        browser.journey("key-refusals", () -> {
+            browser.put(taken, "theirs");
+            browser.signIn(ui, MANAGEMENT);
+            browser.page.get(ui + keyValue(folder));
+
+            browser.button("Create a key");
+            browser.shown("//h3[normalize-space()='Create a key under " + folder + "']");
+            browser.button("Review");
+            problemsShown(wrongName);
+            browser.type("input[aria-label='Name']", "a-folder/");
+            browser.type("textarea[aria-label='New value']", "mine");
+            browser.replace("input[aria-label='Flags']", "many");
+            browser.button("Review");
+            problemsShown(wrongName, wrongFlags);
+            browser.replace("input[aria-label='Name']", "a-key");
+            browser.button("Review");
+            problemsShown(wrongFlags);
+            browser.replace("input[aria-label='Flags']", "7");
+            browser.button("Cancel");
+            browser.gone("//input[@aria-label='Name']");
+            assertEquals(List.of("taken"), namesIn(folder));
+
+            long index = entryOf(taken).path("ModifyIndex").asLong();
+            browser.button("Create a key");
+            assertEquals("", held("input[aria-label='Name']"));
+            browser.type("input[aria-label='Name']", "taken");
+            browser.type("textarea[aria-label='New value']", "mine");
+            browser.button("Review");
+            browser.shown("//p[normalize-space()='Created only if no key of this name exists.']");
+            assertEquals("Rejected: it conflicts with the current state (exists): a key of this name already exists",
+                    browser.submit("Create"));
+            browser.shown("//p[normalize-space()='Expected no key; one exists, at index " + index + ".']");
+            browser.reads("//pre[@aria-label='Difference']", () -> List.of("- theirs\n+ mine"));
+            assertFalse(browser.present("//a[normalize-space()='Open " + taken + "']"));
+            assertEquals("theirs", browser.raw(taken));
+            assertEquals(index, entryOf(taken).path("ModifyIndex").asLong());
+        });
+    }
+
+    /**
+     * A key's page leads to the sessions when there is none to acquire it with; an acquisition another session made
+     * first is refused, naming that session; and once that session has ended, one within its lock delay is refused,
+     * naming when the delay ends. Neither changes the key.
+     */
+    @Test
+    void anAcquisitionIsRefusedForAnotherHolderAndForItsLockDelay() throws Exception {
+        String ui = browser.ui();
+        String key = name();
+        String refusal = "Rejected: it conflicts with the current state (not_acquired): another session holds the key, "
+                + "or its lock delay has not ended";
+        String why = "//section[@aria-label='Outcome']/p[not(.//a)]";
+        browser.journey("lock-refusals", () -> {
+            browser.register(name());
+            // The longest delay the server gives, so that it still runs when the second acquisition is refused.
+            String holder = sessionWithLockDelay("60s");
+            String other = sessionWithLockDelay("0s");
+            browser.put(key, "held");
+            browser.signIn(ui, MANAGEMENT);
+            browser.page.get(ui + keyValue(key));
+            browser.button("Acquire");
+            browser.click("//a[normalize-space()='Create a session first']");
+            browser.shown("//h2[normalize-space()='Sessions']");
+            browser.shown("//button[normalize-space()='Create a session']");
+            assertEquals(ui + "sessions", browser.page.getCurrentUrl());
+
+            browser.page.get(ui + keyValue(key));
+            reviewAcquisition(other);
+            assertAcquires(key, holder, "held");
+            // The refusal is explained by one read of the key, which must find the other session's acquisition.
+            browser.reached(entryOf(key).path("ModifyIndex").asLong());
+            assertEquals(refusal, browser.submit("Acquire"));
+            browser.reads(why, () -> List.of("Session " + holder + " holds it."));
+            assertEquals(holder, holderOf(key));
+            browser.closeOutcome();
+
+            browser.shown("//button[normalize-space()='Release']");
+            browser.json("PUT", "/v1/session/destroy/" + holder, null);
+            reviewAcquisition(other);
+            assertEquals(refusal, browser.submit("Acquire"));
+            browser.reads(why, () -> List.of("Its lock delay runs until " + utc(lockDelayOf(key)) + "."));
+            assertNull(holderOf(key));
+            assertEquals("held", browser.raw(key));
+
+            browser.json("PUT", "/v1/session/destroy/" + other, null);
+        });
+    }
+
+    /**
      * A policy and a token made, changed and ended through the Access pages: the policy created and its description
      * changed; a token created with it and an expiry, whose secret, shown once, the server accepts; the token's
      * description changed and a decision about it explained; the token replaced by a clone and deleted; the policy
@@ -409,8 +613,10 @@ class DockerAdminUiBrowserTest {
     }
 
     /**
-     * On a service's Changes tab an instance is registered on a node the catalog has, with tags and metadata, its port
-     * changed, disabled, and deregistered; each as the catalog then holds it.
+     * On a service's Changes tab the form says what is wrong with each field and, cancelled, changes nothing; then an
+     * instance is registered disabled on a node the catalog has, with tags and metadata, enabled, its port changed,
+     * disabled, and deregistered; each as the catalog then holds it. Each change sends the whole instance as the page
+     * last read it, so the next one waits until the page has read what the one before it did.
      */
     @Test
     void aServiceInstanceIsRegisteredChangedDisabledAndDeregisteredThroughTheInterface() throws Exception {
@@ -424,13 +630,33 @@ class DockerAdminUiBrowserTest {
             browser.click("//div[@role='tab' and normalize-space()='Changes']");
 
             browser.button("Register an instance");
+            browser.button("Review");
+            browser.shown("//*[normalize-space()='Choose the node the instance runs on.']");
+            browser.choose("select[aria-label='Node']", NODE);
+            browser.button("Review");
+            browser.shown("//*[normalize-space()='Give the instance an ID.']");
+            browser.type("input[aria-label='Instance ID']", instance);
+            browser.type("input[aria-label='Port']", "99999");
+            browser.button("Review");
+            browser.shown("//*[normalize-space()='The port is a number from 1 to 65535.']");
+            browser.replace("input[aria-label='Port']", "9090");
+            browser.type("input[aria-label='Metadata']", "badmeta");
+            browser.button("Review");
+            browser.shown("//*[normalize-space()='Metadata is key=value, separated by commas.']");
+            browser.button("Cancel");
+            browser.gone("//section[@aria-label='Instance form']");
+            assertEquals(List.of(service + "-1"), instanceIds(service));
+
+            browser.button("Register an instance");
             browser.choose("select[aria-label='Node']", NODE);
             browser.type("input[aria-label='Instance ID']", instance);
             browser.type("input[aria-label='Address']", "10.0.0.10");
             browser.type("input[aria-label='Port']", "9090");
             browser.type("input[aria-label='Tags']", "blue, green");
             browser.type("input[aria-label='Metadata']", "team=ops");
+            browser.click("//input[@aria-label='Enabled']");
             browser.button("Review");
+            browser.shown("//p[normalize-space()='Enabled: no']");
             browser.commit("Register");
             JsonNode registered = instanceOf(service, instance);
             assertEquals(9090, registered.path("port").asInt());
@@ -438,24 +664,194 @@ class DockerAdminUiBrowserTest {
             assertEquals(List.of("blue", "green"), StreamSupport.stream(registered.path("tags").spliterator(), false)
                     .map(JsonNode::asText).toList());
             assertEquals("ops", registered.path("metadata").path("team").asText());
-            assertTrue(registered.path("enabled").asBoolean());
+            assertFalse(registered.path("enabled").asBoolean());
             browser.closeOutcome();
+
+            browser.button("Enable " + instance);
+            browser.shown("//p[normalize-space()='Enabled: no → yes']");
+            browser.commit("Enable");
+            assertTrue(instanceOf(service, instance).path("enabled").asBoolean());
+            browser.closeOutcome();
+            browser.reached(instanceOf(service, instance).path("modifyIndex").asLong());
 
             browser.button("Update " + instance);
             browser.replace("input[aria-label='Port']", "9091");
             browser.button("Review");
             browser.commit("Save");
             assertEquals(9091, instanceOf(service, instance).path("port").asInt());
+            assertTrue(instanceOf(service, instance).path("enabled").asBoolean());
             browser.closeOutcome();
+            browser.reached(instanceOf(service, instance).path("modifyIndex").asLong());
 
             browser.button("Disable " + instance);
             browser.commit("Disable");
             assertFalse(instanceOf(service, instance).path("enabled").asBoolean());
+            assertEquals(9091, instanceOf(service, instance).path("port").asInt());
             browser.closeOutcome();
 
             browser.button("Deregister " + instance);
             browser.commit("Deregister");
             assertEquals(List.of(service + "-1"), instanceIds(service));
+        });
+    }
+
+    /**
+     * The Services list, and a service's page tab by tab, against what the catalog holds: a service in each health,
+     * what needs attention first though the names run the other way; then the critical one's page, opened by its link,
+     * left by the page's own link and opened again, with its two instances, their check, tags, metadata, indexes and
+     * events, and what a token that may only read it may do, explained.
+     */
+    @Test
+    void theServicesListAndAServicesPageShowWhatTheCatalogHolds() throws Exception {
+        String ui = browser.ui();
+        String base = name();
+        browser.journey("services", () -> {
+            Map<String, String> services = registerAServiceInEachHealth(base);
+            String service = services.get("CRITICAL");
+            registerInstance(service, service + "-b", "us-east", 8082, false);
+            JsonNode reader = tokenWith(base, "{\"service\":{\"" + service + "\":{\"policy\":\"read\"}}}");
+            browser.signIn(ui, MANAGEMENT);
+            browser.shown("//h2[normalize-space()='Services']");
+
+            browser.reads("//tbody/tr[td[1][starts-with(normalize-space(), '" + base + "-')]]/td", () -> {
+                List<String> rows = new ArrayList<>();
+                services.forEach((health, listed) -> {
+                    boolean two = listed.equals(service);
+                    rows.addAll(List.of(listed, healthLabel(health), two ? "2" : "1",
+                            two ? "1 critical, 1 unknown" : "1 " + health.toLowerCase(Locale.ROOT),
+                            "tag-of-" + listed, "default / default", two ? "dc1 / eu-west, us-east" : "dc1 / eu-west",
+                            "Changed at index " + summaryOf(listed).path("modifyIndex").asLong()));
+                });
+                return rows;
+            });
+
+            browser.click("//td//a[normalize-space()='" + service + "']");
+            browser.shown("//h2[normalize-space()='Service: " + service + "']");
+            assertTrue(browser.page.getCurrentUrl().endsWith("/ui/services/" + service), browser.page.getCurrentUrl());
+            browser.click("//a[normalize-space()='Services' and not(ancestor::nav)]");
+            browser.shown("//h2[normalize-space()='Services']");
+            browser.click("//td//a[normalize-space()='" + service + "']");
+            browser.shown("//h2[normalize-space()='Service: " + service + "']");
+
+            browser.reads(OPEN_TAB + "//tr/*", () -> List.of("Tenant / namespace", "default / default",
+                    "Health", healthLabel("CRITICAL"), "Instances", "2, 1 enabled",
+                    "Datacenter / region", "dc1 / eu-west, dc1 / us-east"));
+
+            openTab("Instances");
+            browser.reads(OPEN_TAB + "//tbody/tr/td", () -> cells(healthOf(service), entry -> {
+                JsonNode instance = entry.path("service");
+                return List.of(instance.path("serviceId").asText(),
+                        instance.path("address").asText() + ":" + instance.path("port").asInt(),
+                        instance.path("nodeId").asText(), capitalised(entry.path("nodeStatus").asText()),
+                        healthLabel(instance.path("health").asText()),
+                        instance.path("enabled").asBoolean() ? "Enabled" : "Disabled");
+            }));
+
+            openTab("Health Checks");
+            browser.reads(OPEN_TAB + "//tbody/tr/td", () -> cells(healthOf(service), entry ->
+                    cells(entry.path("checks"), check -> List.of(entry.path("service").path("serviceId").asText(),
+                            check.path("checkId").asText(), healthLabel(check.path("status").asText()), "Required",
+                            resultOf(check), check.path("output").asText()))));
+
+            openTab("Metadata");
+            browser.reads(OPEN_TAB + "//div[contains(concat(' ', @class, ' '), ' ant-descriptions-title ')]",
+                    () -> List.of(service + "-a", service + "-b"));
+            browser.reads(OPEN_TAB + "//tr/*", () -> cells(healthOf(service), entry -> List.of(
+                    "Tags", "tag-of-" + service, "Metadata", "owner=" + entry.path("service").path("serviceId").asText(),
+                    "Indexes", "Created at index " + entry.path("service").path("createIndex").asLong()
+                            + ", modified at index " + entry.path("service").path("modifyIndex").asLong())));
+
+            openTab("Events");
+            browser.reads(OPEN_TAB + "//tbody/tr/td", () -> eventRows("service=" + service));
+
+            openTab("Access");
+            assertEquals(service, browser.page.findElement(By.cssSelector(EXPLAIN + "input[aria-label='Resource name']"))
+                    .getDomProperty("value"));
+            String rule = "decided by the rule service " + service + ": read of policy " + base + ".";
+            explain(reader, "read", "Allowed: " + rule);
+            explain(reader, "write", "Denied: " + rule);
+
+            deregister(service + "-b");
+            services.values().forEach(listed -> deregister(listed + "-a"));
+            deleteWithItsPolicy(reader);
+        });
+    }
+
+    /**
+     * Nodes and Clients, and Health Checks, against what the servers answer: the servers and the client nodes, with
+     * the services and failing checks counted on each, and what a token that may only read a node may do, explained;
+     * then every check, what needs attention first, and those each status and each text leaves, alone and together, to a
+     * check's service opened by its link. No check is ever listed as unknown: one never observed is not listed.
+     *
+     * <p>A server's match index, lag and last contact move from one read to the next and are not compared here.
+     */
+    @Test
+    void theNodesAndHealthChecksPagesShowWhatTheServersHoldAndFilterIt() throws Exception {
+        String ui = browser.ui();
+        String base = name();
+        browser.journey("nodes-and-checks", () -> {
+            Map<String, String> services = registerAServiceInEachHealth(base);
+            JsonNode reader = tokenWith(base, "{\"node\":{\"" + NODE + "\":{\"policy\":\"read\"}}}");
+            browser.signIn(ui, MANAGEMENT);
+
+            browser.click("//nav[@aria-label='Primary']//a[normalize-space()='Nodes and Clients']");
+            browser.shown("//h2[normalize-space()='Nodes and Clients']");
+            browser.reads(tableUnder("Servers") + "/tbody/tr/td[position() <= 5]", () -> cells(
+                    browser.json("GET", "/v1/operator/raft/members", null).path("servers"), server -> List.of(
+                            server.path("name").asText(), server.path("address").asText(),
+                            server.path("leader").asBoolean() ? "Leader" : "Follower",
+                            server.path("voter").asBoolean() ? "Voter" : "Non-voter",
+                            server.path("reachable").isNull() ? "Known to the leader"
+                                    : server.path("reachable").asBoolean() ? "Reachable" : "Unreachable")));
+            browser.reads(tableUnder("Clients") + "/tbody/tr/td", () -> cells(
+                    browser.json("GET", "/v1/catalog/nodes", null), DockerAdminUiBrowserTest::nodeCells));
+
+            browser.replace(EXPLAIN + "input[aria-label='Resource name']", NODE);
+            String rule = "decided by the rule node " + NODE + ": read of policy " + base + ".";
+            explain(reader, "read", "Allowed: " + rule);
+            explain(reader, "write", "Denied: " + rule);
+
+            browser.click("//nav[@aria-label='Primary']//a[normalize-space()='Health Checks']");
+            browser.shown("//h2[normalize-space()='Health Checks']");
+            browser.reads("//span[contains(., ' checks: ')]", () -> {
+                List<String> counts = new ArrayList<>();
+                for (String health : HEALTHS) {
+                    int count = checksIn(health).size();
+                    if (count > 0) counts.add(count + " " + health.toLowerCase(Locale.ROOT));
+                }
+                return List.of(checksIn("ANY").size() + " checks: " + String.join(", ", counts));
+            });
+            checksShown(() -> checksIn("ANY"));
+
+            for (String health : HEALTHS) {
+                browser.click("//label[normalize-space()='" + capitalised(health) + "']");
+                checksShown(() -> checksIn(health));
+            }
+            browser.click("//label[normalize-space()='All']");
+            checksShown(() -> checksIn("ANY"));
+
+            String warned = services.get("WARNING");
+            for (String text : List.of(warned, warned + "-a", "check-of-" + warned,
+                    ("output of " + warned).toUpperCase(Locale.ROOT))) {
+                browser.replace("input[aria-label='Filter']", text);
+                checksShown(() -> checksOf(warned));
+            }
+            browser.replace("input[aria-label='Filter']", NODE);
+            checksShown(() -> checksIn("ANY"));
+            browser.replace("input[aria-label='Filter']", "output of nothing");
+            checksShown(List::of);
+
+            String critical = services.get("CRITICAL");
+            browser.replace("input[aria-label='Filter']", critical);
+            browser.click("//label[normalize-space()='Passing']");
+            checksShown(List::of);
+            browser.click("//label[normalize-space()='Critical']");
+            checksShown(() -> checksOf(critical));
+            browser.click("//td//a[normalize-space()='" + critical + "']");
+            browser.shown("//h2[normalize-space()='Service: " + critical + "']");
+
+            services.values().forEach(service -> deregister(service + "-a"));
+            deleteWithItsPolicy(reader);
         });
     }
 
@@ -612,13 +1008,276 @@ class DockerAdminUiBrowserTest {
         });
     }
 
-    /** Selects the session to acquire the open key with, and acquires it. */
-    private static void acquire(String session) {
+    /** Selects the session to acquire the open key with, and opens the review of the acquisition. */
+    private static void reviewAcquisition(String session) {
         browser.button("Acquire");
         browser.choose("select[aria-label='Acquire with session']", session);
         browser.button("Review");
+    }
+
+    /** Selects the session to acquire the open key with, and acquires it. */
+    private static void acquire(String session) {
+        reviewAcquisition(session);
         browser.commit("Acquire");
         browser.closeOutcome();
+    }
+
+    /** Creates a session on the journeys' node, which must be registered, and answers its ID. */
+    private static String sessionWithLockDelay(String delay) {
+        return browser.json("PUT", "/v1/session/create", "{\"Node\":\"" + NODE + "\",\"Name\":\"" + name()
+                + "\",\"LockDelay\":\"" + delay + "\"}").path("ID").asText();
+    }
+
+    /** Acquires `key`, its query any, for `session` through the API, as another writer does. */
+    private static void assertAcquires(String key, String session, String value) {
+        String path = "/v1/kv/" + key + (key.contains("?") ? "&" : "?") + "acquire=" + session;
+        assertTrue(browser.json("PUT", path, value).asBoolean(), path);
+    }
+
+    /** The page of a folder or a key, below the interface's own address. */
+    private static String keyValue(String path) {
+        return path.isEmpty() ? "kv" : "kv?path=" + URLEncoder.encode(path, StandardCharsets.UTF_8);
+    }
+
+    /** Opens the folder or key named `name` in the open folder's table. */
+    private static void openInFolder(String name) {
+        browser.click("//table[@aria-label='Keys']//a[normalize-space()='" + name + "']");
+    }
+
+    private static void openBreadcrumb(String name) {
+        browser.click("//nav[@aria-label='Folders']//a[normalize-space()='" + name + "']");
+    }
+
+    /**
+     * Waits until the page is that of the folder `path`: its address, its breadcrumbs, and the folders and keys the API
+     * holds in it, folders first and each group by name.
+     */
+    private static void folderShown(String ui, String path) {
+        browser.reads("//table[@aria-label='Keys']/tbody/tr/td", () -> namesIn(path).stream()
+                .sorted(Comparator.comparing((String name) -> !name.endsWith("/")).thenComparing(name -> name))
+                .flatMap(name -> Stream.of(name, name.endsWith("/") ? "Folder" : "Key")).toList());
+        addressAndBreadcrumbsShown(ui, path);
+    }
+
+    /** Waits until the breadcrumbs lead to the folders of `path`, a folder itself among them, at its own address. */
+    private static void addressAndBreadcrumbsShown(String ui, String path) {
+        List<String> folders = new ArrayList<>(List.of("Key/Value"));
+        for (int from = 0, slash = path.indexOf('/'); slash >= 0; from = slash + 1, slash = path.indexOf('/', from)) {
+            folders.add(path.substring(from, slash + 1));
+        }
+        browser.reads("//nav[@aria-label='Folders']//a", () -> folders);
+        assertEquals(ui + keyValue(path), browser.page.getCurrentUrl());
+    }
+
+    /** The folders, ending in /, and keys the API holds directly in the folder `path`, in the order of keys. */
+    private static List<String> namesIn(String path) {
+        return StreamSupport.stream(browser.json("GET", "/v1/kv/" + path + "?keys&separator=/", null).spliterator(),
+                false).map(key -> key.asText().substring(path.length())).toList();
+    }
+
+    /** Waits until the page's fields give `size`, `flags` and `session`, and the indexes the API holds for `key`. */
+    private static void entryShown(String key, String size, String flags, String session) {
+        browser.reads("//div[dd/@data-field]/*", () -> {
+            JsonNode entry = entryOf(key);
+            return List.of("Scope", "default/default", "Size", size, "Flags", flags,
+                    "Created at index", entry.path("CreateIndex").asText(),
+                    "Modified at index", entry.path("ModifyIndex").asText(),
+                    "Lock index", entry.path("LockIndex").asText(), "Session", session);
+        });
+    }
+
+    /** Waits until the open form says that `problems`, and nothing else, are wrong with it. */
+    private static void problemsShown(String... problems) {
+        browser.reads("//span[contains(concat(' ', @class, ' '), ' ant-typography-danger ')]", () -> List.of(problems));
+    }
+
+    /** What the field `selector` finds holds. */
+    private static String held(String selector) {
+        return browser.page.findElement(By.cssSelector(selector)).getDomProperty("value");
+    }
+
+    /**
+     * Registers a service in each health and answers them by it, what needs attention first: one instance each,
+     * `<service>-a`, with one check observed in that health, or for UNKNOWN declared and never observed. The names run
+     * the other way, so a list in the order of names is not one in the order of health.
+     */
+    private static Map<String, String> registerAServiceInEachHealth(String base) {
+        Map<String, String> services = new LinkedHashMap<>();
+        for (String health : HEALTHS) {
+            String service = base + "-" + (HEALTHS.size() - services.size());
+            services.put(health, service);
+            registerInstance(service, service + "-a", "eu-west", 8081, true);
+            if (!health.equals("UNKNOWN")) observe(service, health);
+        }
+        return services;
+    }
+
+    /** Registers `instance` of `service` on the journeys' node, declaring the check {@link #observe} reports. */
+    private static void registerInstance(String service, String instance, String region, int port, boolean enabled) {
+        browser.json("PUT", "/v1/catalog/register", """
+                {"node":{"address":"10.0.0.9"},"service":{"serviceId":"%s","serviceName":"%s","address":"10.0.0.9",
+                 "port":%d,"tags":["tag-of-%s"],"metadata":{"owner":"%s"},"datacenter":"dc1","region":"%s","enabled":%s,
+                 "checks":["check-of-%s"]}}"""
+                .formatted(instance, service, port, service, instance, region, enabled, service));
+    }
+
+    /**
+     * Observes the check of `<service>-a` in `health`, an hour before the servers accept it, so that the two times
+     * cannot be taken for each other, and for longer than the class may run, so that it does not expire.
+     */
+    private static void observe(String service, String health) {
+        browser.json("PUT", "/v1/catalog/check/observe", """
+                {"serviceId":"%s-a","checkId":"check-of-%s","status":"%s","sequenceNumber":1,"observedAt":"%s",
+                 "ttlMillis":7200000,"required":true,"output":"output of %s"}"""
+                .formatted(service, service, health, Instant.now().minus(Duration.ofHours(1)), service));
+    }
+
+    private static void deregister(String instance) {
+        browser.json("PUT", "/v1/catalog/deregister", "{\"serviceId\":\"" + instance + "\"}");
+    }
+
+    /** A token with one policy of its own, both named `name`, holding `rules`. */
+    private static JsonNode tokenWith(String name, String rules) {
+        browser.json("PUT", "/v1/acl/policy", "{\"name\":\"" + name + "\",\"rules\":" + rules + "}");
+        return browser.json("PUT", "/v1/acl/token",
+                "{\"description\":\"" + name + "\",\"policies\":[{\"name\":\"" + name + "\"}]}");
+    }
+
+    private static void deleteWithItsPolicy(JsonNode token) {
+        browser.json("DELETE", "/v1/acl/token/" + token.path("accessorId").asText(), null);
+        browser.json("DELETE", "/v1/acl/policy/" + token.path("policies").path(0).path("id").asText(), null);
+    }
+
+    /** Asks the open page's explanation whether `token` has `access` to what the panel names, which must be `answer`. */
+    private static void explain(JsonNode token, String access, String answer) {
+        browser.replace(EXPLAIN + "input[aria-label='Accessor ID']", token.path("accessorId").asText());
+        browser.choose(EXPLAIN + "select[aria-label='Access']", access);
+        browser.button("Explain");
+        browser.reads("//section[@aria-label='Explain a decision']"
+                + "//*[contains(concat(' ', @class, ' '), ' ant-alert-message ')]", () -> List.of(answer));
+    }
+
+    private static void openTab(String label) {
+        browser.click("//div[@role='tab' and normalize-space()='" + label + "']");
+    }
+
+    /** The first table after the heading `title`. */
+    private static String tableUnder(String title) {
+        return "(//h3[normalize-space()='" + title + "']/following::table)[1]";
+    }
+
+    /** The cells of a table with a row for each of `items`, one row after another. */
+    private static List<String> cells(Iterable<JsonNode> items, Function<JsonNode, List<String>> row) {
+        List<String> cells = new ArrayList<>();
+        items.forEach(item -> cells.addAll(row.apply(item)));
+        return cells;
+    }
+
+    /** Waits until Health Checks lists `checks`, what needs attention first, or says that none matches. */
+    private static void checksShown(Supplier<List<JsonNode>> checks) {
+        browser.reads("//tbody/tr/td", () -> {
+            // The API's order is by service, instance and check, which a stable sort by health keeps.
+            List<JsonNode> listed = checks.get().stream()
+                    .sorted(Comparator.comparingInt(check -> HEALTHS.indexOf(check.path("status").asText()))).toList();
+            return listed.isEmpty() ? List.of("No check matches the filters.") : cells(listed, check -> List.of(
+                    check.path("serviceName").asText(), check.path("serviceId").asText(),
+                    check.path("nodeId").asText() + "\n" + capitalised(check.path("nodeStatus").asText()),
+                    check.path("checkId").asText(), healthLabel(check.path("status").asText()), resultOf(check),
+                    check.path("output").asText()));
+        });
+    }
+
+    /** The checks the servers hold in `health`, or in every health for ANY. */
+    private static List<JsonNode> checksIn(String health) {
+        List<JsonNode> checks = new ArrayList<>();
+        browser.json("GET", "/v1/health/state/" + health.toLowerCase(Locale.ROOT), null).forEach(checks::add);
+        return checks;
+    }
+
+    private static List<JsonNode> checksOf(String service) {
+        return checksIn("ANY").stream().filter(check -> service.equals(check.path("serviceName").asText())).toList();
+    }
+
+    /** A client node's row: what the catalog holds of it, its services in the default scope and their failing checks. */
+    private static List<String> nodeCells(JsonNode node) {
+        String name = node.path("name").asText();
+        int services = browser.json("GET", "/v1/catalog/node-services/" + name, null).size();
+        long failing = checksIn("ANY").stream().filter(check -> name.equals(check.path("nodeId").asText()))
+                .filter(check -> List.of("CRITICAL", "WARNING").contains(check.path("status").asText())).count();
+        return List.of(name, node.path("id").asText("Not assigned"), capitalised(node.path("status").asText()),
+                node.path("address").asText(), node.path("datacenter").asText("no datacenter") + " / "
+                        + node.path("region").asText("no region"),
+                node.path("metadata").path("qraft.version").asText("Not reported"),
+                node.path("registrationTime").isNull() ? "Not recorded" : utc(node.path("registrationTime")),
+                node.path("lastHeartbeat").isNull() ? "No heartbeat yet" : utc(node.path("lastHeartbeat")),
+                services + (services == 1 ? " service" : " services"),
+                failing == 0 ? "None failing" : failing + " failing");
+    }
+
+    /** The rows of an events table for the default scope's events of `one`, a `service=` or `key=`, newest first. */
+    private static List<String> eventRows(String one) {
+        List<JsonNode> newestFirst = new ArrayList<>();
+        browser.json("GET", "/v1/operator/events?limit=1000&tenant=default&namespace=default&" + one, null)
+                .path("events").forEach(event -> newestFirst.add(0, event));
+        return cells(newestFirst, DockerAdminUiBrowserTest::eventCells);
+    }
+
+    /** An event's row in an events table. */
+    private static List<String> eventCells(JsonNode event) {
+        List<String> details = new ArrayList<>();
+        event.path("event").properties().forEach(field -> details.add(field.getKey() + "="
+                + (field.getValue().isTextual() ? field.getValue().asText() : field.getValue().toString())));
+        String severity = switch (event.path("severity").asText()) {
+            case "info" -> "i Info";
+            case "warning" -> "! Warning";
+            default -> "✕ Error";
+        };
+        return List.of(utc(event.path("observedAt")), severity, event.path("category").asText(),
+                event.path("type").asText(), event.path("node").asText(), event.path("term").asText(),
+                event.path("committedIndex").asText("—"),
+                event.path("tenant").asText() + " / " + event.path("namespace").asText("—"),
+                details.isEmpty() ? "—" : String.join(", ", details));
+    }
+
+    /** When a check was observed, when the servers accepted it, and by when it must be renewed, as a table says it. */
+    private static String resultOf(JsonNode check) {
+        return "Observed " + utc(check.path("observedAt")) + "\nAccepted " + utc(check.path("acceptedAt"))
+                + "\nRenew by " + utc(check.path("deadline"));
+    }
+
+    /** An instant as the interface shows it: in UTC, to the second. */
+    private static String utc(JsonNode instant) {
+        return UTC.format(Instant.parse(instant.asText()));
+    }
+
+    /** A health as the interface shows it, its mark before its name. */
+    private static String healthLabel(String health) {
+        String mark = switch (health) {
+            case "CRITICAL" -> "✕";
+            case "WARNING" -> "!";
+            case "MAINTENANCE" -> "‖";
+            case "UNKNOWN" -> "?";
+            case "PASSING" -> "✓";
+            default -> throw new AssertionError("no health " + health);
+        };
+        return mark + " " + capitalised(health);
+    }
+
+    private static String capitalised(String word) {
+        return word.substring(0, 1).toUpperCase(Locale.ROOT) + word.substring(1).toLowerCase(Locale.ROOT);
+    }
+
+    /** The summary of `service` the Services list is read from. */
+    private static JsonNode summaryOf(String service) {
+        for (JsonNode summary : browser.json("GET", "/v1/internal/ui/services", null)) {
+            if (service.equals(summary.path("name").asText())) return summary;
+        }
+        throw new AssertionError("no summary of " + service);
+    }
+
+    /** The instances of `service`, each with its checks and its node's status. */
+    private static JsonNode healthOf(String service) {
+        return browser.json("GET", "/v1/health/service/" + service, null);
     }
 
     /** The policy of `name` as the server lists it. */
@@ -660,9 +1319,22 @@ class DockerAdminUiBrowserTest {
                 .spliterator(), false).map(session -> session.path("ID").asText()).toList();
     }
 
+    /** The entry of `key` as the API answers it. */
+    private static JsonNode entryOf(String key) {
+        return browser.json("GET", "/v1/kv/" + key, null).path(0);
+    }
+
+    /** When the lock delay that runs on `key` ends. */
+    private static JsonNode lockDelayOf(String key) {
+        for (JsonNode delay : browser.json("GET", "/v1/internal/ui/locks", null).path("Delays")) {
+            if (key.equals(delay.path("Key").asText())) return delay.path("Until");
+        }
+        throw new AssertionError("no lock delay runs on " + key);
+    }
+
     /** The session that holds `key`, or null when none does. */
     private static String holderOf(String key) {
-        JsonNode session = browser.json("GET", "/v1/kv/" + key, null).path(0).path("Session");
+        JsonNode session = entryOf(key).path("Session");
         return session.isMissingNode() || session.isNull() ? null : session.asText();
     }
 
