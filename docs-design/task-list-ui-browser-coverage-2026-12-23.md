@@ -3,8 +3,8 @@
 **Date:** 2026-12-14
 **Status:** In progress. At the owner's word of 2026-12-14, "yes proceed", to the inventory proposed after their
 finding that most of the interface's menu items were never used by a browser test.
-**Last updated:** 2026-12-23 (steps 1 to 5 done: the inventory, the claims corrected, the two writes never sent, the
-service, node and health check pages, and the key/value pages; section 8 holds the record)
+**Last updated:** 2026-12-23 (steps 1 to 5 done and passed on Jenkins, builds 100 and 101; step 6, sessions and locks,
+written and not yet run; section 8 holds the record)
 **Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
 **Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
 
@@ -180,19 +180,19 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 | # | Item | Status | By |
 |---|------|--------|----|
 | 76 | Create a session: node, name, TTL | Checked | `sessions-and-locks` |
-| 77 | Create a session: lock delay, behaviour Delete | None | |
-| 78 | Create a session: problems (no node, TTL, lock delay); Cancel | None | |
+| 77 | Create a session: lock delay, behaviour Delete | Written, not yet run | `session-creation` |
+| 78 | Create a session: problems (no node, TTL, lock delay); Cancel | Written, not yet run | `session-creation` |
 | 79 | "Open the session" link | Checked | `sessions-and-locks` |
-| 80 | Sessions: node filter | None | |
-| 81 | Sessions: table columns, a session's link | None | |
-| 82 | Session page: its fields, time left | None | |
+| 80 | Sessions: node filter | Written, not yet run | `sessions-pages` |
+| 81 | Sessions: table columns, a session's link | Written, not yet run | `sessions-pages` |
+| 82 | Session page: its fields, time left | Written, not yet run | `sessions-pages`, `session-renewal` |
 | 83 | Session page: Renew | Checked | `sessions-and-locks` |
 | 84 | Session page: Destroy, its review naming the held key | Checked | `sessions-and-locks` |
-| 85 | Session page: Held keys table and its key link | None | |
-| 86 | Session page: All sessions link; Recent events; why it ended | None | |
-| 87 | Locks: Held keys table, its key and session links | Opened | `every-view` |
-| 88 | Locks: Lock delays table | Opened | `every-view` |
-| 89 | Locks: Recent invalidations | Opened | `every-view` |
+| 85 | Session page: Held keys table and its key link | Written, not yet run | `sessions-pages` |
+| 86 | Session page: All sessions link; Recent events; why it ended | Written, not yet run | `sessions-pages` |
+| 87 | Locks: Held keys table, its key and session links | Opened; written, not yet run | `every-view`; `locks` |
+| 88 | Locks: Lock delays table | Opened; written, not yet run | `every-view`; `locks` |
+| 89 | Locks: Recent invalidations | Opened; written, not yet run | `every-view`; `locks` |
 
 ### 5.7 Watches
 
@@ -315,7 +315,8 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
 5. [x] **Key/Value navigation.** Folders, breadcrumbs, links, a key's fields and flags, its events, the create
    problems and Cancel, a create refused as exists, "Create a session first", an acquisition refused (items 58 to 75).
 6. [ ] **Sessions and locks.** Lock delay and behaviour, the node filter, the links, a session's fields and held keys,
-   why it ended, and the Locks page's three tables (items 76 to 89).
+   why it ended, and the Locks page's three tables (items 76 to 89). Written; to be run on Jenkins once pushed, where
+   `session-renewal` is expected to fail until the defect it is for is fixed (section 8).
 7. [ ] **Watches.** Each of the five targets started, a change made through the API, and its delivery logged
    (items 90 to 95).
 8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API, a server's match index,
@@ -332,8 +333,8 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
 12. [ ] **Unknown outcome,** after decision 5 (item 34).
 13. [ ] **Without access control** (`DockerAdminUiOpenBrowserTest`, decision 3; items 146 to 150).
 14. [ ] Each new journey shown able to fail on a break of its own, all in one run; reverted.
-15. [ ] The browser classes run locally, the logs audited; the inventory's statuses updated; `docs/TESTING.md` and
-    the handover updated; Jenkins once the owner has pushed.
+15. [ ] The browser classes run on Jenkins once the owner has pushed, the logs audited; the inventory's statuses
+    updated; `docs/TESTING.md` and the handover updated.
 
 ## 8. Record
 
@@ -409,3 +410,26 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   `DockerAdminUiBrowserTest` run whole: 16 tests, no failures, errors or skips, in 322 s, and the audit of the
   run's 9 files clean, with no error, flagged or not. The failover class was not run again: nothing it uses had
   changed since step 4's run.
+- **Steps 1 to 5 on Jenkins** (2026-12-23). Build 100, on `c3e46e9`, steps 1 to 3: 2,258 tests, `DockerAdminUiBrowserTest`
+  11 in 140 s. Build 101, on `8208081`, steps 4 and 5: default 2,156 and Vitest 477, end-to-end 38, Docker and `slow` 69;
+  `DockerAdminUiBrowserTest` 16 in 199 s and the failover class 1 in 32 s. Neither had a failure, error or skip, and both
+  audits, of 960 and 957 files, were clean: every error carries its flag, and the five kinds of line left with the word
+  are protoc's advice, a Vitest test's name, the Selenium image's list of its failure events, and Loki's
+  `errors=false`, twice. The browser class's own servers logged no error, flagged or not.
+- **Step 6** (2026-12-23), written and not yet run: four journeys in `DockerAdminUiBrowserTest`. `session-creation` checks
+  what the form says of a missing node, a TTL and a lock delay out of range or unreadable, that Cancel creates nothing
+  from the form or from its review, and that a session created with its own lock delay and the behaviour that deletes
+  its keys does so. `sessions-pages` reads the Sessions table on a follower, which cannot tell when sessions lapse, and
+  on the leader, whose countdown it compares with the deadline the leader keeps; the node filter; a session's fields,
+  held keys in two scopes and events; and the three ways a session ends. `locks` compares the Locks page's three tables
+  with the API while keys are held, freed and released, and follows their links. `session-renewal` is on its own, for
+  the next item.
+- **A defect read from the source, not yet shown by a test.** A renewal is kept in the leader's memory and moves no
+  index. A session's page follows a blocking read that waits up to 30 s on the index and then pauses 5 s, so in a
+  cluster where nothing else is written it may show the old renewal and deadline for up to 35 s: after its own Renew,
+  and while a client renews the session every half TTL, when it may even say "due to lapse now". `session-renewal`
+  expects the page to show its own renewal within 5 s and another's within 15 s. The fix waits for that journey to be
+  seen to fail, which needs a build: Jenkins builds only what is pushed, and a failing Vitest test would stop the build
+  before the Docker stage, so the Vitest tests come with the fix. The fix considered, reversible: the page reads again
+  at once after its own renewal, and the sessions reads wait 5 s in place of 30 s. Consul's interface shows no
+  remaining lifetime, so it has no such case.

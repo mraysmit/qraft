@@ -44,6 +44,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.regex.Pattern;
@@ -61,7 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-13
- * @version 1.1
+ * @version 1.2
  */
 final class AdminUiBrowserFixture implements AutoCloseable {
     /**
@@ -135,8 +136,12 @@ final class AdminUiBrowserFixture implements AutoCloseable {
      * the cluster's network; in a headed Chrome on this machine by the port the server's 8080 is published on.
      */
     String ui(String server) {
-        return HEADED ? servers.get(Integer.parseInt(server.substring("server".length())) - 1) + "/ui/"
-                : "http://" + server + ":8080/ui/";
+        return HEADED ? endpoint(server) + "/ui/" : "http://" + server + ":8080/ui/";
+    }
+
+    /** Where this machine reaches the API of `server`, a compose service. */
+    private String endpoint(String server) {
+        return servers.get(Integer.parseInt(server.substring("server".length())) - 1);
     }
 
     /** The interface on server1. */
@@ -255,7 +260,12 @@ final class AdminUiBrowserFixture implements AutoCloseable {
      * cluster, and what the API answers may move on while the page catches up.
      */
     void reads(String xpath, Supplier<List<String>> expected) {
-        await().atMost(WAIT).pollInterval(Duration.ofMillis(250))
+        reads(xpath, WAIT, expected);
+    }
+
+    /** As {@link #reads(String, Supplier)}, for what the page must show within `limit`. */
+    void reads(String xpath, Duration limit, Supplier<List<String>> expected) {
+        await().atMost(limit).pollInterval(Duration.ofMillis(250))
                 .untilAsserted(() -> assertEquals(expected.get(), texts(xpath), xpath));
     }
 
@@ -349,13 +359,34 @@ final class AdminUiBrowserFixture implements AutoCloseable {
 
     /** The answer to the management token's request, which must be 200, as JSON. */
     JsonNode json(String method, String path, String body, String... headers) {
-        HttpResponse<String> answer = api(method, path, body, headers);
-        assertEquals(200, status(answer), method + " " + path + ": " + (answer == null ? "unanswered" : answer.body()));
+        return parsed(method + " " + path, api(method, path, body, headers));
+    }
+
+    /**
+     * What `server`, a compose service, itself answers to a read of `path`, which must be 200, as JSON: its own journal,
+     * or on the leader the sessions' timers, which no other server has.
+     */
+    JsonNode readFrom(String server, String path) {
+        return parsed(server + " GET " + path, send(endpoint(server), MANAGEMENT, "GET", path, null));
+    }
+
+    private static JsonNode parsed(String request, HttpResponse<String> answer) {
+        assertEquals(200, status(answer), request + ": " + (answer == null ? "unanswered" : answer.body()));
         try {
             return JSON.readTree(answer.body());
         } catch (IOException unreadable) {
-            throw new AssertionError(method + " " + path + " answered " + answer.body(), unreadable);
+            throw new AssertionError(request + " answered " + answer.body(), unreadable);
         }
+    }
+
+    /** The leader the answering server knows, once one is elected. */
+    String leader() {
+        AtomicReference<String> leader = new AtomicReference<>();
+        await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofMillis(500)).until(() -> {
+            leader.set(json("GET", "/raft/status", null).path("leaderId").asText(""));
+            return leader.get().matches("server[1-3]");
+        });
+        return leader.get();
     }
 
     /** A key's value as the API answers it in `headers`' scope, or null when there is no such key. */
@@ -383,6 +414,7 @@ final class AdminUiBrowserFixture implements AutoCloseable {
         await().atMost(WAIT).until(() -> status(api("PUT", "/v1/catalog/register", body, headers)) == 200);
     }
 
+    /** The answer of `server` to one request, or null; `headers`, names and values in turn, replace those sent always. */
     private static HttpResponse<String> send(String server, String token, String method, String path, String body,
                                              String... headers) {
         try {
@@ -391,7 +423,9 @@ final class AdminUiBrowserFixture implements AutoCloseable {
                     .header("X-Qraft-Node", NODE).header("Content-Type", "application/json")
                     .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                             : HttpRequest.BodyPublishers.ofString(body));
-            if (headers.length > 0) request.headers(headers);
+            for (int header = 0; header < headers.length; header += 2) {
+                request.setHeader(headers[header], headers[header + 1]);
+            }
             return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
         } catch (Exception unanswered) {
             return null;

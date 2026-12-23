@@ -50,7 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-13
- * @version 1.1
+ * @version 1.2
  */
 @Tag("docker")
 @Timeout(value = 10, unit = TimeUnit.MINUTES)
@@ -102,7 +102,7 @@ class DockerAdminUiFailoverBrowserTest {
      */
     @Test
     void theInterfaceFollowsALeaderChangeWritesThroughTheNewLeaderAndRemovesTheOldOne() throws Exception {
-        String leader = leader();
+        String leader = browser.leader();
         String follower = SERVERS.stream().filter(server -> !server.equals(leader)).findFirst().orElseThrow();
         String ui = browser.ui(follower);
         String key = name();
@@ -171,17 +171,6 @@ class DockerAdminUiFailoverBrowserTest {
             String known = browser.json("GET", "/raft/status", null).path("leaderId").asText("");
             leader.set(known);
             return SERVERS.contains(known) && !known.equals(stopped);
-        });
-        return leader.get();
-    }
-
-    /** The leader the servers agree on, once one is elected. */
-    private static String leader() {
-        AtomicReference<String> leader = new AtomicReference<>();
-        await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofMillis(500)).until(() -> {
-            String known = browser.json("GET", "/raft/status", null).path("leaderId").asText("");
-            leader.set(known);
-            return SERVERS.contains(known);
         });
         return leader.get();
     }

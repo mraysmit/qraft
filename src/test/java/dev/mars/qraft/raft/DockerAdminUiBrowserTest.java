@@ -29,6 +29,7 @@ import org.openqa.selenium.By;
 import org.openqa.selenium.WebElement;
 import org.testcontainers.containers.ComposeContainer;
 
+import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -48,6 +49,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -60,6 +62,7 @@ import static dev.mars.qraft.raft.AdminUiBrowserFixture.name;
 import static dev.mars.qraft.raft.AdminUiBrowserFixture.refused;
 import static dev.mars.qraft.raft.AdminUiBrowserFixture.status;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -83,7 +86,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-12
- * @version 2.3
+ * @version 2.4
  */
 @Tag("docker")
 @Timeout(value = 15, unit = TimeUnit.MINUTES)
@@ -98,6 +101,8 @@ class DockerAdminUiBrowserTest {
     private static final String EXPLAIN = "section[aria-label='Explain a decision'] ";
     private static final DateTimeFormatter UTC =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
+    /** A time left as the interface counts it down, `9 s` or `1 min 5 s`, alone or after the time it runs out. */
+    private static final Pattern TIME_LEFT = Pattern.compile("(?:(\\d+) min )?(\\d+) s\\b");
 
     private static ComposeContainer cluster;
     private static AdminUiBrowserFixture browser;
@@ -873,11 +878,7 @@ class DockerAdminUiBrowserTest {
             browser.choose("select[aria-label='Bound to node']", NODE);
             browser.type("input[aria-label='Name']", session);
             browser.type("input[aria-label='TTL']", "60s");
-            // Review is offered once the server has said the token may write sessions on the node.
-            await().atMost(WAIT).pollInterval(Duration.ofMillis(500)).until(() -> {
-                if (browser.present("//button[normalize-space()='Review']")) browser.button("Review");
-                return browser.present("//div[contains(concat(' ', @class, ' '), ' ant-card ')]");
-            });
+            reviewSession();
             browser.commit("Create");
             browser.click("//a[normalize-space()='Open the session']");
             browser.shown("//h2[normalize-space()='Session " + session + "']");
@@ -906,6 +907,290 @@ class DockerAdminUiBrowserTest {
             assertFalse(sessionIds().contains(id));
             assertNull(holderOf(key));
             assertEquals("held", browser.raw(key));
+        });
+    }
+
+    /**
+     * The form to create a session says what is wrong with its node, TTL and lock delay and, cancelled there or at its
+     * review, creates nothing; then a session is created with a lock delay of its own and the behaviour that deletes its
+     * keys, its review saying both, and a key it holds is deleted when it is destroyed.
+     */
+    @Test
+    void aSessionIsNotCreatedFromAWrongFormAndDeletesItsKeysWhenItIsToldTo() throws Exception {
+        String ui = browser.ui();
+        String session = name();
+        String key = name();
+        String wrongTtl = "A TTL is a duration from 10s to 24h, such as 30s, or none.";
+        String wrongDelay = "A lock delay is a duration from 0s to 60s, such as 15s.";
+        String once = "It is created once: an unknown outcome is settled by reading the sessions, never by sending it again.";
+        browser.journey("session-creation", () -> {
+            browser.register(name());
+            browser.signIn(ui, MANAGEMENT);
+            browser.page.get(ui + "sessions");
+
+            browser.button("Create a session");
+            browser.type("input[aria-label='Name']", session);
+            browser.type("input[aria-label='TTL']", "9s");
+            browser.replace("input[aria-label='Lock delay']", "61s");
+            browser.button("Review");
+            problemsShown("Choose the node the session is bound to.", wrongTtl, wrongDelay);
+            browser.choose("select[aria-label='Bound to node']", NODE);
+            browser.replace("input[aria-label='TTL']", "25h");
+            browser.replace("input[aria-label='Lock delay']", "soon");
+            browser.button("Review");
+            problemsShown(wrongTtl, wrongDelay);
+            browser.button("Cancel");
+            browser.gone("//select[@aria-label='Bound to node']");
+            assertTrue(sessionNamed(session).isMissingNode(), "a form cancelled creates no session");
+
+            browser.button("Create a session");
+            assertEquals(List.of("", "", "15s"), List.of(held("input[aria-label='Name']"),
+                    held("input[aria-label='TTL']"), held("input[aria-label='Lock delay']")));
+            browser.choose("select[aria-label='Bound to node']", NODE);
+            browser.type("input[aria-label='Name']", session);
+            reviewSession();
+            reviewSays("Create a session on " + NODE,
+                    "It has no TTL: it lasts until it is destroyed, or its node fails or leaves.",
+                    "When it ends, the keys it holds are released, keeping their values, and none can be acquired again "
+                            + "for 15 s.", once);
+            browser.button("Cancel");
+            browser.gone("//section[@aria-label='Create a session on " + NODE + "']");
+            assertTrue(sessionNamed(session).isMissingNode(), "a review cancelled creates no session");
+
+            browser.button("Create a session");
+            browser.choose("select[aria-label='Bound to node']", NODE);
+            browser.type("input[aria-label='Name']", session);
+            browser.type("input[aria-label='TTL']", "60s");
+            browser.replace("input[aria-label='Lock delay']", "20s");
+            browser.choose("select[aria-label='Behaviour']", "delete");
+            reviewSession();
+            reviewSays("Create a session on " + NODE, "It lapses unless renewed within twice its TTL, 120 s; the "
+                    + "interface does not renew it.", "When it ends, the keys it holds are deleted.", once);
+            browser.commit("Create");
+            JsonNode created = sessionNamed(session);
+            assertEquals(NODE, created.path("Node").asText());
+            assertEquals("1m0s", created.path("TTL").asText());
+            assertEquals(Duration.ofSeconds(20).toNanos(), created.path("LockDelay").asLong());
+            assertEquals("delete", created.path("Behavior").asText());
+
+            String id = created.path("ID").asText();
+            assertAcquires(key, id, "held");
+            browser.click("//a[normalize-space()='Open the session']");
+            browser.shown("//h2[normalize-space()='Session " + session + "']");
+            browser.button("Destroy");
+            reviewSays("Destroy session " + id, "It holds 1 key: " + key + " in default/default.", "They are deleted.",
+                    "A process that held them through this session loses them at once; its lock delay is 20 s.");
+            browser.commit("Destroy");
+            assertTrue(sessionNamed(session).isMissingNode(), "destroyed");
+            assertNull(browser.raw(key), "its behaviour deletes the key it held");
+        });
+    }
+
+    /**
+     * The Sessions pages of the leader, which alone knows when a session lapses, and of a follower, which says so: every
+     * session's row against what the server asked holds, the time left counted down to the deadline the leader keeps, and
+     * the sessions of one node; a session's page, opened by its link, with its fields, the keys it holds in two scopes,
+     * one opened in its own by its link, and its events; and why each of three sessions ended: destroyed on its page, by
+     * its node leaving the catalog while its page is open, and by its TTL.
+     */
+    @Test
+    void theSessionsPagesShowWhatTheLeaderKeepsOfThemAndWhyEachEnded() throws Exception {
+        String leader = browser.leader();
+        String follower = leader.equals("server1") ? "server2" : "server1";
+        String ui = browser.ui(leader);
+        String node = name();
+        String session = name();
+        String key = name();
+        String tenant = name();
+        String namespace = name();
+        String[] scope = {"X-Qraft-Tenant", tenant, "X-Qraft-Namespace", namespace};
+        browser.journey("sessions-pages", () -> {
+            browser.register(name());
+            browser.register(name(), "X-Qraft-Node", node);
+            createScope(tenant, namespace);
+            String holder = createSession("{\"Node\":\"" + NODE + "\",\"Name\":\"" + session + "\",\"TTL\":\"5m\"}");
+            String bound = createSession("{\"Node\":\"" + node + "\",\"LockDelay\":\"0s\",\"Behavior\":\"delete\"}");
+            String lapsing = createSession("{\"Node\":\"" + NODE + "\",\"Name\":\"" + name() + "\",\"TTL\":\"10s\"}");
+            assertAcquires(key, holder, "in the default scope");
+            assertAcquires(key, holder, "in the tenant", scope);
+
+            browser.signIn(browser.ui(follower), MANAGEMENT);
+            browser.page.get(browser.ui(follower) + "sessions");
+            browser.shown("//*[normalize-space()='This server does not lead, so it cannot say when sessions lapse: only "
+                    + "the leader keeps their timers.']");
+            sessionsShown(follower, null);
+            browser.reads(sessionRow(holder) + "/td[7]", () -> List.of("Known to the leader"));
+
+            browser.signIn(ui, MANAGEMENT);
+            browser.click("//nav[@aria-label='Primary']//a[normalize-space()='Sessions']");
+            browser.shown("//h2[normalize-space()='Sessions']");
+            sessionsShown(leader, null);
+            timeLeftShown(sessionRow(holder) + "/td[7]", () -> sessionOn(leader, holder).path("ExpiresAt"));
+            browser.reads(sessionRow(bound) + "/td[7]", () -> List.of("No TTL"));
+
+            browser.type("input[aria-label='Node']", node);
+            browser.reads("//table[@aria-label='Sessions']/tbody/tr/td[1]", () -> List.of(bound));
+            sessionsShown(leader, node);
+            browser.replace("input[aria-label='Node']", "no-" + node);
+            browser.reads("//table[@aria-label='Sessions']//td",
+                    () -> List.of("No session is bound to node no-" + node + "."));
+            browser.replace("input[aria-label='Node']", "");
+            sessionsShown(leader, null);
+
+            browser.click(sessionRow(holder) + "//a");
+            browser.shown("//h2[normalize-space()='Session " + session + "']");
+            assertEquals(ui + "sessions/" + holder, browser.page.getCurrentUrl());
+            browser.click("//a[normalize-space()='All sessions']");
+            browser.shown("//h2[normalize-space()='Sessions']");
+            browser.click(sessionRow(holder) + "//a");
+            browser.reads("//div[dd[@data-field != 'Lapses']]/*", () -> List.of("ID", holder, "Name", session,
+                    "Node", NODE, "Behaviour", "Release its keys", "TTL", "5m0s", "Lock delay", "15 s",
+                    "Created at index", sessionOn(leader, holder).path("CreateIndex").asText(),
+                    "Last renewed", "Not renewed since this leader was elected"));
+            browser.shown("//dd[@data-field='Lapses' and starts-with(normalize-space(), '"
+                    + utc(sessionOn(leader, holder).path("ExpiresAt")) + ", in ')]");
+            timeLeftShown("//dd[@data-field='Lapses']", () -> sessionOn(leader, holder).path("ExpiresAt"));
+            browser.reads(tableUnder("Recent events") + "/tbody/tr/td", () -> eventRows(leader, "session=" + holder));
+
+            browser.reads("//table[@aria-label='Held keys']/tbody/tr/td", () -> cells(
+                    browser.readFrom(leader, "/v1/internal/ui/locks?session=" + holder).path("Held"), entry ->
+                            List.of(key, scopeOf(entry), entry.path("LockIndex").asText(),
+                                    entry.path("ModifyIndex").asText())));
+            browser.click("//table[@aria-label='Held keys']//tr[td[2][normalize-space()='" + tenant + "/" + namespace
+                    + "']]//a");
+            browser.shown("//h2[normalize-space()='" + key + "']");
+            browser.reads("//dd[@data-field='Scope']", () -> List.of(tenant + "/" + namespace));
+            browser.reads("//pre[@aria-label='Value']", () -> List.of("in the tenant"));
+
+            browser.page.get(ui + "sessions/" + holder);
+            browser.button("Destroy");
+            browser.commit("Destroy");
+            endedShown(holder, "It was destroyed.");
+            browser.reads(tableUnder("Recent events") + "/tbody/tr/td", () -> eventRows(leader, "session=" + holder));
+
+            browser.page.get(ui + "sessions/" + bound);
+            browser.shown("//h2[normalize-space()='Session " + bound + "']");
+            browser.reads("//dd[@data-field='Lapses']", () -> List.of("Never: it has no TTL"));
+            browser.json("PUT", "/v1/catalog/deregister", "{}", "X-Qraft-Node", node);
+            endedShown(bound, "Its node failed or left the catalog.");
+
+            // It lapses twice its TTL, 20 s, after its creation, so it has mostly run out by now.
+            browser.page.get(ui + "sessions/" + lapsing);
+            endedShown(lapsing, "Its TTL lapsed without a renewal.");
+            browser.api("DELETE", "/v1/tenant/" + tenant, null);
+        });
+    }
+
+    /**
+     * A session's page of the leader once the session is renewed: through the page, whose own change it must show at once,
+     * and by the process that holds the session, as a client does every half TTL. A page that kept the old deadline would
+     * say that a session being renewed is about to lapse. A renewal is kept by the leader alone and moves no index, so
+     * the page cannot learn of it from a blocking read.
+     */
+    @Test
+    void aSessionsPageShowsItsRenewals() throws Exception {
+        String leader = browser.leader();
+        String ui = browser.ui(leader);
+        browser.journey("session-renewal", () -> {
+            browser.register(name());
+            String id = createSession("{\"Node\":\"" + NODE + "\",\"Name\":\"" + name() + "\",\"TTL\":\"5m\"}");
+            browser.signIn(ui, MANAGEMENT);
+            browser.page.get(ui + "sessions/" + id);
+            browser.reads("//dd[@data-field='Last renewed']",
+                    () -> List.of("Not renewed since this leader was elected"));
+            assertAll(() -> {
+                browser.button("Renew");
+                reviewSays("Renew session " + id,
+                        "It lapses twice its TTL, 600 s, after the leader takes the renewal.");
+                browser.commit("Renew");
+                browser.closeOutcome();
+                renewalShown(leader, id, Duration.ofSeconds(5));
+            }, () -> {
+                // Shown to the second, so renewed until the leader has it in another second than the renewal before.
+                String before = utc(sessionOn(leader, id).path("RenewedAt"));
+                await().atMost(WAIT).pollInterval(Duration.ofMillis(250)).until(() -> {
+                    browser.json("PUT", "/v1/session/renew/" + id, null);
+                    return !before.equals(utc(sessionOn(leader, id).path("RenewedAt")));
+                });
+                renewalShown(leader, id, Duration.ofSeconds(15));
+            });
+            browser.json("PUT", "/v1/session/destroy/" + id, null);
+        });
+    }
+
+    /**
+     * The Locks page against what the servers hold: the keys held in every scope, each opened in its own by its link, and
+     * its session by another; while the page is open a key is released, and a session ends, whose key then waits out its
+     * lock delay, counted down, and which is listed first among the sessions that ended, with why.
+     */
+    @Test
+    void theLocksPageShowsTheKeysHeldTheirLockDelaysAndTheSessionsThatEnded() throws Exception {
+        String server = "server1";
+        String ui = browser.ui(server);
+        String key = name();
+        String freed = name();
+        String tenant = name();
+        String namespace = name();
+        String[] scope = {"X-Qraft-Tenant", tenant, "X-Qraft-Namespace", namespace};
+        String heldKeys = "//table[@aria-label='Held keys']/tbody/tr";
+        String delayed = "//table[@aria-label='Lock delays']/tbody/tr[td[1][normalize-space()='" + freed + "']]";
+        String ended = "//table[@aria-label='Recent invalidations']/tbody/tr";
+        Supplier<List<String>> heldRows = () -> cells(browser.readFrom(server, "/v1/internal/ui/locks").path("Held"),
+                entry -> List.of(entry.path("Key").asText(), scopeOf(entry), entry.path("Session").asText(),
+                        entry.path("LockIndex").asText(), entry.path("ModifyIndex").asText()));
+        Supplier<List<String>> endedRows = () -> cells(eventsOf(server, "type=session.destroyed"),
+                event -> List.of(event.path("event").path("id").asText(),
+                        whyEnded(event.path("event").path("reason").asText()), utc(event.path("observedAt"))));
+        browser.journey("locks", () -> {
+            browser.register(name());
+            createScope(tenant, namespace);
+            String holder = sessionWithLockDelay("0s");
+            // The longest delay the server gives, so that it still runs when the page is read.
+            String ending = sessionWithLockDelay("60s");
+            assertAcquires(key, holder, "in the default scope");
+            assertAcquires(key, holder, "in the tenant", scope);
+            assertAcquires(freed, ending, "freed");
+            browser.signIn(ui, MANAGEMENT);
+            browser.click("//nav[@aria-label='Primary']//a[normalize-space()='Locks']");
+            browser.shown("//h2[normalize-space()='Locks']");
+            browser.reads(heldKeys + "/td", heldRows);
+            browser.reads(ended + "/td", endedRows);
+
+            browser.json("PUT", "/v1/session/destroy/" + ending, null);
+            browser.reads(heldKeys + "/td", heldRows);
+            browser.gone(heldKeys + "[td[1][normalize-space()='" + freed + "']]");
+            browser.reads(delayed + "/td[position() <= 3]",
+                    () -> List.of(freed, "default/default", utc(lockDelayOf(freed))));
+            timeLeftShown(delayed + "/td[4]", () -> lockDelayOf(freed));
+            browser.reads(ended + "/td", endedRows);
+            browser.reads(ended + "[1]/td[position() <= 2]", () -> List.of(ending, "It was destroyed."));
+
+            browser.click(heldKeys + "[td[2][normalize-space()='" + tenant + "/" + namespace + "']]/td[1]//a");
+            browser.shown("//h2[normalize-space()='" + key + "']");
+            browser.reads("//dd[@data-field='Scope']", () -> List.of(tenant + "/" + namespace));
+            browser.reads("//pre[@aria-label='Value']", () -> List.of("in the tenant"));
+
+            browser.page.get(ui + "locks");
+            browser.click(delayed + "/td[1]//a");
+            browser.shown("//h2[normalize-space()='" + freed + "']");
+            browser.reads("//pre[@aria-label='Value']", () -> List.of("freed"));
+
+            browser.page.get(ui + "locks");
+            browser.click(heldKeys + "[td[1][normalize-space()='" + key + "']]/td[3]//a");
+            browser.reads("//dd[@data-field='ID']", () -> List.of(holder));
+
+            browser.page.get(ui + "locks");
+            browser.click(ended + "//a[normalize-space()='" + ending + "']");
+            endedShown(ending, "It was destroyed.");
+
+            browser.page.get(ui + "locks");
+            browser.reads(heldKeys + "/td", heldRows);
+            assertTrue(browser.json("PUT", "/v1/kv/" + key + "?release=" + holder, "released").asBoolean());
+            browser.gone(heldKeys + "[td[1][normalize-space()='" + key + "'] and td[2][normalize-space()='default/default']]");
+            browser.reads(heldKeys + "/td", heldRows);
+
+            browser.json("PUT", "/v1/session/destroy/" + holder, null);
+            browser.api("DELETE", "/v1/tenant/" + tenant, null);
         });
     }
 
@@ -981,9 +1266,7 @@ class DockerAdminUiBrowserTest {
         String[] scope = {"X-Qraft-Tenant", tenant, "X-Qraft-Namespace", namespace};
         // The new namespace holds no key: the Key/Value page's read of its top level is answered 404, as Consul's is.
         browser.journey("scope", List.of(refused(ui, "/v1/kv/", 404, "Not Found")), () -> {
-            browser.json("PUT", "/v1/tenant", "{\"Name\":\"" + tenant + "\",\"Description\":\"\"}");
-            browser.json("PUT", "/v1/namespace", "{\"Name\":\"" + namespace + "\",\"Tenant\":\"" + tenant
-                    + "\",\"Description\":\"\"}");
+            createScope(tenant, namespace);
             browser.register(service, scope);
             browser.signIn(ui, MANAGEMENT);
             browser.shown("//h2[normalize-space()='Services']");
@@ -1024,14 +1307,124 @@ class DockerAdminUiBrowserTest {
 
     /** Creates a session on the journeys' node, which must be registered, and answers its ID. */
     private static String sessionWithLockDelay(String delay) {
-        return browser.json("PUT", "/v1/session/create", "{\"Node\":\"" + NODE + "\",\"Name\":\"" + name()
-                + "\",\"LockDelay\":\"" + delay + "\"}").path("ID").asText();
+        return createSession("{\"Node\":\"" + NODE + "\",\"Name\":\"" + name() + "\",\"LockDelay\":\"" + delay
+                + "\"}");
     }
 
-    /** Acquires `key`, its query any, for `session` through the API, as another writer does. */
-    private static void assertAcquires(String key, String session, String value) {
+    /**
+     * Creates the session `body` describes through the API, as a process that takes locks does, and answers its ID. Its
+     * node must be registered; one that sends no heartbeat, as the journeys' do not, is given up 90 s after it was last
+     * registered, and its sessions end with it, so a journey registers the node it binds sessions to.
+     */
+    private static String createSession(String body) {
+        return browser.json("PUT", "/v1/session/create", body).path("ID").asText();
+    }
+
+    /** Acquires `key`, its query any, for `session` in `headers`' scope through the API, as another writer does. */
+    private static void assertAcquires(String key, String session, String value, String... headers) {
         String path = "/v1/kv/" + key + (key.contains("?") ? "&" : "?") + "acquire=" + session;
-        assertTrue(browser.json("PUT", path, value).asBoolean(), path);
+        assertTrue(browser.json("PUT", path, value, headers).asBoolean(), path);
+    }
+
+    /** Opens the review of the session the form gives, offered once the server has said the token may create it. */
+    private static void reviewSession() {
+        await().atMost(WAIT).pollInterval(Duration.ofMillis(500)).until(() -> {
+            if (browser.present("//button[normalize-space()='Review']")) browser.button("Review");
+            return browser.present("//div[contains(concat(' ', @class, ' '), ' ant-card ')]");
+        });
+    }
+
+    /** Waits until the open review, titled `title`, says `lines` and nothing else. */
+    private static void reviewSays(String title, String... lines) {
+        browser.reads("//section[@aria-label='" + title + "']//p", () -> List.of(lines));
+    }
+
+    /** The row of the session `id` in the Sessions table, as an XPath. */
+    private static String sessionRow(String id) {
+        return "//table[@aria-label='Sessions']/tbody/tr[td[1][normalize-space()='" + id + "']]";
+    }
+
+    /**
+     * Waits until the Sessions table lists what `server`, whose page is open, answers of every session, or of those bound
+     * to `node`, all but the time left, which runs.
+     */
+    private static void sessionsShown(String server, String node) {
+        browser.reads("//table[@aria-label='Sessions']/tbody/tr/td[position() != 7]", () -> {
+            JsonNode held = browser.readFrom(server, "/v1/internal/ui/locks").path("Held");
+            return cells(browser.readFrom(server, "/v1/internal/ui/sessions").path("Sessions"), session -> {
+                if (node != null && !node.equals(session.path("Node").asText())) return List.of();
+                String id = session.path("ID").asText();
+                String ttl = session.path("TTL").asText();
+                long keys = StreamSupport.stream(held.spliterator(), false)
+                        .filter(key -> id.equals(key.path("Session").asText())).count();
+                return List.of(id, session.path("Name").asText(), session.path("Node").asText(),
+                        session.path("Behavior").asText().equals("delete") ? "Delete its keys" : "Release its keys",
+                        ttl.isEmpty() ? "None" : ttl, lockDelay(session.path("LockDelay").asLong()),
+                        Long.toString(keys), session.path("CreateIndex").asText());
+            });
+        });
+    }
+
+    /** A lock delay of `nanos` as the interface shows it. */
+    private static String lockDelay(long nanos) {
+        return nanos == 0 ? "None" : BigDecimal.valueOf(nanos, 9).stripTrailingZeros().toPlainString() + " s";
+    }
+
+    /**
+     * Waits until the element `xpath` finds counts down to `end` by the browser's clock. The page reads that clock once a
+     * second and rounds down, so what it shows may be up to 2 s more than is left, and never less.
+     */
+    private static void timeLeftShown(String xpath, Supplier<JsonNode> end) {
+        await().atMost(WAIT).pollInterval(Duration.ofMillis(250)).untilAsserted(() -> {
+            String shown = String.join(" and ", browser.texts(xpath));
+            Instant now = Instant.ofEpochMilli(((Number) browser.page.executeScript("return Date.now();")).longValue());
+            Matcher left = TIME_LEFT.matcher(shown);
+            assertTrue(left.find(), xpath + " shows no time left: " + shown);
+            long minutes = left.group(1) == null ? 0 : Long.parseLong(left.group(1));
+            long ahead = minutes * 60 + Long.parseLong(left.group(2))
+                    - Duration.between(now, Instant.parse(end.get().asText())).toSeconds();
+            assertTrue(ahead >= 0 && ahead <= 2, xpath + " shows " + shown + ", " + ahead + " s more than is left");
+        });
+    }
+
+    /**
+     * Waits, for as long as `limit`, until the open page of the session `id` gives the renewal the leader, `server`,
+     * holds, and with it the deadline.
+     */
+    private static void renewalShown(String server, String id, Duration limit) {
+        browser.reads("//dd[@data-field='Last renewed']", limit,
+                () -> List.of(utc(sessionOn(server, id).path("RenewedAt"))));
+        String lapses = browser.text("//dd[@data-field='Lapses']");
+        String deadline = utc(sessionOn(server, id).path("ExpiresAt"));
+        assertTrue(lapses.startsWith(deadline + ", in "), lapses + " is not the deadline " + deadline);
+    }
+
+    /** Waits until the open page of the session `id` says that it has ended, and `why`. */
+    private static void endedShown(String id, String why) {
+        browser.shown("//*[normalize-space()='No session " + id + " exists: it has ended, or never existed.']");
+        browser.shown("//*[normalize-space()='" + why + "']");
+    }
+
+    /** Why a session ended, as the interface says the `reason` its event gives. */
+    private static String whyEnded(String reason) {
+        return switch (reason) {
+            case "destroyed" -> "It was destroyed.";
+            case "ttl" -> "Its TTL lapsed without a renewal.";
+            case "node" -> "Its node failed or left the catalog.";
+            default -> throw new AssertionError("no reason " + reason);
+        };
+    }
+
+    /** Creates `tenant` and `namespace` in it. */
+    private static void createScope(String tenant, String namespace) {
+        browser.json("PUT", "/v1/tenant", "{\"Name\":\"" + tenant + "\",\"Description\":\"\"}");
+        browser.json("PUT", "/v1/namespace", "{\"Name\":\"" + namespace + "\",\"Tenant\":\"" + tenant
+                + "\",\"Description\":\"\"}");
+    }
+
+    /** The scope of a held key as the interface shows it. */
+    private static String scopeOf(JsonNode held) {
+        return held.path("Tenant").asText() + "/" + held.path("Namespace").asText();
     }
 
     /** The page of a folder or a key, below the interface's own address. */
@@ -1214,12 +1607,22 @@ class DockerAdminUiBrowserTest {
                 failing == 0 ? "None failing" : failing + " failing");
     }
 
-    /** The rows of an events table for the default scope's events of `one`, a `service=` or `key=`, newest first. */
+    /** The rows of an events table for the default scope's events of `one`, a `service=` or `key=`, on server1. */
     private static List<String> eventRows(String one) {
+        return eventRows("server1", "tenant=default&namespace=default&" + one);
+    }
+
+    /** The rows of an events table for the events `query` asks of `server`. */
+    private static List<String> eventRows(String server, String query) {
+        return cells(eventsOf(server, query), DockerAdminUiBrowserTest::eventCells);
+    }
+
+    /** The events `query` asks for in the journal of `server`, newest first: each server keeps its own. */
+    private static List<JsonNode> eventsOf(String server, String query) {
         List<JsonNode> newestFirst = new ArrayList<>();
-        browser.json("GET", "/v1/operator/events?limit=1000&tenant=default&namespace=default&" + one, null)
-                .path("events").forEach(event -> newestFirst.add(0, event));
-        return cells(newestFirst, DockerAdminUiBrowserTest::eventCells);
+        browser.readFrom(server, "/v1/operator/events?limit=1000&" + query).path("events")
+                .forEach(event -> newestFirst.add(0, event));
+        return newestFirst;
     }
 
     /** An event's row in an events table. */
@@ -1235,7 +1638,7 @@ class DockerAdminUiBrowserTest {
         return List.of(utc(event.path("observedAt")), severity, event.path("category").asText(),
                 event.path("type").asText(), event.path("node").asText(), event.path("term").asText(),
                 event.path("committedIndex").asText("—"),
-                event.path("tenant").asText() + " / " + event.path("namespace").asText("—"),
+                event.has("tenant") ? event.path("tenant").asText() + " / " + event.path("namespace").asText("—") : "—",
                 details.isEmpty() ? "—" : String.join(", ", details));
     }
 
@@ -1314,6 +1717,19 @@ class DockerAdminUiBrowserTest {
                 .map(entry -> entry.path("service").path("serviceId").asText()).toList();
     }
 
+    /** The session `id` as `server` answers it: with its renewal and its deadline when `server` leads. */
+    private static JsonNode sessionOn(String server, String id) {
+        for (JsonNode session : browser.readFrom(server, "/v1/internal/ui/sessions").path("Sessions")) {
+            if (id.equals(session.path("ID").asText())) return session;
+        }
+        throw new AssertionError("no session " + id + " on " + server);
+    }
+
+    /** The session named `name`, or a missing node. */
+    private static JsonNode sessionNamed(String name) {
+        return namedIn(browser.json("GET", "/v1/internal/ui/sessions", null).path("Sessions"), name);
+    }
+
     private static List<String> sessionIds() {
         return StreamSupport.stream(browser.json("GET", "/v1/internal/ui/sessions", null).path("Sessions")
                 .spliterator(), false).map(session -> session.path("ID").asText()).toList();
@@ -1338,7 +1754,7 @@ class DockerAdminUiBrowserTest {
         return session.isMissingNode() || session.isNull() ? null : session.asText();
     }
 
-    /** The entry named `name` in a list of tenants or namespaces, or a missing node. */
+    /** The entry named `name` in a list of tenants, namespaces or sessions, or a missing node. */
     private static JsonNode namedIn(JsonNode list, String name) {
         for (JsonNode item : list) {
             if (name.equals(item.path("Name").asText())) return item;
