@@ -62,6 +62,18 @@ class DockerLogCaptureTest {
     }
 
     @Test
+    void aSocatTransferErrorFailsTheAuditEvenAfterTheBrowserClosesItsSocket() {
+        String eof = "2026/12/24 14:07:51 socat[11] N socket 1 (fd 6) is at EOF\n";
+        String broken = "2026/12/24 14:07:51 socat[11] E write(6, 0x7fadaeb24000, 522): Broken pipe";
+        String fatal = "2026/12/24 14:07:52 socat[12] F terminating";
+        String output = eof + broken + "\n2026/12/24 14:07:51 socat[11] N exit(1)\n" + fatal + "\n";
+        DockerLogCaptureHelper.Audit audit = DockerLogCaptureHelper.audit(output, Set.of(), "DockerClass");
+        assertEquals(java.util.List.of("undeclared native container ERROR: " + broken,
+                "undeclared native container ERROR: " + fatal), audit.problems());
+        assertEquals(output, audit.archivedOutput());
+    }
+
+    @Test
     void declaredTempoStartupErrorIsFlaggedAndPreservedAfterMatchingRecovery() {
         DockerLogCaptureHelper.Audit audit = DockerLogCaptureHelper.audit(TEMPO_WAL_ERROR + TEMPO_WAL_RECOVERED,
                 Set.of(IntentionalErrorFixture.TEMPO_METRICS_WAL_STARTUP), "DockerClass");

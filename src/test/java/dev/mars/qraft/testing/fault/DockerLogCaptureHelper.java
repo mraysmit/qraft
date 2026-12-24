@@ -51,8 +51,10 @@ public final class DockerLogCaptureHelper {
                     + "(?<level>TRACE|DEBUG|INFO|WARN|ERROR)\\s+"
                     + "(?<logger>\\S+?)(?: \\[[^]]*])*(?: \\[[^]]*])? - (?<message>.*)$");
     private static final Pattern ERROR_TOKEN = Pattern.compile("(?:^|[|\\s-])ERROR(?:[|:\\s-]|$)");
+    // socat labels its transfer errors and fatal events with one letter, even if the listener stays up.
     private static final Pattern NATIVE_ERROR = Pattern.compile(
-            "\\blevel=(?:error|fatal)\\b|\\t(?:error|fatal)\\t", Pattern.CASE_INSENSITIVE);
+            "\\blevel=(?:error|fatal)\\b|\\t(?:error|fatal)\\t|\\bsocat\\[\\d+]\\s+[EF]\\s",
+            Pattern.CASE_INSENSITIVE);
     /**
      * An error carried in a logfmt field below error level, as Grafana logs a retried transaction at INFO with
      * {@code error="database is locked"}; Loki's {@code err=null} reports none.

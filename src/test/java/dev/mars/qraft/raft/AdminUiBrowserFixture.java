@@ -186,7 +186,10 @@ final class AdminUiBrowserFixture implements AutoCloseable {
             GenericContainer<?> forward = new GenericContainer<>(DockerImageName.parse("alpine/socat:1.7.4.3-r0"))
                     .withNetworkMode("container:" + browser.getContainerId())
                     .withCreateContainerCmdModifier(command -> command.withEntrypoint("socat"))
-                    .withCommand("-d", "-d", "TCP4-LISTEN:18080,bind=127.0.0.1,reuseaddr,fork", "TCP4:server1:8080")
+                    // Chromium closes a cancelled connection completely. Do not wait for more data to send
+                    // back after EOF on its socket (build 107, browser-loopback.log).
+                    .withCommand("-d", "-d", "-t0", "TCP4-LISTEN:18080,bind=127.0.0.1,reuseaddr,fork",
+                            "TCP4:server1:8080")
                     .waitingFor(Wait.forLogMessage(".*listening on .*127[.]0[.]0[.]1:18080.*\\n", 1));
             forward.start();
             loopback = forward;

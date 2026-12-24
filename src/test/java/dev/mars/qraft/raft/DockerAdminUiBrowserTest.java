@@ -1717,9 +1717,14 @@ class DockerAdminUiBrowserTest {
                 List<JsonNode> writes = eventsOf("server1", query + "&category=domain&key=" + key);
                 assertEquals(2, writes.size());
 
-                browser.signIn(browser.loopbackUi(), MANAGEMENT);
+                // All events under test are already in the journal. Start on a one-shot read and pause before
+                // opening Events, so neither changing category nor cleanup abandons a live stream on loopback.
+                browser.signIn(browser.loopbackUi() + "configuration", MANAGEMENT);
+                browser.shown("//span[starts-with(., 'Read by server1 from ')]");
+                browser.button("Pause live updates");
+                browser.shown("//span[.='Live updates paused']");
                 openPage("Events");
-                browser.shown("//span[starts-with(., 'Following from cursor ')]");
+                browser.shown("//span[starts-with(., 'Paused at cursor ')]");
                 eventFilter("Event tenant", " " + tenant + " ");
                 browser.reads(ROWS, () -> eventRows("server1", tenantQuery));
                 eventFilter("Event namespace", namespace);
@@ -1811,22 +1816,24 @@ class DockerAdminUiBrowserTest {
         });
     }
 
-    /** Follow the create's event and the edit's file record. Each must carry that write's own response header. */
+    /** A forwarded create reports its index. Follow its audit event and the subsequent edit's file record. */
     @Test
     void aCommittedKeyLinksToItsOwnAuditEventAndRecord() throws Exception {
         browser.journey("outcome-audit", () -> {
             String tenant = name();
             String namespace = name();
             String key = name();
-            String ui = browser.ui("server2");
+            // A follower returns the leader's applied index. A direct write need not report one.
+            String follower = browser.leader().equals("server1") ? "server3" : "server1";
+            String ui = browser.ui(follower);
             String scope = "tenant=" + tenant + "&namespace=" + namespace;
             String[] headers = {"X-Qraft-Tenant", tenant, "X-Qraft-Namespace", namespace};
             createScope(tenant, namespace);
             try {
-                // Give the folder a real entry and wait for the file-writing server to have applied it.
+                // Give the folder a real entry and wait for the chosen follower to have applied it.
                 String other = name();
                 browser.put(other, "another key", headers);
-                await().atMost(WAIT).until(() -> status(browser.getFrom("server2", MANAGEMENT,
+                await().atMost(WAIT).until(() -> status(browser.getFrom(follower, MANAGEMENT,
                         "/v1/kv/" + other, headers)) == 200);
                 browser.signIn(ui, MANAGEMENT);
                 browser.page.get(ui + "kv?" + scope);
@@ -1834,14 +1841,26 @@ class DockerAdminUiBrowserTest {
                 browser.type("input[aria-label='Name']", key);
                 browser.type("textarea[aria-label='New value']", "first");
                 String create = commitKeyAndReadRequest(key, "Create");
-                await().atMost(WAIT).until(() -> "first".equals(browser.raw(key, headers)));
+                String index = (String) browser.page.executeScript("return window.writeIndex");
+                assertTrue(index != null && Long.parseLong(index) > 0, "the forwarded create's X-Qraft-Index");
+                browser.reads("//section[@aria-label='Outcome']//*[contains(concat(' ', @class, ' '), ' ant-alert-message ')]",
+                        () -> List.of("Committed and applied at index " + index + "."));
+                JsonNode created = browser.readFrom(follower, "/v1/kv/" + key, headers).get(0);
+                assertTrue(created.required("ModifyIndex").asLong() <= Long.parseLong(index));
                 followLink("Audit events of this request", "Events");
                 assertEquals(ui + "events?" + scope + "&category=audit&correlation=" + create,
                         browser.page.getCurrentUrl());
                 assertEquals(create, held("input[aria-label='Correlation ID']"));
-                correlatedEventShown("server2", scope, create);
+                correlatedEventShown(follower, scope, create);
 
-                browser.page.get(ui + "kv?" + scope + "&path=" + key);
+                // Only server2 has an audit file. Wait for it to see the forwarded create before opening the edit.
+                await().atMost(WAIT).until(() -> {
+                    HttpResponse<String> read = browser.getFrom("server2", MANAGEMENT, "/v1/kv/" + key + "?raw", headers);
+                    return status(read) == 200 && "first".equals(read.body());
+                });
+                String fileUi = browser.ui("server2");
+                browser.signIn(fileUi, MANAGEMENT);
+                browser.page.get(fileUi + "kv?" + scope + "&path=" + key);
                 browser.button("Edit");
                 browser.replace("textarea[aria-label='New value']", "second");
                 String edit = commitKeyAndReadRequest(key, "Save");
@@ -1876,6 +1895,7 @@ class DockerAdminUiBrowserTest {
                     if (this.ok && url.pathname === path && url.searchParams.has('cas')) {
                         Response.prototype.text = text;
                         window.writeRequest = this.headers.get('X-Request-Id');
+                        window.writeIndex = this.headers.get('X-Qraft-Index');
                     }
                     return text.call(this);
                 };
@@ -2023,7 +2043,7 @@ class DockerAdminUiBrowserTest {
     /** Create both kinds of identity, use the secret and links, change the policy and revoke the token itself. */
     @Test
     void aTokensIdentitiesExpiryPoliciesAndRevocationAgreeWithTheServer() throws Exception {
-        String ui = browser.loopbackUi();
+        String ui = browser.ui();
         List<Pattern> deleted = new ArrayList<>();
         browser.journey("token-identities", deleted, () -> {
             String tenant = name();
@@ -2037,8 +2057,8 @@ class DockerAdminUiBrowserTest {
             JsonNode permanent = tokenWith(policy, "{\"operator\":\"read\"}");
             String policyId = permanent.required("policies").get(0).required("id").asText();
             try {
-                browser.signIn(ui, MANAGEMENT);
-                browser.page.get(ui + "access/tokens");
+                // Only Copy needs the secure context. Leave the live service and node pages on the direct route.
+                browser.signIn(browser.loopbackUi() + "access/tokens", MANAGEMENT);
                 browser.button("Create token");
                 browser.type("input[aria-label='Description']", description);
                 browser.click("//input[@aria-label='Policy " + policy + "']");

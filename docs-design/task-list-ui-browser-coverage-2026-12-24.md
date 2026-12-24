@@ -6,7 +6,8 @@ finding that most of the interface's menu items were never used by a browser tes
 **Last updated:** 2026-12-24. Steps 1 to 5 passed on builds 100 and 101. Build 102 reproduced the session renewal
 defect in step 6. All four new journeys passed on build 103 after the fix in section 8. Step 7 passed on build
 105. Build 106 passed six of seven new journeys in steps 8 and 9. The Events download failed the console
-check. Its fixture change and steps 10 to 13 await Jenkins. The inventory counts only verified coverage.
+check. All tests passed on build 107, but an unflagged error in the loopback relay blocks acceptance.
+Steps 8 to 13 await a clean run. The inventory counts only verified coverage.
 **Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
 **Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
 
@@ -125,7 +126,7 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 27 | The action button, committed outcome with its index | Checked | each change journey |
+| 27 | The action button, committed outcome with its index | Committed outcome checked, exact index awaiting verification | `outcome-audit` |
 | 28 | Cancel on a review | Checked | `server-removal` |
 | 29 | Close on an outcome | Used | `tokens-and-policies` |
 | 30 | "Audit events of this request" link | None | |
@@ -310,6 +311,7 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 | After step 5 | 77 | 3 (items 15, 16, 51) | 11 | 59 |
 | After step 6 | 87 | 3 (items 15, 16, 51) | 8 | 52 |
 | After step 7 | 93 | 3 (items 15, 16, 51) | 8 | 46 |
+| After reviewing item 27 | 92 | 4 (items 15, 16, 27, 51) | 8 | 46 |
 
 ## 6. What is not a browser item
 
@@ -337,21 +339,22 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
    (items 90 to 95). Verified on build 105.
 8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API, a server's match index,
    lag and last contact with them (item 51); their links; the Events filters and export; the Configuration filters
-   (items 96 to 107). Three passed on build 106. The Events download awaits verification on loopback.
+   (items 96 to 107). All four passed on 107. Its loopback relay reported an error.
 9. [ ] **Govern.** The tenants and namespaces tables and links, the scope pages' tables and events, the name rule,
    and the Audit page's filters, records and paging (items 108 to 121). Decision 4 settled. Three journeys
-   passed on build 106. Awaiting a clean build with step 8.
+   passed on builds 106 and 107. Awaiting a clean build with step 8.
 10. [ ] **Access.** The status page against `/v1/internal/ui/acl/status`, the Access links, identities, Copy, the token filters,
     the token and policy pages' fields and links, the Delete button, a policy's linked tokens, the refusals of
-    section 5.2, and the Explain page (items 122 to 144, 33). Five tests and one further failover journey written,
-    awaiting Jenkins.
+    section 5.2, and the Explain page (items 122 to 144, 33). Five tests and one further failover journey
+    passed on 107. Awaiting a clean audit.
 11. [ ] **Every page.** The consistency selector, Resume, the token details and Change token, Read again once a
     refusal is lifted, No such view, the strip against `/raft/status` and the members read, the empty secret, the
     banners, a restricted token's strip and scope text, the audit links of an outcome (items 1 to 31).
-    Written, awaiting Jenkins. The banner on a server without access control belongs to step 13.
-12. [ ] **Unknown outcome,** after decision 5 (item 34). Two journeys written, awaiting Jenkins.
+    The journeys passed on 107. The exact index check for item 27 awaits Jenkins. Step 13 covers the
+    banner on a server without access control.
+12. [ ] **Unknown outcome,** after decision 5 (item 34). Both passed on 107, awaiting a clean audit.
 13. [ ] **Without access control** (`DockerAdminUiOpenBrowserTest`, decision 3, items 14 and 146 to 150).
-    Written, awaiting Jenkins.
+    Passed on 107, awaiting a clean audit.
 14. [ ] Each new journey shown able to fail on a break of its own, all in one run; reverted.
 15. [ ] The browser classes run on Jenkins once the owner has pushed, the logs audited; the inventory's statuses
     updated; `docs/TESTING.md` and the handover updated.
@@ -517,7 +520,7 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   The audit of 958 files traced all unflagged errors and stack traces to this one failure. Decision 6 changes
   how Chromium reaches the page. The download and console assertions still apply. The count stays at 93
   pending a clean run.
-- **Step 10, Access (2026-12-24), awaiting Jenkins.** Five journeys in `DockerAdminUiBrowserTest` and one
+- **Step 10, Access (2026-12-24), run on build 107.** Five journeys in `DockerAdminUiBrowserTest` and one
   more in the existing failover test. The [Access design](../docs/archive/task-list-admin-ui-access-mutations-2026-11-15.md)
   compares Consul's identities and policy rules. HashiCorp's Raft library has no ACL pages. Its quorum rule
   determines when the last journey can commit.
@@ -536,7 +539,7 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
     reviewed policy is refused after the reviewing token loses its write grant.
   - `retry-change` (33) checks that the refused policy is absent before and after the partition heals.
     After Submit again, each voter must hold one policy with the requested rule.
-- **Step 11, shared controls (2026-12-24), awaiting Jenkins.** The [consistency decisions](../docs/archive/task-list-consistency-2026-11-08.md)
+- **Step 11, shared controls (2026-12-24), run on build 107.** The [consistency decisions](../docs/archive/task-list-consistency-2026-11-08.md)
   compare Consul's defaults with Qraft's. The leader confirms a consistent read with a quorum, as in
   HashiCorp Raft's `VerifyLeader`. Qraft answers default and stale reads locally.
   - `every-view` (1, 13, 25) clicks all 16 links, checks their addresses, headings and management banner,
@@ -552,11 +555,27 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
     checks they clear. `removed-status` and `fenced-status` (16) cover the other two alerts under decision 8.
   - `outcome-audit` (30, 31) follows both links on server2. The event for a key create and the audit record
     for an edit must match the request IDs read independently from the response headers.
-- **Step 12, unknown outcomes (2026-12-24), awaiting Jenkins.** `unknown-key` (34) reads the committed key
+- **Step 12, unknown outcomes (2026-12-24), run on build 107.** `unknown-key` (34) reads the committed key
   before submitting again. The second conditional create must conflict and leave the first index and value
   intact. `unknown-token` finds the one created token by description and opens it by accessor ID. There is
   no second submission and no secret on the page.
-- **Step 13, without access control (2026-12-24), awaiting Jenkins.** `open-cluster` (14, 146 to 150) uses
+- **Step 13, without access control (2026-12-24), run on build 107.** `open-cluster` (14, 146 to 150) uses
   the development cluster with its real client. It checks the Access messages, client version and checks,
   and the warnings when disabling the client's service. It cancels that change. It cancels a server removal,
   checks the operator token field is empty when reopened, submits the removal and verifies the two voters.
+- **[Build 107](http://192.168.137.32:8080/job/Qraft/107/) on `16eeb41`, 2026-12-24.** All 2,156 default,
+  480 frontend, 38 end-to-end and 96 Docker and slow tests passed, including 42 main browser tests, the
+  open and failover clusters and the fenced follower. The coverage gates passed. The audit of 968 files
+  found one unflagged error at line 48 of `DockerAdminUiBrowserTest/browser-loopback.log`. At 14:07:51 UTC,
+  during Events teardown, socat child 11 read EOF on the browser socket (fd 6), tried to write 522 bytes
+  to it and exited with status 1 after a broken pipe. Its native `E` level escaped the Docker log audit.
+  - The relay now uses [socat's `-t0` option](https://manpages.debian.org/bookworm/socat/socat.1.en.html)
+    to end the transfer at EOF. The export test pauses before opening Events, so changing category and leaving
+    the page no longer cancel live streams through the relay. `arriving-service` checks live Events directly.
+    The clipboard test uses loopback only through sign-in with the copied secret.
+  - The Docker log audit now treats socat's `E` and `F` as errors. Its regression test includes the failed
+    write from this run. The changes await Jenkins.
+  - **Item 27 corrected.** The earlier browser assertion checked the start of the outcome message. The
+    exact index was checked in Vitest alone. `outcome-audit` now creates through a follower to obtain
+    `X-Qraft-Index`, compares the complete message with that header and checks the key's modification
+    index against it. The audit event comes from that follower and the edit's file record from server2.

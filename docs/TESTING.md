@@ -215,20 +215,24 @@ Five journeys start a watch, change the target through the API and check the del
 `watch-sessions` follows creation and destruction, and `watch-events` compares the stream with the serving
 server's own journal. These journeys also check missing names and saved watch addresses.
 
-For each committed change the journeys check both the page's outcome and the API's state. They check 93 of the
+For each committed change the journeys check both the page's outcome and the API's state. They check 92 of the
 150 menu items, tabs, filters, controls and changes in the
-[browser coverage inventory](../docs-design/task-list-ui-browser-coverage-2026-12-24.md). Three more are partly
-checked, eight have only been opened or used, and 46 remain unchecked.
+[browser coverage inventory](../docs-design/task-list-ui-browser-coverage-2026-12-24.md). Four more are partly
+checked, eight have only been opened or used, and 46 remain unchecked. The count corrects item 27. The
+exact index in the committed outcome still needs a verified comparison with the response header.
 
 Build 106 passed six of the seven new Operate and Govern journeys. The ACL test cluster keeps an audit file
 on server2 only, so the Audit journeys check both the journal on server1 and file paging on server2. Chromium
-reported the Events download over plain HTTP as insecure. The fixture change and five new Access tests await
-a clean run. The Events export starts a real JSON download and Copy uses the real clipboard. In headed mode
+reported the Events download over plain HTTP as insecure. All browser tests passed on build 107, but the
+log audit found a broken pipe in the loopback relay. Steps 8 to 13 await a clean run.
+The Events export starts a real JSON download and Copy uses the real clipboard. In headed mode
 these use the workstation's download directory and clipboard.
 
 For those two journeys, `AdminUiBrowserFixture` reaches server1 over loopback. In Docker a socat container
 shares the browser's network namespace, listens on `127.0.0.1:18080` and forwards to `server1:8080`. Its log
-is archived as `browser-loopback`. Headed Chrome already reaches server1 over loopback.
+is archived as `browser-loopback`. The relay ends a transfer at EOF. The export test opens Events with
+updates paused and the clipboard test returns to the direct route after sign-in with the copied secret.
+Headed Chrome already reaches server1 over loopback.
 
 The pending journeys also check navigation, the token menu, read consistency, paused and resumed reads,
 the status strip and both audit links. To lose an answer, the browser cancels one successful response body
@@ -433,6 +437,7 @@ No audit checker is committed. Whoever accepts a run reads its logs to these rul
   helper-JVM folders, every archive under `logs/docker/`, and the Surefire reports. For a Jenkins build, download its
   artifacts first ([JENKINS.md](JENKINS.md)).
 - **What counts:** every line holding the word `error` or `fatal`, in any case, and every stack trace, at any level.
+  Include native severity codes, in particular `socat[pid] E` and `socat[pid] F` in the loopback log.
   Each must carry a flag, or sit under an event whose header carries one.
 - **Known lines under a flagged header:** the second line of gRPC's two-line exception message, `Channel Pipeline:
   ...`; and the `InjectedFaultFixture` line of an injected failure, whose flag is on the line before.
