@@ -4,7 +4,8 @@
 **Status:** In progress. At the owner's word of 2026-12-14, "yes proceed", to the inventory proposed after their
 finding that most of the interface's menu items were never used by a browser test.
 **Last updated:** 2026-12-24. Steps 1 to 5 passed on builds 100 and 101. Build 102 reproduced the session renewal
-defect in step 6. All four new journeys passed on build 103 after the fix in section 8.
+defect in step 6. All four new journeys passed on build 103 after the fix in section 8. Step 7 has five new
+Watches journeys awaiting their first Jenkins run. The inventory counts only verified coverage.
 **Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
 **Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
 
@@ -318,7 +319,7 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
 6. [x] **Sessions and locks.** Lock delay and behaviour, the node filter, the links, a session's fields and held keys,
    renewals from the page and a client, why the session ended, and the Locks page's three tables (items 76 to 89).
 7. [ ] **Watches.** Each of the five targets started, a change made through the API, and its delivery logged
-   (items 90 to 95).
+   (items 90 to 95). Written in `DockerAdminUiBrowserTest`. Awaiting verification.
 8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API, a server's match index,
    lag and last contact with them (item 51); their links; the Events filters and export; the Configuration filters
    (items 96 to 107).
@@ -442,3 +443,23 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   times and deadlines matched the leader within the limits that failed on build 102. The audit of 960 files
   was clean. Step 6 brings the checked count to 87. Step 14 still needs deliberate faults for the other three
   new journeys.
+- **[Build 104](http://192.168.137.32:8080/job/Qraft/104/) on `17edcdb`, 2026-12-24.** The documentation update
+  after step 6 passed all coverage gates and the same test counts as build 103, with no failures, errors or skips.
+  The audit of 962 files found no unflagged error or stack trace. The build predates the five Watches tests.
+- **Step 7, Watches (2026-12-24), awaiting Jenkins.** Five independent journeys enter through the Watches link.
+  Each starts its target on the page and checks the address, form, start row and log order. The four indexed
+  watches compare deliveries with the response body and `X-Qraft-Index` from the server serving the page. The
+  event stream uses that server's own journal. The distinction follows the
+  [Watches design](../docs/archive/task-list-admin-ui-sessions-locks-watches-2026-11-17.md), decision 10.
+  Consul also uses blocking queries for watches. HashiCorp's Raft library has no tab or watch log to test.
+  - `watch-key` (90, 95) rejects a missing key name and reloads the saved address. A sibling write separates the
+    store index from the watched key's modification index. A subsequent write changes the byte length. The log
+    must keep the value private.
+  - `watch-prefix` (91, 95) checks the addition of a nested key and removal of a direct child, waiting for each
+    delivery before making the next change.
+  - `watch-service` (92, 95) rejects a blank service name, trims a supplied name and checks the health counts
+    after a critical observation and the registration of a second instance.
+  - `watch-sessions` (93, 95) checks the count and IDs on creation and destruction. An unrelated commit can
+    advance the applied index. Each change must cover its journal entry and stay within a subsequent API read.
+  - `watch-events` (94, 95) checks the initial count between two journal reads because each read is itself
+    audited. It checks that a key write and deletion appear once each, newest first, with their committed indexes.

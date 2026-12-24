@@ -38,6 +38,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -86,7 +87,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-12
- * @version 2.4
+ * @version 2.5
  */
 @Tag("docker")
 @Timeout(value = 15, unit = TimeUnit.MINUTES)
@@ -99,6 +100,10 @@ class DockerAdminUiBrowserTest {
             List.of("CRITICAL", "WARNING", "MAINTENANCE", "UNKNOWN", "PASSING");
     /** The panel that explains what a token may do, on any page but a token's own, as a CSS selector's start. */
     private static final String EXPLAIN = "section[aria-label='Explain a decision'] ";
+    private static final String WATCH_ROWS = "//table[@aria-label='Watch log']/tbody/tr";
+    private static final String WATCH_TARGET = "select[aria-label='Watch']";
+    private static final String WATCH_NAME = "input[aria-label='Watched name']";
+    private static final String WATCH_SCOPE = " in the default tenant and namespace, at default consistency.";
     private static final DateTimeFormatter UTC =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
     /** A time left as the interface counts it down, `9 s` or `1 min 5 s`, alone or after the time it runs out. */
@@ -1194,6 +1199,160 @@ class DockerAdminUiBrowserTest {
         });
     }
 
+    /** A key watch survives reloading its address and reports byte lengths and indexes without exposing either value. */
+    @Test
+    void aKeyWatchFollowsTheKeyAtItsSavedAddress() throws Exception {
+        String folder = name() + "/";
+        String key = folder + "config.json";
+        try {
+            browser.journey("watch-key", () -> {
+                browser.put(key, "x");
+                // The index of the store now differs from the key's own modification index.
+                browser.put(folder + "other", "another key");
+                openWatches();
+                browser.button("Start watching");
+                watchRefused("Name the key to watch.");
+                String start = "Watching the key " + key + WATCH_SCOPE;
+                startWatch("key", key, start);
+                watchedKey(key, "x");
+
+                browser.page.navigate().refresh();
+                watchStarted("key", key, start);
+                watchedKey(key, "x");
+                browser.put(key, "grüße");
+                watchedKey(key, "grüße");
+                checkIndexedLog(2);
+                assertFalse(browser.text("//table[@aria-label='Watch log']").contains("grüße"));
+            });
+        } finally {
+            clearWatchedFolder(folder);
+        }
+    }
+
+    /** A prefix includes descendants below the first folder. Each change must arrive before the next is made. */
+    @Test
+    void aPrefixWatchNamesTheKeysAddedAndRemoved() throws Exception {
+        String prefix = name() + "/";
+        String first = prefix + "a";
+        String nested = prefix + "sub/b";
+        String path = "/v1/kv/" + prefix + "?keys";
+        try {
+            browser.journey("watch-prefix", () -> {
+                browser.put(first, "first");
+                openWatches();
+                startWatch("prefix", prefix, "Watching the keys under " + prefix + WATCH_SCOPE);
+                indexedDelivery(path, keys -> {
+                    assertEquals(List.of(first), cells(keys, key -> List.of(key.asText())));
+                    return "1 key under " + prefix + ".";
+                });
+                browser.put(nested, "nested");
+                indexedDelivery(path, keys -> {
+                    assertEquals(List.of(first, nested), cells(keys, key -> List.of(key.asText())));
+                    return "2 keys under " + prefix + "; added " + nested + ".";
+                });
+                assertTrue(browser.json("DELETE", "/v1/kv/" + first, null).asBoolean());
+                indexedDelivery(path, keys -> {
+                    assertEquals(List.of(nested), cells(keys, key -> List.of(key.asText())));
+                    return "1 key under " + prefix + "; removed " + first + ".";
+                });
+                checkIndexedLog(3);
+            });
+        } finally {
+            clearWatchedFolder(prefix);
+        }
+    }
+
+    /** A service watch rejects a blank name and reports a check's first observation and a second instance. */
+    @Test
+    void aServiceWatchShowsTheHealthOfItsInstances() throws Exception {
+        String service = name();
+        String path = "/v1/health/service/" + service;
+        browser.journey("watch-service", () -> {
+            registerInstance(service, service + "-a", "eu-west", 8081, true);
+            try {
+                openWatches();
+                browser.choose(WATCH_TARGET, "service");
+                browser.type(WATCH_NAME, "   ");
+                browser.button("Start watching");
+                watchRefused("Name the service to watch.");
+                startWatch("service", "  " + service + "  ", "Watching the service " + service + WATCH_SCOPE);
+                indexedDelivery(path, entries -> {
+                    assertEquals(List.of("UNKNOWN"), watchedHealth(entries));
+                    return "1 instance: 1 unknown.";
+                });
+                observe(service, "CRITICAL");
+                indexedDelivery(path, entries -> {
+                    assertEquals(List.of("CRITICAL"), watchedHealth(entries));
+                    return "1 instance: 1 critical.";
+                });
+                registerInstance(service, service + "-b", "us-east", 8082, true);
+                try {
+                    indexedDelivery(path, entries -> {
+                        assertEquals(List.of("CRITICAL", "UNKNOWN"), watchedHealth(entries));
+                        return "2 instances: 1 critical, 1 unknown.";
+                    });
+                    checkIndexedLog(3);
+                } finally {
+                    deregister(service + "-b");
+                }
+            } finally {
+                deregister(service + "-a");
+            }
+        });
+    }
+
+    /** The sessions watch counts the whole list but names only the session created and then destroyed. */
+    @Test
+    void aSessionsWatchShowsTheSessionThatCameAndWent() throws Exception {
+        String service = name();
+        browser.journey("watch-sessions", () -> {
+            browser.register(service);
+            try {
+                openWatches();
+                startWatch("sessions", "", "Watching the sessions, which belong to no scope, at default consistency.");
+                indexedDelivery("/v1/internal/ui/sessions", answer -> sessionCount(answer) + ".");
+                String id = sessionWithLockDelay("0s");
+                try {
+                    watchedSessionChange(id, true);
+                } finally {
+                    assertTrue(browser.json("PUT", "/v1/session/destroy/" + id, null).asBoolean());
+                }
+                watchedSessionChange(id, false);
+                checkIndexedLog(3);
+            } finally {
+                deregister(service + "-1");
+            }
+        });
+    }
+
+    /** The event stream follows the initial journal read with one delivery per commit, newest first. */
+    @Test
+    void anEventWatchDeliversEachKeyEventOnceInOrder() throws Exception {
+        String key = name();
+        browser.journey("watch-events", () -> {
+            openWatches();
+            int before = journalSize();
+            startWatch("events", "", "Watching the answering server's event journal; the consistency chosen does not "
+                    + "apply to it.");
+            String initial = browser.text(WATCH_ROWS + "[td[2]='Delivered' and td[3]='—' and "
+                    + "starts-with(td[4], 'Read the journal: ')]/td[4]");
+            // Even asking for the journal produces an audit event. Bound the page's count by reads on either side.
+            int after = journalSize();
+            Matcher count = Pattern.compile("Read the journal: (\\d+) events?\\.").matcher(initial);
+            assertTrue(count.matches(), initial);
+            int read = Integer.parseInt(count.group(1));
+            assertTrue(before <= read && read <= after, initial + " expected between " + before + " and " + after);
+            browser.put(key, "event value");
+            try {
+                watchedEvents(key, List.of("key.set"));
+            } finally {
+                assertTrue(browser.json("DELETE", "/v1/kv/" + key, null).asBoolean());
+            }
+            watchedEvents(key, List.of("key.deleted", "key.set"));
+            checkWatchLog(3);
+        });
+    }
+
     /**
      * A tenant created through the Govern pages and its description changed, a namespace created in it and its
      * description changed, the namespace deleted, and the tenant deleted; each as the server then holds it.
@@ -1289,6 +1448,172 @@ class DockerAdminUiBrowserTest {
             assertNull(browser.raw(key));
             browser.api("DELETE", "/v1/tenant/" + tenant, null);
         });
+    }
+
+    /** Enters Watches by the primary link with no target in the address and no watch running. */
+    private static void openWatches() {
+        browser.signIn(browser.ui(), MANAGEMENT);
+        browser.click("//nav[@aria-label='Primary']//a[normalize-space()='Watches']");
+        browser.shown("//h2[normalize-space()='Watches']");
+        browser.shown("//*[normalize-space()='Choose what to watch, and start the watch.']");
+        assertEquals(browser.ui() + "watches", browser.page.getCurrentUrl());
+        assertFalse(browser.present("//table[@aria-label='Watch log']"));
+    }
+
+    private static void watchRefused(String reason) {
+        problemsShown(reason);
+        assertEquals(browser.ui() + "watches", browser.page.getCurrentUrl());
+        assertFalse(browser.present("//table[@aria-label='Watch log']"));
+    }
+
+    /** Starts a watch through its form. Only service names have surrounding whitespace trimmed. */
+    private static void startWatch(String target, String name, String start) {
+        browser.choose(WATCH_TARGET, target);
+        if (!name.isEmpty()) browser.replace(WATCH_NAME, name);
+        browser.button("Start watching");
+        watchStarted(target, target.equals("service") ? name.trim() : name, start);
+    }
+
+    /** The address, the form it restores and the first row of the log must all describe the same watch. */
+    private static void watchStarted(String target, String name, String start) {
+        browser.reads(WATCH_ROWS + "[td[2]='Started']/td[position()>1]", () -> List.of("Started", "—", start));
+        String query = "?target=" + target
+                + (name.isEmpty() ? "" : "&name=" + URLEncoder.encode(name, StandardCharsets.UTF_8));
+        assertEquals(browser.ui() + "watches" + query, browser.page.getCurrentUrl());
+        assertEquals(target, held(WATCH_TARGET));
+        if (name.isEmpty()) assertFalse(browser.present("//input[@aria-label='Watched name']"));
+        else assertEquals(name, held(WATCH_NAME));
+        problemsShown();
+    }
+
+    /**
+     * Waits for the page's latest delivery to agree with a separate read on the same server. The header and body
+     * come from one answer: the key/value index for a key or prefix, the applied index for health or sessions.
+     */
+    private static void indexedDelivery(String path, Function<JsonNode, String> describe) {
+        await().atMost(WAIT).pollInterval(Duration.ofMillis(250)).untilAsserted(() -> {
+            HttpResponse<String> answer = watchRead(path);
+            String index = answer.headers().firstValue("X-Qraft-Index").orElseThrow();
+            String detail = describe.apply(JSON.readTree(answer.body()));
+            assertEquals(List.of("Delivered", index, detail), browser.texts(WATCH_ROWS + "[1]/td[position()>1]"), path);
+        });
+    }
+
+    /** The browser uses server1. A fallback answer from another replica cannot establish its applied index. */
+    private static HttpResponse<String> watchRead(String path) {
+        HttpResponse<String> answer = browser.api("GET", path, null);
+        assertEquals(200, status(answer), path);
+        assertEquals("server1", answer.headers().firstValue("X-Qraft-Answered-By").orElseThrow(), path);
+        return answer;
+    }
+
+    /** After the journey captures any failure, stop watching before deletion would produce a 404 on the page. */
+    private static void clearWatchedFolder(String prefix) {
+        browser.page.get("about:blank");
+        assertTrue(browser.json("DELETE", "/v1/kv/" + prefix + "?recurse", null).asBoolean());
+    }
+
+    /** Compares the stored bytes with what was written but expects only their length in the log. */
+    private static void watchedKey(String key, String value) {
+        indexedDelivery("/v1/kv/" + key, entries -> {
+            JsonNode entry = entries.path(0);
+            assertEquals(key, entry.path("Key").asText());
+            byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+            assertEquals(Base64.getEncoder().encodeToString(bytes), entry.path("Value").asText());
+            assertFalse(entry.has("Session"));
+            return "Modified at index " + entry.path("ModifyIndex").asText() + "; " + bytes.length
+                    + (bytes.length == 1 ? " byte" : " bytes") + "; no session holds it.";
+        });
+    }
+
+    private static List<String> watchedHealth(JsonNode entries) {
+        return cells(entries, entry -> List.of(entry.path("service").path("health").asText()))
+                .stream().sorted().toList();
+    }
+
+    private static String sessionCount(JsonNode answer) {
+        int count = answer.required("Sessions").size();
+        return count + (count == 1 ? " session" : " sessions");
+    }
+
+    /**
+     * An unrelated commit can add a newer row with the same count and no change of IDs. Find the change itself.
+     * Its index must cover the commit in the journal and cannot exceed a read made after seeing the row.
+     */
+    private static void watchedSessionChange(String id, boolean created) {
+        String change = (created ? "created " : "ended ") + id;
+        String type = created ? "session.created" : "session.destroyed";
+        String row = WATCH_ROWS + "[contains(td[4], '" + change + "')]/td[position()>1]";
+        await().atMost(WAIT).pollInterval(Duration.ofMillis(250)).untilAsserted(() -> {
+            List<String> shown = browser.texts(row);
+            assertEquals(3, shown.size(), change);
+            HttpResponse<String> answer = watchRead("/v1/internal/ui/sessions");
+            JsonNode sessions = JSON.readTree(answer.body());
+            assertEquals(created, sessions.required("Sessions").findValuesAsText("ID").contains(id));
+            assertEquals("Delivered", shown.get(0));
+            assertEquals(sessionCount(sessions) + "; " + change + ".", shown.get(2));
+            List<JsonNode> events = eventsOf("server1", "session=" + id + "&type=" + type);
+            assertEquals(1, events.size(), type);
+            long commit = events.getFirst().required("committedIndex").asLong();
+            long index = Long.parseLong(shown.get(1));
+            long current = answer.headers().firstValueAsLong("X-Qraft-Index").orElseThrow();
+            assertTrue(commit <= index && index <= current, shown + " expected index " + commit + " to " + current);
+        });
+    }
+
+    /** Counts all pages of the journal the watch starts from, up to the number the server can retain. */
+    private static int journalSize() {
+        String path = "/v1/operator/events?limit=1000";
+        JsonNode page = browser.readFrom("server1", path);
+        int capacity = page.required("capacity").asInt();
+        int count = page.required("events").size();
+        while (count < capacity && page.path("status").asText().equals("more")) {
+            String cursor = URLEncoder.encode(page.required("next").asText(), StandardCharsets.UTF_8);
+            page = browser.readFrom("server1", path + "&after=" + cursor);
+            assertFalse(page.required("events").isEmpty(), cursor);
+            count += page.path("events").size();
+        }
+        if (count < capacity) assertEquals("complete", page.path("status").asText());
+        return Math.min(count, capacity);
+    }
+
+    /**
+     * Each server has its own journal. The stream also delivers unrelated events, including audits of our own reads.
+     * Compare the key events in the log with the events of this journey's key on the server serving the page.
+     */
+    private static void watchedEvents(String key, List<String> types) {
+        String rows = WATCH_ROWS + "[td[4]='key.set' or td[4]='key.deleted']/td[position()>1]";
+        browser.reads(rows, () -> {
+            List<JsonNode> events = eventsOf("server1", "tenant=default&namespace=default&key=" + key);
+            assertEquals(types, events.stream().map(event -> event.path("type").asText()).toList());
+            return cells(events, event -> List.of("Delivered", event.required("committedIndex").asText(),
+                    event.path("type").asText()));
+        });
+    }
+
+    /** An indexed watch logs each new index once. Events can share an index or have none. */
+    private static void checkIndexedLog(int deliveries) {
+        checkWatchLog(deliveries);
+        long newer = Long.MAX_VALUE;
+        for (String cell : browser.texts(WATCH_ROWS + "[td[2]='Delivered']/td[3]")) {
+            long index = Long.parseLong(cell);
+            assertTrue(index < newer, "expected an index before " + newer + ", got " + index);
+            newer = index;
+        }
+    }
+
+    /** All deliveries stay above the start row, newest first, with times in UTC and no intervening failure. */
+    private static void checkWatchLog(int deliveries) {
+        List<String> log = browser.texts(WATCH_ROWS + "/td");
+        assertEquals(0, log.size() % 4, log::toString);
+        assertTrue(log.size() >= (deliveries + 1) * 4, log::toString);
+        Instant newer = Instant.ofEpochMilli(((Number) browser.page.executeScript("return Date.now();")).longValue());
+        for (int row = 0; row < log.size(); row += 4) {
+            Instant at = Instant.from(UTC.parse(log.get(row)));
+            assertFalse(at.isAfter(newer), log::toString);
+            assertEquals(row == log.size() - 4 ? "Started" : "Delivered", log.get(row + 1), log::toString);
+            newer = at;
+        }
     }
 
     /** Selects the session to acquire the open key with, and opens the review of the acquisition. */
