@@ -30,6 +30,7 @@ import org.openqa.selenium.WebElement;
 import org.testcontainers.containers.ComposeContainer;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URLEncoder;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -87,7 +88,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-12
- * @version 2.5
+ * @version 2.6
  */
 @Tag("docker")
 @Timeout(value = 15, unit = TimeUnit.MINUTES)
@@ -104,6 +105,11 @@ class DockerAdminUiBrowserTest {
     private static final String WATCH_TARGET = "select[aria-label='Watch']";
     private static final String WATCH_NAME = "input[aria-label='Watched name']";
     private static final String WATCH_SCOPE = " in the default tenant and namespace, at default consistency.";
+    private static final String ROWS = "//tr[@data-row-key]/td";
+    private static final String MEMBERS = "/v1/operator/raft/members";
+    private static final String STORAGE = "/v1/operator/raft/storage";
+    private static final String EVENTS = "/v1/operator/events";
+    private static final String AUDIT = "/v1/internal/ui/audit?limit=100";
     private static final DateTimeFormatter UTC =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
     /** A time left as the interface counts it down, `9 s` or `1 min 5 s`, alone or after the time it runs out. */
@@ -1353,6 +1359,295 @@ class DockerAdminUiBrowserTest {
         });
     }
 
+    /** All three links out of Cluster Overview, with the leader's progress, storage and newest system events. */
+    @Test
+    void theOverviewAndItsLinksShowWhatTheLeaderHolds() throws Exception {
+        browser.journey("cluster-overview", () -> {
+            String leader = browser.leader();
+            browser.register(name());
+            // The ACL cluster snapshots every five entries. Give even the first journey a snapshot to check.
+            String key = name();
+            for (int i = 0; i < 6; i++) browser.put(key, "revision " + i);
+            await().atMost(WAIT).until(() -> browser.readFrom(leader, STORAGE).path("snapshotLastIndex").asLong() > 0);
+
+            pauseOn(leader);
+            openPage("Cluster Overview");
+            overviewShown(leader);
+            followLink("Raft Members", "Raft Members");
+            membersShown(leader, true, true);
+            openPage("Nodes and Clients");
+            membersShown(leader, true, false);
+
+            openPage("Cluster Overview");
+            // Let this overview finish, then require a fresh answer on Storage & Snapshots itself.
+            raftRead(STORAGE);
+            followLink("Storage & Snapshots", "Storage & Snapshots");
+            storageShown(leader);
+            openPage("Cluster Overview");
+            followLink("All events", "Events");
+            browser.shown("//span[starts-with(., 'Paused at cursor ')]");
+            browser.shown("//tr[@data-row-key]");
+        });
+    }
+
+    /** A follower gives the configuration and names the leader, with no invented progress on either page. */
+    @Test
+    void aFollowerSaysWhichServerKnowsTheProgress() throws Exception {
+        browser.journey("follower-progress", () -> {
+            String leader = browser.leader();
+            String follower = leader.equals("server1") ? "server2" : "server1";
+            pauseOn(follower);
+            openPage("Nodes and Clients");
+            membersShown(follower, false, false);
+            openPage("Raft Members");
+            membersShown(follower, false, true);
+            assertTrue(browser.text("//*[@aria-label='Progress known to the leader']")
+                    .contains(follower + " follows " + leader + ": only the leader knows"));
+        });
+    }
+
+    /** Every setting, the file and startup time, both sources, their intersection with a name, and the link out. */
+    @Test
+    void theConfigurationCanBeNarrowedBySourceAndSetting() throws Exception {
+        browser.journey("configuration", () -> {
+            browser.signIn(browser.ui(), MANAGEMENT);
+            openPage("Configuration");
+            JsonNode config = browser.readFrom("server1", "/v1/operator/configuration");
+            assertEquals("Read by server1 from " + config.required("file").asText()
+                            + "; the server was given it at " + utc(config.required("readAt")) + ".",
+                    browser.text("//span[starts-with(., 'Read by ')]"));
+            JsonNode settings = config.required("settings");
+            settingsShown(settings, "", "");
+            browser.click("//label[normalize-space()='Configured']");
+            settingsShown(settings, "configured", "");
+            browser.replace("input[aria-label='Filter settings']", "  RaFt.  ");
+            settingsShown(settings, "configured", "raft.");
+            browser.click("//label[normalize-space()='Default']");
+            settingsShown(settings, "default", "raft.");
+            browser.click("//label[normalize-space()='All']");
+            settingsShown(settings, "", "raft.");
+            browser.replace("input[aria-label='Filter settings']", "");
+            settingsShown(settings, "", "");
+            followLink("Raft Members", "Raft Members");
+            browser.shown("//tr[@data-row-key='server1']");
+        });
+    }
+
+    /** Narrow an actual mix of domain and audit events and compare the JSON download with the same two commits. */
+    @Test
+    void theEventsFiltersAndExportKeepOnlyTheEventsChosenInNewestFirstOrder() throws Exception {
+        browser.journey("events-filter", () -> {
+            String tenant = name();
+            String namespace = name();
+            String key = name();
+            String request = name();
+            String[] scope = {"X-Qraft-Tenant", tenant, "X-Qraft-Namespace", namespace};
+            createScope(tenant, namespace);
+            try {
+                browser.put(key, "first", scope);
+                browser.put(key, "second", scope);
+                browser.readFrom("server1", "/v1/internal/ui/services", "X-Qraft-Tenant", tenant,
+                        "X-Qraft-Namespace", namespace, "X-Request-Id", request);
+                String tenantQuery = "tenant=" + tenant;
+                String query = tenantQuery + "&namespace=" + namespace;
+                await().atMost(WAIT).until(() -> eventsOf("server1", query + "&category=audit").stream()
+                        .anyMatch(event -> request.equals(event.path("correlationId").asText())));
+                List<JsonNode> writes = eventsOf("server1", query + "&category=domain&key=" + key);
+                assertEquals(2, writes.size());
+
+                browser.signIn(browser.ui(), MANAGEMENT);
+                openPage("Events");
+                browser.shown("//span[starts-with(., 'Following from cursor ')]");
+                eventFilter("Event tenant", " " + tenant + " ");
+                browser.reads(ROWS, () -> eventRows("server1", tenantQuery));
+                eventFilter("Event namespace", namespace);
+                browser.reads(ROWS, () -> eventRows("server1", query));
+                browser.chooseIn("Category", "Domain");
+                browser.reads(ROWS, () -> eventRows("server1", query + "&category=domain"));
+                browser.chooseIn("Least severity", "Warning or worse");
+                noEventsShown();
+                browser.chooseIn("Least severity", "Any severity");
+                browser.reads(ROWS, () -> eventRows("server1", query + "&category=domain"));
+
+                eventFilter("Term", "0");
+                noEventsShown();
+                eventFilter("Term", writes.getFirst().required("term").asText());
+                eventFilter("Least committed index", writes.getFirst().required("committedIndex").asText());
+                browser.reads(ROWS, () -> eventCells(writes.getFirst()));
+                eventFilter("Least committed index", writes.getLast().required("committedIndex").asText());
+                browser.reads(ROWS, () -> cells(writes, DockerAdminUiBrowserTest::eventCells));
+                exportShown(writes);
+
+                eventFilter("Least committed index", "");
+                eventFilter("Term", "");
+                browser.chooseIn("Category", "Audit");
+                browser.reads(ROWS, () -> eventRows("server1", query + "&category=audit"));
+                eventFilter("Correlation ID", request);
+                correlatedEventShown("server1", query, request);
+            } finally {
+                browser.json("DELETE", "/v1/tenant/" + tenant, null);
+            }
+        });
+    }
+
+    /** A tenant with two namespaces, one containing a service, a free key and a held key. */
+    @Test
+    void theGovernPagesShowTheHoldingsLinksAndEventsOfEachScope() throws Exception {
+        browser.journey("tenancy-pages", () -> {
+            String tenant = name();
+            String namespace = name();
+            String service = name();
+            String key = name();
+            String[] scope = {"X-Qraft-Tenant", tenant, "X-Qraft-Namespace", namespace};
+            createScope(tenant, namespace);
+            browser.register(name());
+            String holder = sessionWithLockDelay("0s");
+            try {
+                browser.register(service, scope);
+                browser.put(name(), "free", scope);
+                assertAcquires(key, holder, "held", scope);
+                JsonNode services = browser.json("GET", "/v1/internal/ui/services", null, scope);
+                assertEquals(1, services.size());
+                browser.signIn(browser.ui(), MANAGEMENT);
+                openPage("Tenants");
+                cancelCreation(null);
+                browser.reads(tableCells("Tenants"), () -> cells(tenants(), DockerAdminUiBrowserTest::tenantCells));
+                followLink(tenant, "Tenant " + tenant);
+                cancelCreation(tenant);
+                browser.reads(tableCells("Namespaces"), () -> namespaceCells(namedIn(tenants(), tenant), false));
+                String query = "tenant=" + tenant;
+                scopeEventsShown(query);
+
+                String heading = "Namespace " + tenant + "/" + namespace;
+                followLink(namespace, heading);
+                browser.reads(tableCells("Services"), () -> cells(services, item ->
+                        List.of(item.required("name").asText(), item.required("instanceCount").asText())));
+                browser.reads(tableCells("Held keys"), () -> {
+                    JsonNode held = browser.readFrom("server1", "/v1/internal/ui/locks?session=" + holder).required("Held");
+                    assertEquals(1, held.size());
+                    assertEquals(tenant + "/" + namespace, scopeOf(held.get(0)));
+                    return cells(held, item -> List.of(item.required("Key").asText(), item.required("Session").asText()));
+                });
+                scopeEventsShown(query + "&namespace=" + namespace);
+                String suffix = "?" + query + "&namespace=" + namespace;
+                browser.shown("//a[@href='/ui/services/" + service + suffix + "' and normalize-space()='" + service + "']");
+                browser.shown("//a[@href='/ui/sessions/" + holder + "' and normalize-space()='" + holder + "']");
+                followLink("Tenant " + tenant, "Tenant " + tenant);
+                followLink("All tenants", "Tenants");
+
+                openPage("Namespaces");
+                browser.reads(tableCells("Namespaces"), () -> cells(tenants(), item -> namespaceCells(item, true)));
+                followLink(namespace, heading);
+                browser.click("//table[@aria-label='Held keys']//a[normalize-space()='" + key + "']");
+                browser.shown("//dd[@data-field='Scope' and normalize-space()='" + tenant + "/" + namespace + "']");
+                assertEquals(browser.ui() + "kv" + suffix + "&path=" + key, browser.page.getCurrentUrl());
+                browser.page.get("about:blank");
+            } finally {
+                browser.json("PUT", "/v1/session/destroy/" + holder, null);
+                browser.json("DELETE", "/v1/tenant/" + tenant, null);
+            }
+        });
+    }
+
+    /** A server with no audit file labels the journal's limits and follows a request made after the page opened. */
+    @Test
+    void theAuditJournalShowsANewRequestWhenThereIsNoFile() throws Exception {
+        browser.journey("audit-journal", () -> {
+            assertFalse(browser.readFrom("server1", AUDIT).required("Configured").asBoolean());
+            browser.signIn(browser.ui(), MANAGEMENT);
+            openPage("Audit");
+            browser.shown("//span[starts-with(., 'This server writes no audit file:') "
+                    + "and contains(., 'it is not a complete record.')]");
+            assertTrue(browser.text("//*[@aria-label='Ephemeral journal']").contains("server1 keeps only its last"));
+            browser.shown("//span[starts-with(., 'Following from cursor ')]");
+            String request = name();
+            String tenant = name();
+            browser.readFrom("server1", MEMBERS, "X-Request-Id", request, "X-Qraft-Tenant", tenant);
+            browser.reads("//tr[@data-row-key and td[8]='" + tenant + " / default']/td", () ->
+                    eventCells(auditEvent("server1", "tenant=" + tenant, request)));
+            browser.gone("//table[@aria-label='Audit records']");
+        });
+    }
+
+    /** The file is server2's own. A scope unique to this journey keeps the page boundary fixed as reads are audited. */
+    @Test
+    void theAuditFileFiltersAndPagesByTheOffsetAndLinksARequestToItsEvent() throws Exception {
+        browser.journey("audit-file", () -> {
+            String tenant = name();
+            String namespace = name();
+            String[] scope = {"X-Qraft-Tenant", tenant, "X-Qraft-Namespace", namespace};
+            String query = "tenant=" + tenant + "&namespace=" + namespace;
+            String address = "inTenant=" + tenant + "&inNamespace=" + namespace;
+            String ui = browser.ui("server2");
+            createScope(tenant, namespace);
+            JsonNode reader = tokenWith(name(), "{\"node\":{\"" + NODE + "\":{\"policy\":\"read\"}}}");
+            try {
+                // One more allowed request than fits on a page, and a genuine refusal under another principal.
+                for (int i = 0; i < 101; i++) browser.readFrom("server2", MEMBERS, scope);
+                String accessor = reader.required("accessorId").asText();
+                await().atMost(WAIT).until(() -> StreamSupport.stream(
+                        browser.readFrom("server2", "/v1/acl/tokens").spliterator(), false)
+                        .anyMatch(token -> accessor.equals(token.path("accessorId").asText())));
+                assertEquals(403, status(browser.getFrom("server2", reader.required("secretId").asText(), MEMBERS, scope)));
+                await().atMost(WAIT).until(() -> browser.readFrom("server2", "/v1/internal/ui/audit?limit=200&" + query)
+                        .required("Records").size() == 102);
+                JsonNode newest = auditPage(query + "&result=allowed");
+                assertEquals(100, newest.required("Records").size());
+                long offset = newest.required("Next").asLong();
+                assertTrue(offset > 0);
+                JsonNode older = auditPage(query + "&result=allowed&from=" + offset);
+                assertEquals(1, older.required("Records").size());
+                assertTrue(older.required("Next").isNull());
+
+                browser.signIn(ui, MANAGEMENT);
+                openPage("Audit");
+                browser.shown("//span[contains(., 'in " + newest.required("File").asText() + ", until an operator')]");
+                auditField("In tenant", " " + tenant + " ");
+                auditField("In namespace", namespace);
+                applyResult("allowed");
+                auditShown(address + "&result=allowed", newest);
+                browser.button("Older records");
+                auditShown(address + "&result=allowed&from=" + offset, older);
+                browser.gone("//button[normalize-space()='Older records']");
+                browser.button("Newest records");
+                auditShown(address + "&result=allowed", newest);
+                browser.gone("//button[normalize-space()='Newest records']");
+
+                applyResult("failed");
+                auditShown(address + "&result=failed", auditPage(query + "&result=failed"));
+                applyResult("denied");
+                JsonNode denied = auditPage(query + "&result=denied");
+                auditShown(address + "&result=denied", denied);
+                assertEquals(1, denied.required("Records").size());
+                JsonNode record = denied.path("Records").get(0);
+                assertEquals(accessor, record.required("AccessorId").asText());
+                assertEquals(403, record.required("Status").asInt());
+                String request = record.required("RequestId").asText();
+                String at = record.required("Timestamp").asText();
+                auditField("Principal", accessor);
+                auditField("Request ID", request);
+                auditField("Method", "GET");
+                auditField("Route", "/v1/operator/raft");
+                auditField("Before", at);
+                applyResult("");
+                String filters = "accessor=" + accessor + "&requestId=" + request
+                        + "&method=GET&route=%2Fv1%2Foperator%2Fraft&";
+                String before = "&before=" + URLEncoder.encode(at, StandardCharsets.UTF_8);
+                auditShown(filters + address + before, auditPage(filters + query + before));
+                auditField("Before", "");
+                browser.button("Apply");
+                auditShown(filters + address, auditPage(filters + query));
+                followLink(request, "Events");
+                assertEquals(ui + "events?category=audit&correlation=" + request, browser.page.getCurrentUrl());
+                assertEquals(request, held("input[aria-label='Correlation ID']"));
+                correlatedEventShown("server2", query, request);
+            } finally {
+                deleteWithItsPolicy(reader);
+                browser.json("DELETE", "/v1/tenant/" + tenant, null);
+            }
+        });
+    }
+
     /**
      * A tenant created through the Govern pages and its description changed, a namespace created in it and its
      * description changed, the namespace deleted, and the tenant deleted; each as the server then holds it.
@@ -1448,6 +1743,335 @@ class DockerAdminUiBrowserTest {
             assertNull(browser.raw(key));
             browser.api("DELETE", "/v1/tenant/" + tenant, null);
         });
+    }
+
+    /** Opens a page through the primary navigation, even when the page has another link of the same name. */
+    private static void openPage(String title) {
+        browser.click("//nav[@aria-label='Primary']//a[normalize-space()='" + title + "']");
+        browser.shown("//h2[normalize-space()='" + title + "']");
+    }
+
+    /** Follows a link in the page itself. */
+    private static void followLink(String link, String title) {
+        browser.click("//a[not(ancestor::nav) and normalize-space()='" + link + "']");
+        browser.shown("//h2[normalize-space()='" + title + "']");
+    }
+
+    /**
+     * Waits for the strip's own membership read and pauses its polling. Each page still reads once when opened.
+     * A second request could give a different time since last contact, snapshot age, queue depth or latest snapshot
+     * event. Keep those response bodies, returning the same text to the application. Navigation to a new document
+     * at the start of every journey drops the observer.
+     */
+    private static void pauseOn(String server) {
+        browser.signIn(browser.ui(server), MANAGEMENT);
+        browser.shown("//span[starts-with(., 'Quorum: ') and not(contains(., 'reading'))]");
+        browser.button("Pause live updates");
+        browser.shown("//button[normalize-space()='Resume live updates']");
+        browser.page.executeScript("""
+                const [members, storage, events] = arguments;
+                const text = Response.prototype.text;
+                window.raftReads = {};
+                Response.prototype.text = async function () {
+                    const body = await text.call(this);
+                    const url = new URL(this.url);
+                    const path = url.pathname;
+                    if (this.ok && (path === members || path === storage ||
+                            (path === events && url.searchParams.get('category') === 'system'))) {
+                        window.raftReads[path] = body;
+                    }
+                    return body;
+                };
+                """, MEMBERS, STORAGE, EVENTS);
+    }
+
+    /** The server's answer to the page just opened, used once so an earlier page's read cannot stand in for it. */
+    private static JsonNode raftRead(String path) throws Exception {
+        String body = await().atMost(WAIT).until(() -> (String) browser.page.executeScript("""
+                const path = arguments[0], body = window.raftReads[path];
+                delete window.raftReads[path];
+                return body;
+                """, path), value -> value != null);
+        return JSON.readTree(body);
+    }
+
+    /** The cluster's summary from its four reads, and the answering server's ten most recent system events. */
+    private static void overviewShown(String leader) throws Exception {
+        JsonNode members = raftRead(MEMBERS);
+        JsonNode storage = raftRead(STORAGE);
+        JsonNode quorum = members.required("quorum");
+        assertEquals(leader, members.required("leaderId").asText());
+        JsonNode services = browser.readFrom(leader, "/v1/internal/ui/services");
+        int instances = 0;
+        for (JsonNode service : services) instances += service.required("instanceCount").asInt();
+        int nodes = browser.readFrom(leader, "/v1/catalog/nodes").size();
+        List<String> fields = List.of("Servers", count(members.required("servers").size(), "server") + ", "
+                        + quorum.required("reachableVoters").asText() + " reachable, leader " + leader,
+                "Quorum", "Quorum of " + quorum.required("quorumSize").asText() + " of "
+                        + quorum.required("voters").asText() + " voters; tolerates "
+                        + count(quorum.required("failureTolerance").asInt(), "failure"),
+                "Services", count(services.size(), "service") + ", " + count(instances, "instance")
+                        + " in the default tenant and namespace",
+                "Client nodes", count(nodes, "client node"),
+                "Storage", sizeOf(storage) + "; snapshot at index " + storage.required("snapshotLastIndex").asText()
+                        + "; " + count(storage.required("transitionQueueDepth").asInt(), "transition") + " queued");
+        browser.reads("//tr[th and td]/*", () -> fields);
+        JsonNode page = raftRead(EVENTS);
+        assertEquals("complete", page.required("status").asText());
+        List<JsonNode> recent = new ArrayList<>();
+        for (JsonNode event : page.required("events")) {
+            assertEquals("system", event.required("category").asText());
+            recent.addFirst(event);
+            if (recent.size() > 10) recent.removeLast();
+        }
+        assertFalse(recent.isEmpty());
+        browser.reads(tableUnder("Recent events") + "/tbody/tr[@data-row-key]/td",
+                () -> cells(recent, DockerAdminUiBrowserTest::eventCells));
+    }
+
+    /** All columns on Nodes and Clients and Raft Members, including the fields only a leader can supply. */
+    private static void membersShown(String server, boolean leader, boolean detailed) throws Exception {
+        JsonNode members = raftRead(MEMBERS);
+        assertEquals(server, members.required("answeredBy").asText());
+        assertEquals(leader ? "leader" : "follower", members.required("view").asText());
+        assertEquals(!leader, members.required("quorum").isNull());
+        assertEquals(3, members.required("servers").size());
+        if (detailed && leader) {
+            JsonNode quorum = members.required("quorum");
+            assertEquals("A quorum is " + quorum.required("quorumSize").asText() + " of "
+                            + quorum.required("voters").asText() + " voters; "
+                            + quorum.required("reachableVoters").asText() + " reachable; tolerates "
+                            + count(quorum.required("failureTolerance").asInt(), "failure"),
+                    browser.text("//span[starts-with(., 'A quorum is ')]"));
+        }
+        String unknown = "Known to the leader";
+        List<String> rows = cells(members.required("servers"), member -> {
+            List<String> row = new ArrayList<>(List.of(member.required("name").asText(),
+                    member.required("address").asText(), member.required("leader").asBoolean() ? "Leader" : "Follower",
+                    member.required("voter").asBoolean() ? "Voter" : "Non-voter",
+                    member.required("reachable").isNull() ? unknown
+                            : member.path("reachable").asBoolean() ? "Reachable" : "Unreachable",
+                    member.required("matchIndex").asText(unknown)));
+            if (detailed) row.add(member.required("nextIndex").asText(unknown));
+            row.add(member.required("lag").asText(unknown));
+            row.add(!leader ? unknown : member.required("self").asBoolean() ? "—"
+                    : lastContact(member.required("lastContactMillis")));
+            if (detailed) row.add(member.required("healthy").isNull() ? unknown
+                    : member.path("healthy").asBoolean() ? "Healthy" : "Unhealthy");
+            return row;
+        });
+        browser.reads(detailed ? ROWS : tableUnder("Servers") + ROWS, () -> rows);
+    }
+
+    /** The ACL cluster has a storage directory and takes snapshots, with no fence or snapshot failure. */
+    private static void storageShown(String leader) throws Exception {
+        JsonNode storage = raftRead(STORAGE);
+        assertEquals(leader, storage.required("answeredBy").asText());
+        browser.shown("//*[normalize-space()='As " + leader + " holds it']");
+        assertFalse(storage.required("fenced").asBoolean());
+        assertTrue(storage.required("lastSnapshotFailure").isNull());
+        assertTrue(storage.required("snapshotLastIndex").asLong() > 0);
+        long age = storage.required("snapshotAgeSeconds").asLong(-1);
+        browser.reads("//tr[th and td]/*", () -> List.of("Size", sizeOf(storage),
+                "Snapshot", "Index " + storage.path("snapshotLastIndex").asText() + ", term "
+                        + storage.required("snapshotLastTerm").asText() + (age < 0 ? "" : ", taken " + age + " s ago"),
+                "First log index held", storage.required("firstLogIndex").asText(),
+                "Log", "Last " + storage.required("lastLogIndex").asText() + ", committed "
+                        + storage.required("commitIndex").asText() + ", applied " + storage.required("lastApplied").asText(),
+                "Transition queue", storage.required("transitionQueueDepth").asText() + " queued",
+                "Fencing", "Not fenced", "Last snapshot failure", "No snapshot has failed since the server started."));
+    }
+
+    private static String count(int number, String noun) {
+        return number + " " + noun + (number == 1 ? "" : "s");
+    }
+
+    private static String sizeOf(JsonNode storage) {
+        long bytes = storage.required("storageBytes").asLong(-1);
+        assertTrue(bytes >= 0);
+        if (bytes < 1024) return bytes + " B";
+        return bytes < 1048576 ? decimal(bytes / 1024.0) + " kB" : decimal(bytes / 1048576.0) + " MB";
+    }
+
+    private static String lastContact(JsonNode contact) {
+        if (contact.isNull()) return "Never answered";
+        long millis = contact.asLong();
+        if (millis < 1000) return millis + " ms ago";
+        return millis < 60000 ? decimal(millis / 1000.0) + " s ago" : Math.round(millis / 60000.0) + " min ago";
+    }
+
+    /** Like toFixed(1), round the actual binary value to the nearest tenth. */
+    private static String decimal(double number) {
+        return new BigDecimal(number).setScale(1, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    /** Checks the whole filtered table in file order, including the map of server addresses. */
+    private static void settingsShown(JsonNode settings, String source, String needle) {
+        List<String> rows = new ArrayList<>();
+        for (JsonNode setting : settings) {
+            String key = setting.required("key").asText();
+            String origin = setting.required("source").asText();
+            if (!source.isEmpty() && !origin.equals(source)) continue;
+            if (!key.toLowerCase(Locale.ROOT).contains(needle)) continue;
+            JsonNode value = setting.required("value");
+            String text = value.asText("Not set");
+            if (value.isObject()) {
+                List<String> pairs = new ArrayList<>();
+                value.properties().forEach(entry -> pairs.add(entry.getKey() + "=" + entry.getValue().asText()));
+                text = String.join(", ", pairs);
+            }
+            rows.addAll(List.of(key, setting.required("redacted").asBoolean() ? "Redacted" : text,
+                    origin.equals("configured") ? "Configured" : "Default",
+                    setting.required("restartRequired").asBoolean() ? "Restart required" : "Applies at once"));
+        }
+        assertFalse(rows.isEmpty());
+        browser.reads(ROWS, () -> rows);
+    }
+
+    private static void eventFilter(String label, String value) {
+        browser.replace("input[aria-label='" + label + "']", value);
+    }
+
+    private static void noEventsShown() {
+        browser.shown("//*[normalize-space()='No event in the journal matches.']");
+        browser.shown("//button[normalize-space()='Export the events shown' and @disabled]");
+        assertEquals(List.of(), browser.texts(ROWS));
+    }
+
+    private static JsonNode auditEvent(String server, String query, String request) {
+        List<JsonNode> events = eventsOf(server, query + "&category=audit").stream()
+                .filter(event -> request.equals(event.path("correlationId").asText())).toList();
+        assertEquals(1, events.size(), request);
+        return events.getFirst();
+    }
+
+    /** A correlation must identify the request itself, even though its ID is not a displayed column. */
+    private static void correlatedEventShown(String server, String query, String request) {
+        JsonNode event = auditEvent(server, query, request);
+        browser.reads(ROWS, () -> eventCells(event));
+        browser.shown("//tr[@data-row-key='" + event.required("cursor").asText() + "']");
+    }
+
+    /**
+     * The link is detached and its URL revoked as soon as it is clicked. Keep the Blob the real download uses
+     * across that revocation, without fetching a blob URL under the page's content security policy.
+     */
+    private static void exportShown(List<JsonNode> writes) throws Exception {
+        browser.page.executeScript("""
+                const create = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
+                const files = new Map();
+                URL.createObjectURL = function (blob) {
+                    const url = create.call(this, blob);
+                    files.set(url, blob);
+                    return url;
+                };
+                HTMLAnchorElement.prototype.click = function () {
+                    const file = files.get(this.href);
+                    if (this.download && file) {
+                        window.exportName = this.download;
+                        file.text().then(text => { window.exportBody = text; });
+                    }
+                    return click.call(this);
+                };
+                """);
+        browser.button("Export the events shown");
+        String body = await().atMost(WAIT).until(() -> (String) browser.page.executeScript("return window.exportBody"),
+                value -> value != null);
+        String filename = (String) browser.page.executeScript("return window.exportName");
+        assertTrue(filename.matches("qraft-events-server1-[0-9]{8}T[0-9]{6}Z[.]json"), filename);
+        assertEquals(JSON.valueToTree(writes), JSON.readTree(body), filename);
+    }
+
+    private static String tableCells(String label) {
+        return "//table[@aria-label='" + label + "']/tbody/tr/td";
+    }
+
+    private static JsonNode tenants() {
+        return browser.readFrom("server1", "/v1/internal/ui/scopes").required("Tenants");
+    }
+
+    /** Reject a name outside the DNS label rule, then cancel a valid draft and check that nothing changed. */
+    private static void cancelCreation(String tenant) {
+        String draft = name();
+        browser.button(tenant == null ? "Create a tenant" : "Create a namespace");
+        browser.type("input[aria-label='Name']", "Bad_Name");
+        browser.button("Review");
+        problemsShown("A name is lowercase letters, digits and dashes, starting and ending with a letter or digit, "
+                + "at most 63 characters.");
+        browser.replace("input[aria-label='Name']", draft);
+        browser.button("Cancel");
+        browser.gone("//input[@aria-label='Name']");
+        if (tenant == null) assertTrue(namedIn(tenants(), draft).isMissingNode());
+        else assertFalse(namespacesOf(tenant).has(draft));
+    }
+
+    /** A tenant's counts sum what the server reports separately for each namespace. */
+    private static List<String> tenantCells(JsonNode tenant) {
+        JsonNode namespaces = tenant.required("Namespaces");
+        List<String> row = new ArrayList<>(List.of(tenant.required("Name").asText(),
+                tenant.required("Description").asText(), String.valueOf(namespaces.size())));
+        for (String field : List.of("Services", "Instances", "Keys", "HeldKeys")) {
+            int total = 0;
+            for (JsonNode namespace : namespaces) total += namespace.required(field).asInt();
+            row.add(String.valueOf(total));
+        }
+        return row;
+    }
+
+    /** The same table appears on the tenant's page without the tenant column. */
+    private static List<String> namespaceCells(JsonNode tenant, boolean withTenant) {
+        return cells(tenant.required("Namespaces"), namespace -> {
+            List<String> row = new ArrayList<>();
+            row.add(namespace.required("Name").asText());
+            if (withTenant) row.add(tenant.required("Name").asText());
+            for (String field : List.of("Description", "Services", "Instances", "Keys", "HeldKeys")) {
+                row.add(namespace.required(field).asText());
+            }
+            return row;
+        });
+    }
+
+    /** Reads of the events endpoint itself are audited in the default scope, outside this tenant. */
+    private static void scopeEventsShown(String query) {
+        browser.shown("//span[starts-with(., 'Following from cursor ')]");
+        browser.reads(tableUnder("Recent events") + ROWS, () -> {
+            List<String> rows = eventRows("server1", query);
+            assertFalse(rows.isEmpty());
+            return rows;
+        });
+    }
+
+    private static JsonNode auditPage(String query) {
+        JsonNode page = browser.readFrom("server2", AUDIT + "&" + query);
+        assertTrue(page.required("Configured").asBoolean());
+        return page;
+    }
+
+    private static void auditField(String label, String value) {
+        browser.replace("form[aria-label='Audit filters'] input[aria-label='" + label + "']", value);
+    }
+
+    private static void applyResult(String result) {
+        browser.choose("select[aria-label='Result']", result);
+        browser.button("Apply");
+    }
+
+    /** Compare the address and every cell, including the decision and the request link, for exactly one page. */
+    private static void auditShown(String filter, JsonNode page) {
+        String address = browser.ui("server2") + "audit?" + filter;
+        await().atMost(WAIT).untilAsserted(() -> assertEquals(address, browser.page.getCurrentUrl()));
+        JsonNode records = page.required("Records");
+        if (records.isEmpty()) browser.shown("//table[@aria-label='Audit records']/tfoot//td[.='No record matches.']");
+        browser.reads(tableCells("Audit records"), () -> cells(records, record -> {
+            assertEquals("audit.http_request", record.required("Type").asText());
+            int status = record.required("Status").asInt();
+            return List.of(utc(record.required("Timestamp")), record.required("AccessorId").asText(),
+                    scopeOf(record), record.required("RequestId").asText(),
+                    record.required("Method").asText() + " " + record.required("Route").asText(),
+                    String.valueOf(status), status == 403 ? "Denied" : status >= 500 ? "Failed" : "Allowed");
+        }));
+        browser.reads("//table[@aria-label='Audit records']/tbody//a", () ->
+                cells(records, record -> List.of(record.required("RequestId").asText())));
     }
 
     /** Enters Watches by the primary link with no target in the address and no watch running. */
@@ -1945,7 +2569,7 @@ class DockerAdminUiBrowserTest {
     /** The events `query` asks for in the journal of `server`, newest first: each server keeps its own. */
     private static List<JsonNode> eventsOf(String server, String query) {
         List<JsonNode> newestFirst = new ArrayList<>();
-        browser.readFrom(server, "/v1/operator/events?limit=1000&" + query).path("events")
+        browser.readFrom(server, EVENTS + "?limit=1000&" + query).path("events")
                 .forEach(event -> newestFirst.add(0, event));
         return newestFirst;
     }

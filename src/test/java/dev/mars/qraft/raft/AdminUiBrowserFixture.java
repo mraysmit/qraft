@@ -62,7 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-13
- * @version 1.2
+ * @version 1.3
  */
 final class AdminUiBrowserFixture implements AutoCloseable {
     /**
@@ -366,8 +366,13 @@ final class AdminUiBrowserFixture implements AutoCloseable {
      * What `server`, a compose service, itself answers to a read of `path`, which must be 200, as JSON: its own journal,
      * or on the leader the sessions' timers, which no other server has.
      */
-    JsonNode readFrom(String server, String path) {
-        return parsed(server + " GET " + path, send(endpoint(server), MANAGEMENT, "GET", path, null));
+    JsonNode readFrom(String server, String path, String... headers) {
+        return parsed(server + " GET " + path, getFrom(server, MANAGEMENT, path, headers));
+    }
+
+    /** The answer of one particular server, including a refusal that belongs in its own audit file. */
+    HttpResponse<String> getFrom(String server, String token, String path, String... headers) {
+        return send(endpoint(server), token, "GET", path, null, headers);
     }
 
     private static JsonNode parsed(String request, HttpResponse<String> answer) {

@@ -235,7 +235,8 @@ cluster with the same `-p` and `-f` and `down`; `down -v` also deletes its data.
 
 **ACLs.** `docker-compose-3node-acl-prebuilt.yml` runs three servers with ACLs enabled and the default policy
 `deny`. Each installs the management token in `docker/config/three-node-acl/management-token`, a fixed value
-committed for tests. Use it as the token of the first requests:
+committed for tests. Only `server2` writes an audit file, at `/app/data/audit.jsonl` in its data volume. This
+lets the browser tests read both a file and the journal shown on `server1`. To list the tokens, run
 
 ```sh
 java -jar target/qraft.jar acl token list --http-addr 127.0.0.1:<port> \

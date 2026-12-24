@@ -182,8 +182,8 @@ The Docker tests deploy themselves; nothing is deployed by hand first.
 
 `DockerAdminUiBrowserTest` drives the interface in a real browser: a `selenium/standalone-chromium` container, of the
 Selenium version `pom.xml` names, joins the cluster's network and loads the page a server container serves. The first
-run on a machine pulls the image, about 1.5 GB. Its twenty journeys share one cluster and one browser, and each signs
-in for itself, so none depends on another's order:
+run on a machine pulls the image, about 1.5 GB. The journeys share one cluster and one browser, and each signs
+in for itself. Build 105 verified the following 25 journeys.
 
 - a service arriving live; every page the navigation links to, and a page of each thing one names, opened with its
   heading and no read that failed, nothing on it used;
@@ -210,10 +210,19 @@ Four more journeys cover Sessions and Locks in detail.
   5 seconds) and a renewal by a client (within 15 seconds).
 - `locks` checks held keys, lock delays, recent invalidations and their links as keys are released and sessions end.
 
-For each committed change the journeys check both the page's outcome and the API's state. They check 87 of the
+Five journeys start a watch, change the target through the API and check the delivery log. `watch-key` and
+`watch-prefix` cover a single key and a folder. `watch-service` checks changes to a service's health,
+`watch-sessions` follows creation and destruction, and `watch-events` compares the stream with the serving
+server's own journal. These journeys also check missing names and saved watch addresses.
+
+For each committed change the journeys check both the page's outcome and the API's state. They check 93 of the
 150 menu items, tabs, filters, controls and changes in the
 [browser coverage inventory](../docs-design/task-list-ui-browser-coverage-2026-12-24.md). Three more are partly
-checked, eight have only been opened or used, and 52 have no browser coverage.
+checked, eight have only been opened or used, and 46 remain unchecked.
+
+Seven further journeys await Jenkins verification. Four cover Operate and three cover Govern. The ACL test
+cluster keeps an audit file on server2 only, so the Audit journeys can check both the journal on server1 and
+file paging on server2. The Events export starts a real JSON download in the browser running the journey.
 
 `DockerAdminUiFailoverBrowserTest` has its own cluster: the interface, served by a follower, follows the leader's
 container stopped to the leader the others elect, and a key created through it commits; the stopped server is then

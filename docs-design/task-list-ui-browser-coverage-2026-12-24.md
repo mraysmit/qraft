@@ -4,8 +4,8 @@
 **Status:** In progress. At the owner's word of 2026-12-14, "yes proceed", to the inventory proposed after their
 finding that most of the interface's menu items were never used by a browser test.
 **Last updated:** 2026-12-24. Steps 1 to 5 passed on builds 100 and 101. Build 102 reproduced the session renewal
-defect in step 6. All four new journeys passed on build 103 after the fix in section 8. Step 7 has five new
-Watches journeys awaiting their first Jenkins run. The inventory counts only verified coverage.
+defect in step 6. All four new journeys passed on build 103 after the fix in section 8. Step 7 passed on build
+105. Steps 8 and 9 await Jenkins. The inventory counts only verified coverage.
 **Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
 **Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
 
@@ -58,10 +58,10 @@ Taken under the working rule "where options remain, take the recommended one, sa
    client's checks and node. Its servers (`docker/config/three-node-acceptance/`) have no ACLs, the default
    `development` profile, which shows the banner, and an operator token, which the removal asks for without access
    control. A class of its own, `DockerAdminUiOpenBrowserTest`. Reversible.
-4. **The Audit page's file mode needs a server with `server.audit.path`.** The ACL cluster keeps no audit file, so its
-   Audit page shows the journal. To be settled at step 9: a server configuration of the browser class's own, or an
-   audit path added to `docker/config/three-node-acl/`, after checking which other Docker classes read that cluster's
-   Audit answer.
+4. **Only server2 of the test ACL cluster keeps an audit file.** Step 9 sets `server.audit.path` to
+   `/app/data/audit.jsonl` in `docker/config/three-node-acl/server2.json`. Server1 still shows its journal.
+   `DockerAclTest` and `DockerAdminUiFailoverBrowserTest` also use this configuration. Neither reads the Audit
+   answer. The file uses the server's existing data volume. Reversible.
 5. **An unknown outcome** ("Read the current state", "Submit again") needs a change applied whose answer is lost. A
    journey may fail the answer through the DevTools protocol after the server has applied the request. Whether
    Selenium reaches it in the browser container without another dependency is settled at step 12; if not, the reason
@@ -74,13 +74,14 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 `arriving-service`, `every-view`, `key-changes`, `stale-change`, `folder-deletion`, `tokens-and-policies`, `restricted-operator`,
 `service-changes`, `sessions-and-locks`, `tenancy-changes`, `scope`, `leader-change`, since step 3
 `server-removal`, since step 4 `services` and `nodes-and-checks`, and since step 5 `key-navigation`, `key-refusals` and
-`lock-refusals`. Step 6 adds `session-creation`, `sessions-pages`, `session-renewal` and `locks`.
+`lock-refusals`. Step 6 adds `session-creation`, `sessions-pages`, `session-renewal` and `locks`. Step 7 adds
+`watch-key`, `watch-prefix`, `watch-service`, `watch-sessions` and `watch-events`.
 
 ### 5.1 Every page
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 1 | Primary navigation: 16 links in Discover, Coordinate, Operate, Govern, Access | Opened (each by its address). Clicked Events, Key/Value, Raft Members, Nodes and Clients, Health Checks, Sessions and Locks | `every-view`, `arriving-service`, `restricted-operator`, `scope`, `server-removal`, `nodes-and-checks`, `key-navigation`, `sessions-pages`, `locks` |
+| 1 | Primary navigation: 16 links in Discover, Coordinate, Operate, Govern, Access | Opened (each by its address). Clicked Events, Key/Value, Raft Members, Nodes and Clients, Health Checks, Sessions, Locks and Watches | `every-view`, `arriving-service`, `restricted-operator`, `scope`, `server-removal`, `nodes-and-checks`, `key-navigation`, `sessions-pages`, `locks`, `watch-key` |
 | 2 | Navigation groups a restricted token sees | Checked | `restricted-operator` |
 | 3 | Scope selector: Tenant | Checked | `scope` |
 | 4 | Scope selector: Namespace | Checked | `scope` |
@@ -199,12 +200,12 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 90 | Watch: a key | None (page opened) | `every-view` |
-| 91 | Watch: the keys under a prefix | None | |
-| 92 | Watch: a service's health | None | |
-| 93 | Watch: the sessions | None | |
-| 94 | Watch: the event stream | None | |
-| 95 | Watch: the problems (no key, no service); the log; the address it keeps | None | |
+| 90 | Watch: a key | Checked | `watch-key` |
+| 91 | Watch: the keys under a prefix | Checked | `watch-prefix` |
+| 92 | Watch: a service's health | Checked | `watch-service` |
+| 93 | Watch: the sessions | Checked | `watch-sessions` |
+| 94 | Watch: the event stream | Checked | `watch-events` |
+| 95 | Watch: missing key and service names, the log and the saved address | Checked | `watch-key`, `watch-prefix`, `watch-service`, `watch-sessions`, `watch-events` |
 
 ### 5.8 Operate
 
@@ -295,6 +296,7 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 | After step 4 | 68 | 4 (items 15, 16, 51, 65) | 11 | 67 |
 | After step 5 | 77 | 3 (items 15, 16, 51) | 11 | 59 |
 | After step 6 | 87 | 3 (items 15, 16, 51) | 8 | 52 |
+| After step 7 | 93 | 3 (items 15, 16, 51) | 8 | 46 |
 
 ## 6. What is not a browser item
 
@@ -318,13 +320,14 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
    problems and Cancel, a create refused as exists, "Create a session first", an acquisition refused (items 58 to 75).
 6. [x] **Sessions and locks.** Lock delay and behaviour, the node filter, the links, a session's fields and held keys,
    renewals from the page and a client, why the session ended, and the Locks page's three tables (items 76 to 89).
-7. [ ] **Watches.** Each of the five targets started, a change made through the API, and its delivery logged
-   (items 90 to 95). Written in `DockerAdminUiBrowserTest`. Awaiting verification.
+7. [x] **Watches.** Each of the five targets started, a change made through the API, and its delivery logged
+   (items 90 to 95). Verified on build 105.
 8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API, a server's match index,
    lag and last contact with them (item 51); their links; the Events filters and export; the Configuration filters
-   (items 96 to 107).
+   (items 96 to 107). Four journeys written, awaiting Jenkins.
 9. [ ] **Govern.** The tenants and namespaces tables and links, the scope pages' tables and events, the name rule,
-   and the Audit page's filters, records and paging after decision 4 is settled (items 108 to 121).
+   and the Audit page's filters, records and paging (items 108 to 121). Decision 4 settled. Three journeys
+   written, awaiting Jenkins.
 10. [ ] **Access.** The status page against `/v1/acl/status`, the Access links, identities, Copy, the token filters,
     the token and policy pages' fields and links, the Delete button, a policy's linked tokens, the refusals of
     section 5.2, and the Explain page (items 122 to 144, 33).
@@ -446,7 +449,7 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
 - **[Build 104](http://192.168.137.32:8080/job/Qraft/104/) on `17edcdb`, 2026-12-24.** The documentation update
   after step 6 passed all coverage gates and the same test counts as build 103, with no failures, errors or skips.
   The audit of 962 files found no unflagged error or stack trace. The build predates the five Watches tests.
-- **Step 7, Watches (2026-12-24), awaiting Jenkins.** Five independent journeys enter through the Watches link.
+- **Step 7, Watches (2026-12-24).** Five independent journeys enter through the Watches link.
   Each starts its target on the page and checks the address, form, start row and log order. The four indexed
   watches compare deliveries with the response body and `X-Qraft-Index` from the server serving the page. The
   event stream uses that server's own journal. The distinction follows the
@@ -463,3 +466,30 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
     advance the applied index. Each change must cover its journal entry and stay within a subsequent API read.
   - `watch-events` (94, 95) checks the initial count between two journal reads because each read is itself
     audited. It checks that a key write and deletion appear once each, newest first, with their committed indexes.
+- **[Build 105](http://192.168.137.32:8080/job/Qraft/105/) on `e58d2be`, 2026-12-24.** The 2,156 default
+  tests, 480 Vitest tests, 38 end-to-end tests and 78 Docker and slow tests passed, with no skips. All coverage
+  gates passed. All 25 journeys passed in 313.1 s, including `watch-key` (7.4 s), `watch-prefix` (5.8 s),
+  `watch-service` (7.5 s), `watch-sessions` (6.0 s) and `watch-events` (4.9 s). The audit of 960 files
+  found no unflagged error or stack trace. The verified count is 93. The seven journeys below came later.
+- **Step 8, Operate (2026-12-24), awaiting Jenkins.** Four journeys in `DockerAdminUiBrowserTest`.
+  - `cluster-overview` (51, 96 to 98, 100) checks the leader's summary, ten most recent system events or
+    fewer, links, both membership tables, quorum and storage fields. It writes enough entries to exercise
+    a real snapshot. As in hashicorp/raft, peer progress belongs to the leader. Pausing live updates lets
+    each newly opened page read once. The test keeps the responses the page reads for the times, indexes,
+    queue depth and system events that can change before a second request.
+  - `follower-progress` (51, 98) checks both tables on another server and the explanation naming the leader.
+  - `events-filter` (102 to 105) narrows a mix of commits and audit requests by category, severity, scope,
+    term, least committed index and correlation ID. It checks the name and JSON of the file offered for
+    download against two commits in newest-first order.
+  - `configuration` (106, 107) compares the startup file, time and every setting with the server, combines the
+    source and name filters, clears them and follows the Raft Members link.
+- **Step 9, Govern (2026-12-24), awaiting Jenkins.** Three journeys in the same class.
+  - `tenancy-pages` (109, 110, 114, 115, 118) checks both creation forms, their name rule and Cancel. It
+    totals a tenant's namespaces, follows links in both directions and checks services, held keys and recent
+    events in a scope containing both a free and a held key.
+  - `audit-journal` (119) checks the warning about retention and a request arriving live on server1.
+  - `audit-file` (120, 121) uses the per-server audit file of decision 4, as in Consul's file sink. The
+    filter names a fresh scope so the audit reads themselves cannot displace a record. The 101 allowed
+    requests fill one page and leave one record at the byte offset the server returns. The journey checks
+    Older and Newest, all filters, the exclusive time boundary and a denied request's link to its event.
+    The failed result filter expects an empty page. No server fault is injected.
