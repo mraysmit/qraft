@@ -220,16 +220,37 @@ For each committed change the journeys check both the page's outcome and the API
 [browser coverage inventory](../docs-design/task-list-ui-browser-coverage-2026-12-24.md). Three more are partly
 checked, eight have only been opened or used, and 46 remain unchecked.
 
-Seven further journeys await Jenkins verification. Four cover Operate and three cover Govern. The ACL test
-cluster keeps an audit file on server2 only, so the Audit journeys can check both the journal on server1 and
-file paging on server2. The Events export starts a real JSON download in the browser running the journey.
+Build 106 passed six of the seven new Operate and Govern journeys. The ACL test cluster keeps an audit file
+on server2 only, so the Audit journeys check both the journal on server1 and file paging on server2. Chromium
+reported the Events download over plain HTTP as insecure. The fixture change and five new Access tests await
+a clean run. The Events export starts a real JSON download and Copy uses the real clipboard. In headed mode
+these use the workstation's download directory and clipboard.
 
-`DockerAdminUiFailoverBrowserTest` has its own cluster: the interface, served by a follower, follows the leader's
-container stopped to the leader the others elect, and a key created through it commits; the stopped server is then
-removed through Raft Members, after a review that is first cancelled. Each journey fails on any
-warning or error in the browser's console, a content security policy violation included, but those it declares by a
-pattern of its own, matched whole: a 404 for what the journey deleted or a folder it left empty, and a 403 for what
-its restricted token is refused. A failing journey leaves the page as the browser showed it in
+For those two journeys, `AdminUiBrowserFixture` reaches server1 over loopback. In Docker a socat container
+shares the browser's network namespace, listens on `127.0.0.1:18080` and forwards to `server1:8080`. Its log
+is archived as `browser-loopback`. Headed Chrome already reaches server1 over loopback.
+
+The pending journeys also check navigation, the token menu, read consistency, paused and resumed reads,
+the status strip and both audit links. To lose an answer, the browser cancels one successful response body
+before the page reads it. The test checks the committed key or token through the API, then uses the page's
+recovery controls. A repeat conditional create must leave the first key intact. A token create offers no retry.
+
+`DockerAdminUiFailoverBrowserTest` has its own cluster. After the leader stops, the page served by a follower
+shows the newly elected leader. The test creates a key and verifies that it commits. It cancels a removal
+review, then removes the stopped server through Raft Members. The new retry journey partitions the two
+surviving voters, checks the rejection of a policy write and submits again once both recover. The last
+journey checks what the leader reports after removing itself.
+
+`DockerAdminUiOpenBrowserTest` uses an isolated development cluster with a client. It checks the warnings
+on a server without access control, the client's registration and the operator token for a single removal.
+The corrupt follower test in `DockerDurableRestartTest` also opens a browser on that follower to compare
+the storage warning with the reason the server gives for fencing itself.
+
+Each journey fails on any browser console warning or error, including a content security policy violation,
+unless the whole entry matches a pattern declared for that journey. The journeys declare specific responses
+for invalid policy rules (400), refused access (403), missing resources (404), a blocked deletion of the last
+permanent writer (409), a write during the partition (503) and a server reporting it is not ready (503).
+A failing journey leaves the page in
 `target/browser-screenshots/`. The browser container's own output is archived and audited with the cluster's. The
 browser, the sign-in, the journey and the API checks are `AdminUiBrowserFixture`.
 
@@ -261,7 +282,7 @@ commands themselves are in [docker/README.md](../docker/README.md).
 | `target/site/jacoco/index.html` | The coverage report, written in `test` |
 | `target/site/ui-coverage/index.html` | The interface's coverage report, written by Vitest in `test` |
 | `target/ui-contract/` | The answers `AdminUiDataContractTest` read from a real server, which Vitest's contract test parses |
-| `target/browser-screenshots/` | The page as the browser showed it, from a failing journey of `DockerAdminUiBrowserTest` or `DockerAdminUiFailoverBrowserTest` |
+| `target/browser-screenshots/` | The page as the browser showed it when a journey in `AdminUiBrowserFixture` failed |
 | `logs/qraft-maven-tests-<timestamp>.log` | The application log of a test JVM, from `src/test/resources/logback-test.xml`. Each JVM writes its own file, named for the second it started, so a helper JVM on the test classpath writes one too |
 | `logs/docker/<TestClass>/` | One archive per container or helper process of a Docker class, audited and flagged at class teardown |
 | `logs/phase3-runtime-process-<mode>-<id>/` | The console and file logs of the fresh server and client JVMs that `RuntimeLoggingTest` starts with the production Logback configuration |

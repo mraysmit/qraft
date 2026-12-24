@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.openqa.selenium.By;
+import org.openqa.selenium.Keys;
 import org.openqa.selenium.WebElement;
 import org.testcontainers.containers.ComposeContainer;
 
@@ -88,13 +89,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-12
- * @version 2.6
+ * @version 2.7
  */
 @Tag("docker")
 @Timeout(value = 15, unit = TimeUnit.MINUTES)
 class DockerAdminUiBrowserTest {
     /** The accessor ID of the built-in global-management policy every server installs. */
     private static final String GLOBAL_MANAGEMENT_POLICY = "00000000-0000-0000-0000-000000000001";
+    private static final String GLOBAL_READ_ONLY_POLICY = "00000000-0000-0000-0000-000000000002";
+    private static final String ANONYMOUS_ACCESSOR = "00000000-0000-0000-0000-000000000002";
+    private static final String ACL_STATUS = "/v1/internal/ui/acl/status";
+    private static final String POLICIES = "/v1/acl/policies";
+    private static final String TOKENS = "/v1/acl/tokens";
+    private static final String TOKEN = "/v1/acl/token/";
+    private static final String POLICY = "/v1/acl/policy/";
+    private static final String STRIP = "//section[@aria-label='Cluster status']";
+    private static final String MANAGEMENT_BANNER = "//*[@aria-label='Management token in use']";
     private static final ObjectMapper JSON = new ObjectMapper();
     /** Every health, what needs attention first, as the interface orders them. */
     private static final List<String> HEALTHS =
@@ -181,7 +191,21 @@ class DockerAdminUiBrowserTest {
             for (WebElement link : browser.page.findElements(By.xpath("//nav[@aria-label='Primary']//a"))) {
                 addresses.add(link.getDomProperty("href"));
             }
-            assertTrue(addresses.size() >= 15, "the navigation of a management token: " + addresses);
+            List<String> pages = List.of("Services", "Nodes and Clients", "Health Checks", "Key/Value", "Sessions",
+                    "Locks", "Watches", "Cluster Overview", "Raft Members", "Storage & Snapshots", "Events",
+                    "Configuration", "Tenants", "Namespaces", "Audit", "Access");
+            List<String> paths = List.of("", "nodes", "checks", "kv", "sessions", "locks", "watches", "cluster",
+                    "members", "storage", "events", "configuration", "tenants", "namespaces", "audit", "access");
+            browser.reads("//nav[@aria-label='Primary']//a", () -> pages);
+            assertEquals(paths.stream().map(path -> ui + path).toList(), List.copyOf(addresses));
+            // Start at Access so even the link back to the landing page must change the view.
+            for (int i = pages.size() - 1; i >= 0; i--) {
+                String title = pages.get(i);
+                browser.click("//nav[@aria-label='Primary']//a[normalize-space()='" + title + "']");
+                browser.shown("//h2[normalize-space()='" + (title.equals("Access") ? "Access control" : title) + "']");
+                assertEquals(ui + paths.get(i), browser.page.getCurrentUrl());
+                browser.shown(MANAGEMENT_BANNER);
+            }
             addresses.addAll(List.of(ui + "services/" + service,
                     ui + "kv?path=" + URLEncoder.encode(key, StandardCharsets.UTF_8),
                     ui + "access/policies/" + GLOBAL_MANAGEMENT_POLICY,
@@ -196,6 +220,223 @@ class DockerAdminUiBrowserTest {
                         !browser.present("//*[@role='alert' and contains(@aria-label, 'could not be')]"));
                 assertFalse(browser.page.getPageSource().contains("No such view"), address);
             }
+            browser.page.get(ui + name());
+            browser.shown("//h2[.='No such view']");
+            browser.shown("//span[.='This address does not name a view of the interface.']");
+            followLink("Services", "Services");
+            assertEquals(ui, browser.page.getCurrentUrl());
+            browser.shown("//a[.='" + service + "']");
+        });
+    }
+
+    /** Change from management to a scoped token. Lose one real permission answer, then recheck the same token. */
+    @Test
+    void changingTokenChecksItsGrantsAndShowsItsIdentitiesAndExpiry() throws Exception {
+        browser.journey("change-token", () -> {
+            String description = name();
+            String roleName = name();
+            String service = name();
+            JsonNode role = browser.json("PUT", "/v1/acl/role", """
+                    {"name":"%s","policies":[{"id":"%s"}]}
+                    """.formatted(roleName, GLOBAL_READ_ONLY_POLICY));
+            try {
+                JsonNode token = browser.json("PUT", "/v1/acl/token", """
+                        {"description":"%s","expirationTtl":"30m","policies":[{"id":"%s"}],"roles":[{"name":"%s"}],
+                         "nodeIdentities":[{"nodeName":"%s"}],"serviceIdentities":[{"serviceName":"%s",
+                         "tenant":"default","namespace":"default"}]}
+                        """.formatted(description, GLOBAL_READ_ONLY_POLICY, roleName, NODE, service));
+                try {
+                    changeToken(token, roleName, service);
+                } finally {
+                    browser.json("DELETE", TOKEN + token.required("accessorId").asText(), null);
+                }
+            } finally {
+                browser.json("DELETE", "/v1/acl/role/" + role.required("id").asText(), null);
+            }
+        });
+    }
+
+    private static void changeToken(JsonNode token, String roleName, String service) throws Exception {
+        String secret = token.required("secretId").asText();
+        HttpResponse<String> answer = browser.getFrom("server1", secret, TOKEN + "self");
+        assertEquals(200, status(answer));
+        JsonNode self = JSON.readTree(answer.body());
+        assertEquals(roleName, self.required("roles").get(0).required("name").asText());
+        assertEquals(service, self.required("serviceIdentities").get(0).required("serviceName").asText());
+        browser.signIn(browser.ui(), MANAGEMENT);
+        browser.shown(MANAGEMENT_BANNER + "//*[.='Signed in with the management token: unrestricted access. "
+                + "Use a scoped token for routine work.']");
+        browser.click("//button[@aria-label='Token in use']");
+        String menu = "//div[@aria-label='Token details']";
+        browser.shown(menu + "/div[.='Does not expire']");
+        browser.click(menu + "//button[.='Change token']");
+        browser.shown("//input[@aria-label='Token secret']");
+        assertEquals("", held("input[aria-label='Token secret']"));
+        browser.gone(MANAGEMENT_BANNER);
+
+        loseNextAnswer("/v1/internal/acl/authorize");
+        browser.type("input[aria-label='Token secret']", secret);
+        browser.click("//button[@type='submit']");
+        browser.shown("//*[.='The token could not be checked']");
+        assertAnswerLost("/v1/internal/acl/authorize");
+        browser.gone("//nav[@aria-label='Primary']");
+        browser.button("Try again");
+        String description = self.required("description").asText();
+        assertEquals("Token: " + description, browser.text("//button[@aria-label='Token in use']"));
+        browser.gone(MANAGEMENT_BANNER);
+        browser.click("//button[@aria-label='Token in use']");
+        browser.reads(menu + "/div[not(*)]", () -> List.of("Accessor ID " + self.required("accessorId").asText(),
+                "Description " + description, "Policies: " + self.required("policies").get(0).required("name").asText(),
+                "Roles: " + roleName, "Node identity " + NODE,
+                "Service identity " + serviceIdentity(self.path("serviceIdentities").get(0)), expiry(self)));
+        browser.shown(menu + "//*[starts-with(., 'Expires in ') and contains(., ' minutes: sign in with another "
+                + "token before then.')]");
+        browser.click(menu + "//button[.='Sign out']");
+        browser.shown("//input[@aria-label='Token secret']");
+    }
+
+    /**
+     * Cancel one successful response stream after its headers arrive, before the interface reads its body.
+     * The request reaches the real cluster. No answer is substituted. Restore the reader before the next read.
+     */
+    private static void loseNextAnswer(String path) {
+        browser.page.executeScript("""
+                const path = arguments[0], text = Response.prototype.text;
+                window.discardedAnswer = null;
+                Response.prototype.text = async function () {
+                    if (this.ok && new URL(this.url).pathname === path) {
+                        Response.prototype.text = text;
+                        await this.body.cancel();
+                        if (this.bodyUsed) window.discardedAnswer = path;
+                    }
+                    return text.call(this);
+                };
+                """, path);
+    }
+
+    private static void assertAnswerLost(String path) {
+        assertEquals(path, browser.page.executeScript("return window.discardedAnswer"));
+    }
+
+    /** A lost answer to a conditional create permits another attempt only after a read. It cannot overwrite the key. */
+    @Test
+    void aLostKeyAnswerOffersAReadThenAnotherConditionalCreate() throws Exception {
+        browser.journey("unknown-key", () -> {
+            String key = name();
+            String path = "/v1/kv/" + key;
+            // Listing an empty folder answers 404. This journey needs only the create's response to fail.
+            browser.put(name(), "another key");
+            browser.signIn(browser.ui(), MANAGEMENT);
+            openPage("Key/Value");
+            browser.button("Create a key");
+            browser.type("input[aria-label='Name']", key);
+            browser.type("textarea[aria-label='New value']", "first");
+            createWithoutAnswer(path);
+            assertEquals("first", browser.raw(key));
+            JsonNode created = entryOf(key);
+            long index = created.required("ModifyIndex").asLong();
+            browser.button("Read the current state");
+            browser.shown("//section[@aria-label='Outcome']/p[.='The entry is at index " + index
+                    + " now, its value 5 bytes.']");
+            browser.button("Submit again");
+            browser.shown("//section[@aria-label='Outcome']//*[.='Rejected: it conflicts with the current state "
+                    + "(exists): a key of this name already exists']");
+            browser.gone("//button[normalize-space()='Submit again']");
+            assertEquals(created, entryOf(key));
+        });
+    }
+
+    /** A token create cannot safely be repeated. The page locates the token whose secret was lost. */
+    @Test
+    void aLostTokenAnswerOffersOnlyAReadAndTheLinkToTheOneTokenCreated() throws Exception {
+        browser.journey("unknown-token", () -> {
+            String description = name();
+            browser.signIn(browser.ui(), MANAGEMENT);
+            browser.page.get(browser.ui() + "access/tokens");
+            browser.button("Create token");
+            browser.type("input[aria-label='Description']", description);
+            createWithoutAnswer("/v1/acl/token");
+            browser.gone("//section[@aria-label='New secret']");
+            List<String> tokens = accessorsNamed(description);
+            assertEquals(1, tokens.size());
+            String accessor = tokens.getFirst();
+            try {
+                browser.button("Read the current state");
+                String outcome = "//section[@aria-label='Outcome']";
+                browser.shown(outcome + "/p[starts-with(., '1 token has the description " + description
+                        + ":') and contains(., 'Delete it before creating again')]/a[.='" + accessor + "']");
+                browser.reads(outcome + "//button", () -> List.of("Read the current state", "Close"));
+                assertEquals(tokens, accessorsNamed(description));
+                browser.click(outcome + "//a[.='" + accessor + "']");
+                browser.shown("//h2[.='Token " + description + "']");
+                browser.shown("//dd[.='" + accessor + "']");
+                browser.page.get(browser.ui());
+            } finally {
+                browser.json("DELETE", TOKEN + accessor, null);
+            }
+        });
+    }
+
+    private static List<String> accessorsNamed(String description) {
+        return StreamSupport.stream(browser.readFrom("server1", TOKENS).spliterator(), false)
+                .filter(token -> description.equals(token.path("description").asText()))
+                .map(token -> token.required("accessorId").asText()).toList();
+    }
+
+    private static void createWithoutAnswer(String path) {
+        browser.button("Review");
+        loseNextAnswer(path);
+        assertEquals("Outcome unknown: the request was sent and no answer came. The change may or may not have been applied.",
+                browser.submit("Create"));
+        assertAnswerLost(path);
+        browser.reads("//section[@aria-label='Outcome']//button", () -> List.of("Read the current state", "Close"));
+    }
+
+    /** Each selector change must read the same key again even while following the key is paused. */
+    @Test
+    void aPausedKeyReadsInEachConsistencyAndFollowsChangesAgainOnResume() throws Exception {
+        browser.journey("read-consistency", () -> {
+            String key = name();
+            // Consistent reads need a quorum confirmation. A follower does not forward them.
+            String leader = browser.leader();
+            String ui = browser.ui(leader);
+            browser.put(key, "original");
+            browser.signIn(ui, MANAGEMENT);
+            browser.page.get(ui + keyValue(key));
+            browser.reads("//pre[@aria-label='Value']", () -> List.of("original"));
+            browser.button("Pause live updates");
+            browser.shown("//span[contains(., 'Applied index ') and contains(., 'live updates paused')]");
+            String previous = "original";
+            for (String mode : List.of("Consistent", "Stale", "Default")) {
+                String value = name();
+                browser.put(key, value);
+                String option = mode.toLowerCase(Locale.ROOT);
+                HttpResponse<String> read = browser.getFrom(leader, MANAGEMENT,
+                        "/v1/kv/" + key + "?raw" + (mode.equals("Default") ? "" : "&" + option));
+                assertEquals(200, status(read));
+                assertEquals(option, read.headers().firstValue("X-Qraft-Consistency").orElseThrow());
+                assertEquals(value, read.body());
+                assertEquals(previous, browser.text("//pre[@aria-label='Value']"));
+                browser.chooseIn("Consistency", mode);
+                String query = mode.equals("Default") ? "" : "consistency=" + option + "&";
+                String detail = switch (mode) {
+                    case "Consistent" -> "Consistent read: confirmed by the leader";
+                    case "Stale" -> "Stale read: this server's applied state";
+                    default -> "Default consistency: this server's applied state";
+                };
+                browser.reads("//pre[@aria-label='Value']", () -> List.of(value));
+                assertEquals(ui + "kv?" + query + "path=" + key, browser.page.getCurrentUrl());
+                browser.shown("//span[contains(., \"" + detail + "\") and contains(., 'live updates paused')]");
+                previous = value;
+            }
+            browser.put(key, "while paused");
+            assertEquals(previous, browser.text("//pre[@aria-label='Value']"));
+            browser.button("Resume live updates");
+            browser.shown("//span[.='Live updates on']");
+            browser.reads("//pre[@aria-label='Value']", () -> List.of("while paused"));
+            browser.put(key, "while following");
+            browser.reads("//pre[@aria-label='Value']", () -> List.of("while following"));
+            assertEquals("while following", browser.getFrom(leader, MANAGEMENT, "/v1/kv/" + key + "?raw").body());
         });
     }
 
@@ -210,6 +451,7 @@ class DockerAdminUiBrowserTest {
         String ui = browser.ui();
         String key = name();
         browser.journey("key-changes", List.of(refused(ui, "/v1/kv/" + key, 404, "Not Found")), () -> {
+            browser.put(name(), "another key");
             browser.signIn(ui, MANAGEMENT);
             browser.page.get(ui + "kv");
             browser.button("Create a key");
@@ -597,6 +839,11 @@ class DockerAdminUiBrowserTest {
                     .findElements(By.xpath("//nav[@aria-label='Primary']//span[@data-nav-group]")).stream()
                     .map(group -> group.getDomAttribute("data-nav-group")).toList());
             assertEquals("Token: " + prefix, browser.text("//button[@aria-label='Token in use']"));
+            browser.shown("//span[.='The scopes are listed with operator:read.']");
+            browser.reads(STRIP + "//span[contains(concat(' ', @class, ' '), ' ant-typography ')]",
+                    () -> List.of("The cluster's status needs operator:read.", "Security profile: development",
+                            "Access control: on"));
+            browser.gone(MANAGEMENT_BANNER);
 
             browser.page.get(ui + "cluster");
             browser.shown("//*[normalize-space()='Your token may not read Cluster Overview: it needs operator:read.']");
@@ -607,9 +854,24 @@ class DockerAdminUiBrowserTest {
             assertFalse(browser.present("//button[normalize-space()='Edit']"));
 
             browser.page.get(ui + "kv?path=" + URLEncoder.encode(outside, StandardCharsets.UTF_8));
-            browser.shown("//*[@role='alert' and @aria-label='The key could not be read']");
+            String failure = "//*[@role='alert' and @aria-label='The key could not be read']";
+            browser.shown(failure);
+            // Stop the automatic retry. Only Read again can replace this refusal with the newly permitted value.
+            browser.button("Pause live updates");
+            browser.shown("//span[.='Live updates paused']");
+            assertEquals(403, status(browser.as(secret, "GET", "/v1/kv/" + outside, null)));
+            browser.json("PUT", POLICY + policyId, """
+                    {"name":"%s","rules":{"key_prefix":{"%s/":{"policy":"read"}},"key":{"%s":{"policy":"read"}}}}
+                    """.formatted(prefix, prefix, outside));
+            await().atMost(WAIT).until(() -> status(browser.as(secret, "GET", "/v1/kv/" + outside, null)) == 200);
+            browser.click(failure + "//button[normalize-space()='Read again']");
+            browser.reads("//pre[@aria-label='Value']", () -> List.of(browser.raw(outside)));
+            browser.gone(failure);
 
             browser.signOut();
+            browser.click("//button[@type='submit']");
+            browser.shown("//*[@role='alert' and normalize-space()='Enter the secret of your token.']");
+            browser.gone("//nav[@aria-label='Primary']");
             browser.type("input[aria-label='Token secret']", UUID.randomUUID().toString());
             browser.click("//button[@type='submit']");
             browser.shown("//*[normalize-space()='The server does not know this token: it is unknown, has expired, or "
@@ -1455,7 +1717,7 @@ class DockerAdminUiBrowserTest {
                 List<JsonNode> writes = eventsOf("server1", query + "&category=domain&key=" + key);
                 assertEquals(2, writes.size());
 
-                browser.signIn(browser.ui(), MANAGEMENT);
+                browser.signIn(browser.loopbackUi(), MANAGEMENT);
                 openPage("Events");
                 browser.shown("//span[starts-with(., 'Following from cursor ')]");
                 eventFilter("Event tenant", " " + tenant + " ");
@@ -1547,6 +1809,81 @@ class DockerAdminUiBrowserTest {
                 browser.json("DELETE", "/v1/tenant/" + tenant, null);
             }
         });
+    }
+
+    /** Follow the create's event and the edit's file record. Each must carry that write's own response header. */
+    @Test
+    void aCommittedKeyLinksToItsOwnAuditEventAndRecord() throws Exception {
+        browser.journey("outcome-audit", () -> {
+            String tenant = name();
+            String namespace = name();
+            String key = name();
+            String ui = browser.ui("server2");
+            String scope = "tenant=" + tenant + "&namespace=" + namespace;
+            String[] headers = {"X-Qraft-Tenant", tenant, "X-Qraft-Namespace", namespace};
+            createScope(tenant, namespace);
+            try {
+                // Give the folder a real entry and wait for the file-writing server to have applied it.
+                String other = name();
+                browser.put(other, "another key", headers);
+                await().atMost(WAIT).until(() -> status(browser.getFrom("server2", MANAGEMENT,
+                        "/v1/kv/" + other, headers)) == 200);
+                browser.signIn(ui, MANAGEMENT);
+                browser.page.get(ui + "kv?" + scope);
+                browser.button("Create a key");
+                browser.type("input[aria-label='Name']", key);
+                browser.type("textarea[aria-label='New value']", "first");
+                String create = commitKeyAndReadRequest(key, "Create");
+                await().atMost(WAIT).until(() -> "first".equals(browser.raw(key, headers)));
+                followLink("Audit events of this request", "Events");
+                assertEquals(ui + "events?" + scope + "&category=audit&correlation=" + create,
+                        browser.page.getCurrentUrl());
+                assertEquals(create, held("input[aria-label='Correlation ID']"));
+                correlatedEventShown("server2", scope, create);
+
+                browser.page.get(ui + "kv?" + scope + "&path=" + key);
+                browser.button("Edit");
+                browser.replace("textarea[aria-label='New value']", "second");
+                String edit = commitKeyAndReadRequest(key, "Save");
+                assertFalse(create.equals(edit));
+                await().atMost(WAIT).until(() -> "second".equals(browser.raw(key, headers)));
+                String filter = "requestId=" + edit;
+                // The file sink is asynchronous. Open the page only once the file holds this write.
+                JsonNode page = await().atMost(WAIT).until(() -> auditPage(filter),
+                        result -> !result.required("Records").isEmpty());
+                assertEquals(1, page.path("Records").size());
+                JsonNode record = page.path("Records").get(0);
+                assertEquals(edit, record.required("RequestId").asText());
+                assertEquals(tenant + "/" + namespace, scopeOf(record));
+                assertEquals("PUT", record.required("Method").asText());
+                assertEquals("/v1/kv", record.required("Route").asText());
+                assertEquals(200, record.required("Status").asInt());
+                followLink("Audit records of this request", "Audit");
+                auditShown(scope + "&" + filter, page);
+            } finally {
+                browser.json("DELETE", "/v1/tenant/" + tenant, null);
+            }
+        });
+    }
+
+    /** Observe the actual compare-and-set answer independently of the addresses the outcome renders. */
+    private static String commitKeyAndReadRequest(String key, String action) {
+        browser.button("Review");
+        browser.page.executeScript("""
+                const path = arguments[0], text = Response.prototype.text;
+                Response.prototype.text = function () {
+                    const url = new URL(this.url);
+                    if (this.ok && url.pathname === path && url.searchParams.has('cas')) {
+                        Response.prototype.text = text;
+                        window.writeRequest = this.headers.get('X-Request-Id');
+                    }
+                    return text.call(this);
+                };
+                """, "/v1/kv/" + key);
+        browser.commit(action);
+        String request = (String) browser.page.executeScript("return window.writeRequest");
+        assertTrue(request != null && !request.isBlank(), "the committed write's X-Request-Id");
+        return request;
     }
 
     /** A server with no audit file labels the journal's limits and follows a request made after the page opened. */
@@ -1644,6 +1981,267 @@ class DockerAdminUiBrowserTest {
             } finally {
                 deleteWithItsPolicy(reader);
                 browser.json("DELETE", "/v1/tenant/" + tenant, null);
+            }
+        });
+    }
+
+    /** Each Access link, the security status and an explanation in the service identity's scope and outside it. */
+    @Test
+    void accessShowsTheWritersTheTokensDueToExpireAndWhyAnIdentityAllowsAWrite() throws Exception {
+        browser.journey("access-status", () -> {
+            String service = name();
+            String tenant = name();
+            String namespace = name();
+            JsonNode token = browser.json("PUT", "/v1/acl/token", """
+                    {"description":"%s","expirationTtl":"30m","nodeIdentities":[{"nodeName":"%s"}],
+                     "serviceIdentities":[{"serviceName":"%s","tenant":"%s","namespace":"%s"}]}
+                    """.formatted(name(), NODE, service, tenant, namespace));
+            try {
+                browser.signIn(browser.ui(), MANAGEMENT);
+                browser.click("//nav[@aria-label='Primary']//a[normalize-space()='Access']");
+                browser.shown("//h2[normalize-space()='Access control']");
+                securityShown(token.required("accessorId").asText());
+                accessLink("Tokens");
+                browser.shown("//table[@aria-label='Tokens']//a[.='" + token.path("accessorId").asText() + "']");
+                accessLink("Policies");
+                browser.shown("//table[@aria-label='Policies']//a[.='global-management']");
+                accessLink("Explain");
+                browser.replace(EXPLAIN + "input[aria-label='Resource name']", service);
+                browser.replace(EXPLAIN + "input[aria-label='Resource tenant']", tenant);
+                browser.replace(EXPLAIN + "input[aria-label='Resource namespace']", namespace);
+                explainService(token, service, tenant, namespace, true);
+                browser.replace(EXPLAIN + "input[aria-label='Resource namespace']", "default");
+                explainService(token, service, tenant, "default", false);
+                accessLink("Status");
+                securityShown(token.path("accessorId").asText());
+            } finally {
+                browser.json("DELETE", TOKEN + token.path("accessorId").asText(), null);
+            }
+        });
+    }
+
+    /** Create both kinds of identity, use the secret and links, change the policy and revoke the token itself. */
+    @Test
+    void aTokensIdentitiesExpiryPoliciesAndRevocationAgreeWithTheServer() throws Exception {
+        String ui = browser.loopbackUi();
+        List<Pattern> deleted = new ArrayList<>();
+        browser.journey("token-identities", deleted, () -> {
+            String tenant = name();
+            String namespace = name();
+            String service = name();
+            String identity = service + " in " + tenant + "/" + namespace;
+            String policy = name();
+            String description = name();
+            createScope(tenant, namespace);
+            browser.register(service, "X-Qraft-Tenant", tenant, "X-Qraft-Namespace", namespace);
+            JsonNode permanent = tokenWith(policy, "{\"operator\":\"read\"}");
+            String policyId = permanent.required("policies").get(0).required("id").asText();
+            try {
+                browser.signIn(ui, MANAGEMENT);
+                browser.page.get(ui + "access/tokens");
+                browser.button("Create token");
+                browser.type("input[aria-label='Description']", description);
+                browser.click("//input[@aria-label='Policy " + policy + "']");
+                browser.type("input[aria-label='Node identities']", NODE);
+                browser.type("input[aria-label='Service identities']", service + "@" + tenant + "/" + namespace);
+                browser.type("input[aria-label='Time to live']", "30m");
+                browser.button("Review");
+                browser.shown("//section[@aria-label='Create token']//p[.='Node identities: " + NODE + "']");
+                browser.shown("//section[@aria-label='Create token']//p[.='Service identities: " + identity + "']");
+                browser.commit("Create");
+                String secret = browser.text("//section[@aria-label='New secret']//code");
+                HttpResponse<String> self = browser.getFrom("server1", secret, TOKEN + "self");
+                assertEquals(200, status(self));
+                JsonNode token = JSON.readTree(self.body());
+                String accessor = token.required("accessorId").asText();
+                deleted.add(refused(ui, TOKEN + accessor, 404, "Not Found"));
+                assertEquals(description, token.path("description").asText());
+                assertEquals(NODE, token.path("nodeIdentities").path(0).path("nodeName").asText());
+                assertEquals(identity, serviceIdentity(token.required("serviceIdentities").get(0)));
+                assertEquals(policyId, token.path("policies").path(0).path("id").asText());
+                assertEquals(Duration.ofMinutes(30), Duration.between(Instant.parse(token.path("createTime").asText()),
+                        Instant.parse(token.required("expirationTime").asText())));
+                copyAndSignIn(secret, description);
+
+                browser.signIn(ui, MANAGEMENT);
+                browser.page.get(ui + "access/tokens");
+                tokenFiltersShown(policyId, service, token);
+                followLink(accessor, "Token " + description);
+                tokenFieldsShown(token, policy, identity);
+                followLink(NODE, "Nodes and Clients");
+                browser.shown(tableUnder("Clients") + "//td[normalize-space()='" + NODE + "']");
+                browser.page.get(ui + "access/tokens/" + accessor);
+                followLink(identity, "Service: " + service);
+                assertEquals(ui + "services/" + service + "?tenant=" + tenant + "&namespace=" + namespace,
+                        browser.page.getCurrentUrl());
+                openTab("Instances");
+                browser.shown("//td[normalize-space()='" + service + "-1']");
+                browser.page.get(ui + "access/tokens/" + accessor);
+                followLink(policy, "Policy " + policy);
+                followLink(accessor, "Token " + description);
+
+                browser.button("Edit");
+                browser.click("//input[@aria-label='Policy " + policy + "']");
+                browser.click("//input[@aria-label='Policy builtin/global-read-only']");
+                browser.button("Review");
+                reviewSays("Update token", "Policies added: builtin/global-read-only", "Policies removed: " + policy);
+                browser.commit("Save");
+                JsonNode updated = browser.readFrom("server1", TOKEN + accessor);
+                assertEquals(1, updated.required("policies").size());
+                assertEquals(GLOBAL_READ_ONLY_POLICY, updated.path("policies").get(0).path("id").asText());
+                for (String field : List.of("nodeIdentities", "serviceIdentities", "expirationTime")) {
+                    assertEquals(token.required(field), updated.required(field), field);
+                }
+                browser.closeOutcome();
+                tokenFieldsShown(updated, "builtin/global-read-only", identity);
+                browser.button("Delete");
+                String review = "//section[@aria-label='Delete token']";
+                browser.reads(review + "//dd", () -> List.of(accessor, description));
+                browser.shown(review + "//p[contains(., 'The client of node " + NODE + " becomes not ready')]");
+                browser.shown(review + "//p[.='What registers " + identity + " with this token can no longer do so.']");
+                browser.shown(review + "//p[starts-with(., 'Revocation takes effect on the leader at once')]");
+                browser.commit("Delete");
+                assertEquals(404, status(browser.getFrom("server1", MANAGEMENT, TOKEN + accessor)));
+                assertEquals(403, status(browser.getFrom("server1", secret, TOKEN + "self")));
+                browser.closeOutcome();
+                browser.shown("//h2[normalize-space()='Tokens']");
+                browser.reads(tableCells("Tokens"), () -> tokenRows(browser.readFrom("server1", TOKENS)));
+                browser.gone("//table[@aria-label='Tokens']//a[.='" + accessor + "']");
+            } finally {
+                deleteWithItsPolicy(permanent);
+                browser.json("DELETE", "/v1/tenant/" + tenant, null);
+            }
+        });
+    }
+
+    /** The policy list's counts, the three sorts of rule, both linked tokens and a prefix decision in its scope. */
+    @Test
+    void aPolicyShowsItsRulesLinksAndTheDecisionTheyGive() throws Exception {
+        browser.journey("policy-links", () -> {
+            String policy = name();
+            String tenant = name();
+            String namespace = name();
+            String rules = """
+                    {"node":{"%s":{"policy":"read"}},"operator":"read",
+                     "tenant":{"%s":{"namespace":{"%s":{"service_prefix":{"web-":{"policy":"write"}}}}}}}
+                    """.formatted(NODE, tenant, namespace);
+            JsonNode first = tokenWith(policy, rules);
+            String id = first.required("policies").get(0).required("id").asText();
+            JsonNode second = browser.json("PUT", "/v1/acl/token",
+                    "{\"description\":\"" + name() + "\",\"policies\":[{\"id\":\"" + id + "\"}]}");
+            try {
+                browser.signIn(browser.ui(), MANAGEMENT);
+                browser.page.get(browser.ui() + "access/policies");
+                policiesShown();
+                String row = "//table[@aria-label='Policies']//tr[td[1]='" + policy + "']";
+                browser.reads(row + "/td[3]", () -> List.of("node " + NODE
+                        + ": read; service_prefix \"web-\": write; operator: read"));
+                followLink(policy, "Policy " + policy);
+                JsonNode current = browser.readFrom("server1", POLICY + id);
+                assertEquals(JSON.readTree(rules), current.required("rules"));
+                assertEquals(current.path("rules"), JSON.readTree(browser.text("//pre")));
+                browser.reads("//section[@aria-label='Rules']//tbody/tr/td", () -> List.of(
+                        "node " + NODE, "Exact name", "read", "",
+                        "service_prefix \"web-\"", "Prefix", "write", "Tenant " + tenant + ", namespace " + namespace,
+                        "operator", "The resource", "read", ""));
+                JsonNode linked = browser.readFrom("server1", TOKENS + "?policy=" + id);
+                assertEquals(2, linked.size());
+                browser.reads("//section[@aria-label='Linked tokens']//li", () -> cells(linked, token ->
+                        List.of(token.required("accessorId").asText() + " " + token.required("description").asText())));
+                browser.replace(EXPLAIN + "input[aria-label='Resource name']", "web-api");
+                browser.replace(EXPLAIN + "input[aria-label='Resource tenant']", tenant);
+                browser.replace(EXPLAIN + "input[aria-label='Resource namespace']", namespace);
+                explain(second, "write", "Allowed: decided by the rule service_prefix \"web-\": write of policy "
+                        + policy + ".");
+                followLink(second.path("accessorId").asText(), "Token " + second.path("description").asText());
+                assertEquals(browser.ui() + "access/tokens/" + second.path("accessorId").asText(),
+                        browser.page.getCurrentUrl());
+            } finally {
+                browser.page.get("about:blank");
+                browser.json("DELETE", TOKEN + second.path("accessorId").asText(), null);
+                deleteWithItsPolicy(first);
+            }
+        });
+    }
+
+    /** Reject broken JSON locally, an unknown rule on submission, and a save after another writer's deletion. */
+    @Test
+    void thePolicyFormDistinguishesBadJsonAnInvalidRuleAndAMissingPolicy() throws Exception {
+        String ui = browser.ui();
+        List<Pattern> refusals = new ArrayList<>(List.of(refused(ui, "/v1/acl/policy", 400, "Bad Request")));
+        browser.journey("policy-refusals", refusals, () -> {
+            String policy = name();
+            browser.signIn(ui, MANAGEMENT);
+            browser.page.get(ui + "access/policies");
+            browser.button("Create policy");
+            browser.type("input[aria-label='Name']", policy);
+            String rules = "textarea[aria-label='Rules (JSON)']";
+            browser.replace(rules, "{");
+            browser.button("Review");
+            browser.shown("//section[@aria-label='Policy form']//*[starts-with(., 'The rules are not valid JSON:')]");
+            browser.replace(rules, "[]");
+            browser.button("Review");
+            browser.shown("//section[@aria-label='Policy form']//*[.='The rules must be a JSON object.']");
+            browser.replace(rules, "{\"unknown_resource\":\"read\"}");
+            browser.button("Review");
+            refusedChange("Create", "Rejected by validation: ACL rules, at unknown_resource: "
+                    + "not an ACL resource or field this server knows");
+            assertNull(policyNamedOrNull(policy));
+
+            JsonNode saved = browser.json("PUT", "/v1/acl/policy", "{\"name\":\"" + policy
+                    + "\",\"rules\":{\"operator\":\"read\"}}");
+            String id = saved.required("id").asText();
+            refusals.add(refused(ui, POLICY + id, 404, "Not Found"));
+            browser.page.get(ui + "access/policies/" + id);
+            browser.shown("//h2[.='Policy " + policy + "']");
+            browser.button("Pause live updates");
+            browser.button("Edit");
+            browser.replace("input[aria-label='Description']", "concurrent edit");
+            browser.button("Review");
+            browser.shown("//section[@aria-label='Update policy']");
+            assertTrue(browser.json("DELETE", POLICY + id, null).asBoolean());
+            refusedChange("Save", "Not found: ACL not found: no such policy " + id);
+            assertNull(policyNamedOrNull(policy));
+        });
+    }
+
+    /** An expiring writer cannot revoke the last permanent writer, or submit a review after losing acl:write. */
+    @Test
+    void accessProtectsTheLastPermanentWriterAndChecksPermissionAgainAtSubmission() throws Exception {
+        String ui = browser.ui();
+        String permanent = browser.readFrom("server1", TOKEN + "self").required("accessorId").asText();
+        browser.journey("access-guards", List.of(refused(ui, TOKEN + permanent, 409, "Conflict"),
+                refused(ui, "/v1/acl/policy", 403, "Forbidden")), () -> {
+            String policyName = name();
+            String id = browser.json("PUT", "/v1/acl/policy", "{\"name\":\"" + policyName
+                    + "\",\"rules\":{\"acl\":\"write\"}}").required("id").asText();
+            JsonNode writer = browser.json("PUT", "/v1/acl/token", "{\"expirationTtl\":\"30m\","
+                    + "\"policies\":[{\"id\":\"" + id + "\"}]}");
+            try {
+                JsonNode writers = browser.readFrom("server1", ACL_STATUS).required("aclWriters");
+                assertEquals(1, writers.size());
+                assertEquals(permanent, writers.get(0).path("accessorId").asText());
+                browser.signIn(ui, writer.required("secretId").asText());
+                browser.page.get(ui + "access/tokens/" + permanent);
+                browser.button("Delete");
+                browser.shown("//section[@aria-label='Delete token']//*[contains(., 'refuse its deletion (acl_lockout)')]");
+                refusedChange("Delete", "Refused to protect the cluster's integrity (acl_lockout): "
+                        + "No token would hold acl:write without an expiry after this change, so it is refused");
+                assertEquals(writers, browser.readFrom("server1", ACL_STATUS).path("aclWriters"));
+
+                accessLink("Policies");
+                String proposed = name();
+                browser.button("Create policy");
+                browser.type("input[aria-label='Name']", proposed);
+                browser.button("Review");
+                browser.shown("//section[@aria-label='Create policy']");
+                browser.json("PUT", POLICY + id, "{\"name\":\"" + policyName + "\",\"rules\":{\"acl\":\"read\"}}");
+                refusedChange("Create", "Refused: your token lacks the permission. Permission denied: token with "
+                        + "AccessorID '" + writer.path("accessorId").asText() + "' lacks permission 'acl:write'");
+                assertNull(policyNamedOrNull(proposed));
+                browser.signOut();
+            } finally {
+                deleteWithItsPolicy(writer);
             }
         });
     }
@@ -1765,7 +2363,8 @@ class DockerAdminUiBrowserTest {
      */
     private static void pauseOn(String server) {
         browser.signIn(browser.ui(server), MANAGEMENT);
-        browser.shown("//span[starts-with(., 'Quorum: ') and not(contains(., 'reading'))]");
+        browser.reads(STRIP + "//span[contains(concat(' ', @class, ' '), ' ant-typography ')]",
+                () -> statusItems(server));
         browser.button("Pause live updates");
         browser.shown("//button[normalize-space()='Resume live updates']");
         browser.page.executeScript("""
@@ -1783,6 +2382,34 @@ class DockerAdminUiBrowserTest {
                     return body;
                 };
                 """, MEMBERS, STORAGE, EVENTS);
+    }
+
+    /** The strip includes progress only on the leader. Read while still following, so changing lag can settle. */
+    private static List<String> statusItems(String server) {
+        JsonNode status = browser.readFrom(server, "/raft/status");
+        JsonNode members = browser.readFrom(server, MEMBERS);
+        JsonNode security = browser.readFrom(server, ACL_STATUS);
+        assertEquals("ready", browser.readFrom(server, "/health/ready").required("status").asText());
+        String role = status.required("state").asText();
+        String leader = status.required("leaderId").asText();
+        assertEquals(leader, members.required("leaderId").asText());
+        List<String> items = new ArrayList<>(List.of("Answering node: " + status.required("nodeId").asText(),
+                "Role: " + role.charAt(0) + role.substring(1).toLowerCase(Locale.ROOT),
+                "Leader: " + leader, "Term: " + status.required("term").asText(), "Readiness: Ready"));
+        if (server.equals(leader)) {
+            JsonNode quorum = members.required("quorum");
+            items.add("Quorum: " + quorum.required("reachableVoters").asText() + " of "
+                    + quorum.required("voters").asText() + " voters reachable");
+            items.add("Failure tolerance: " + quorum.required("failureTolerance").asText());
+            long lag = 0;
+            for (JsonNode member : members.required("servers")) lag = Math.max(lag, member.path("lag").asLong());
+            items.add("Replication lag: " + lag);
+        } else {
+            items.add("Quorum: known to the leader, " + leader);
+        }
+        items.add("Security profile: " + security.required("securityProfile").asText());
+        items.add("Access control: " + (security.required("enabled").asBoolean() ? "on" : "off"));
+        return items;
     }
 
     /** The server's answer to the page just opened, used once so an earlier page's read cannot stand in for it. */
@@ -2072,6 +2699,176 @@ class DockerAdminUiBrowserTest {
         }));
         browser.reads("//table[@aria-label='Audit records']/tbody//a", () ->
                 cells(records, record -> List.of(record.required("RequestId").asText())));
+    }
+
+    /** Access has its own navigation within the primary Access page. */
+    private static void accessLink(String label) {
+        browser.click("//nav[@aria-label='Access pages']//a[normalize-space()='" + label + "']");
+        browser.shown("//h2[normalize-space()='" + (label.equals("Status") ? "Access control" : label) + "']");
+    }
+
+    private static String described(JsonNode token) {
+        String description = token.path("description").asText("");
+        String accessor = token.required("accessorId").asText();
+        return description.isEmpty() ? accessor : description + " (" + accessor + ")";
+    }
+
+    private static String serviceIdentity(JsonNode identity) {
+        return identity.required("serviceName").asText() + " in " + identity.required("tenant").asText()
+                + "/" + identity.required("namespace").asText();
+    }
+
+    /** The ACL fixture starts with one permanent writer from a file and an anonymous token without grants. */
+    private static void securityShown(String expiring) {
+        JsonNode status = browser.readFrom("server1", ACL_STATUS);
+        String section = "//section[@aria-label='Security status']";
+        assertTrue(status.required("enabled").asBoolean());
+        assertFalse(status.required("transport").required("https").asBoolean());
+        assertTrue(status.required("anonymous").required("policies").isEmpty());
+        assertTrue(status.path("anonymous").required("writes").isEmpty());
+        assertEquals(1, status.required("aclWriters").size());
+        assertEquals(1, status.required("managementTokens").size());
+        assertTrue(StreamSupport.stream(status.required("expiringSoon").spliterator(), false)
+                .anyMatch(token -> expiring.equals(token.path("accessorId").asText())));
+        browser.reads(section + "/p[position() <= 5]", () -> List.of(
+                "Security profile: " + status.required("securityProfile").asText(),
+                "ACLs enabled, default policy " + status.required("defaultPolicy").asText(),
+                "Every request without a token acts as the anonymous token.",
+                "The anonymous token holds no policy.", "1 token holds acl:write without an expiry"));
+        browser.reads(section + "//*[contains(concat(' ', @class, ' '), ' ant-alert-message ')]", () -> List.of(
+                "This listener serves plain HTTP: tokens cross the network unencrypted.",
+                "Only one token holds acl:write without an expiry: the next change to it would be a lock-out."));
+        browser.reads(section + "/h3[.='Management tokens']/following-sibling::ul[1]/li", () ->
+                cells(status.path("managementTokens"), token -> List.of(described(token)
+                        + (token.required("installedFromFile").asBoolean() ? " · Installed from the management file" : "")
+                        + (token.required("expirationTime").isNull() ? "" : " · Expires " + utc(token.path("expirationTime"))))));
+        browser.reads(section + "/h3[.='Who can change access control']/following-sibling::ul[1]/li", () ->
+                cells(status.path("aclWriters"), token -> List.of(described(token))));
+        browser.reads(section + "/h3[.='Expiring soon']/following-sibling::ul[1]/li", () ->
+                cells(status.path("expiringSoon"), token -> {
+                    StringBuilder entry = new StringBuilder(described(token)).append(" · Expires ")
+                            .append(utc(token.required("expirationTime")));
+                    for (JsonNode node : token.required("nodeIdentities")) {
+                        entry.append(" · Node identity ").append(node.required("nodeName").asText());
+                    }
+                    for (JsonNode service : token.required("serviceIdentities")) {
+                        entry.append(" · Service identity ").append(serviceIdentity(service));
+                    }
+                    if (token.required("holdsAclWrite").asBoolean()) entry.append(" · Holds acl:write");
+                    return List.of(entry.toString());
+                }));
+    }
+
+    /** In its namespace the exact service identity grants write. Elsewhere only the node's read prefix applies. */
+    private static void explainService(JsonNode token, String service, String tenant, String namespace, boolean allowed) {
+        JsonNode decision = browser.json("POST", "/v1/acl/explain", """
+                {"accessorId":"%s","resource":"service","access":"write","name":"%s","tenant":"%s","namespace":"%s"}
+                """.formatted(token.required("accessorId").asText(), service, tenant, namespace));
+        assertEquals(allowed, decision.required("allowed").asBoolean());
+        if (allowed) {
+            assertEquals(service, decision.required("rule").required("name").asText());
+            explain(token, "write", "Allowed: decided by the rule service " + service
+                    + ": write of the service identity " + serviceIdentity(decision.required("serviceIdentity")) + ".");
+        } else {
+            assertTrue(decision.required("rule").required("prefix").asBoolean());
+            explain(token, "write", "Denied: decided by the rule service_prefix \"\": read of the node identity "
+                    + decision.required("nodeIdentity").required("nodeName").asText() + ".");
+        }
+    }
+
+    /** Use the actual clipboard in the masked sign-in field. No failure message prints either value. */
+    private static void copyAndSignIn(String secret, String description) {
+        assertEquals(Boolean.TRUE, browser.page.executeScript("return window.isSecureContext && !!navigator.clipboard"));
+        browser.button("Copy");
+        browser.shown("//section[@aria-label='New secret']//button[normalize-space()='Copied']");
+        browser.closeOutcome();
+        browser.gone("//section[@aria-label='New secret']");
+        browser.signOut();
+        WebElement field = browser.page.findElement(By.cssSelector("input[aria-label='Token secret']"));
+        field.sendKeys(Keys.chord(Keys.CONTROL, "v"));
+        await().atMost(WAIT).until(() -> secret.equals(field.getDomProperty("value")));
+        browser.click("//button[@type='submit']");
+        assertEquals("Token: " + description, browser.text("//button[@aria-label='Token in use']"));
+    }
+
+    /** The policy has two tokens. Only the one created here expires, and only it has these identities. */
+    private static void tokenFiltersShown(String policy, String service, JsonNode created) {
+        String table = tableCells("Tokens");
+        JsonNode all = browser.readFrom("server1", TOKENS);
+        JsonNode linked = browser.readFrom("server1", TOKENS + "?policy=" + policy);
+        assertEquals(2, linked.size());
+        browser.reads(table, () -> tokenRows(all));
+        browser.choose("select[aria-label='Policy']", policy);
+        browser.reads(table, () -> tokenRows(linked));
+        browser.click("//input[@aria-label='Expiring soon']");
+        List<String> justCreated = tokenRows(List.of(created));
+        browser.reads(table, () -> justCreated);
+        browser.click("//input[@aria-label='Expiring soon']");
+        browser.reads(table, () -> tokenRows(linked));
+        String identity = "input[aria-label='Identity']";
+        browser.replace(identity, "  " + service.toUpperCase(Locale.ROOT) + "  ");
+        browser.reads(table, () -> justCreated);
+        browser.replace(identity, name());
+        browser.shown("//table[@aria-label='Tokens']/tfoot//td[.='No token matches.']");
+        browser.replace(identity, "Node " + NODE);
+        browser.reads(table, () -> justCreated);
+        browser.replace(identity, "");
+        browser.choose("select[aria-label='Policy']", "");
+        browser.reads(table, () -> tokenRows(all));
+    }
+
+    private static String expiry(JsonNode token) {
+        return token.required("expirationTime").isNull() ? "Does not expire" : "Expires " + utc(token.path("expirationTime"));
+    }
+
+    /** All seven columns, with the server's link and identity order preserved. */
+    private static List<String> tokenRows(Iterable<JsonNode> tokens) {
+        return cells(tokens, token -> {
+            List<String> policies = new ArrayList<>();
+            List<String> identities = new ArrayList<>();
+            List<String> marks = new ArrayList<>();
+            for (JsonNode link : token.required("policies")) {
+                policies.add(link.path("name").asText(link.required("id").asText()));
+                if (link.path("id").asText().equals(GLOBAL_MANAGEMENT_POLICY)) marks.add("Management token");
+            }
+            for (JsonNode node : token.required("nodeIdentities")) identities.add("Node " + node.path("nodeName").asText());
+            for (JsonNode service : token.required("serviceIdentities")) identities.add("Service " + serviceIdentity(service));
+            if (token.required("installedFromFile").asBoolean()) marks.add("Installed from the management file");
+            String id = token.required("accessorId").asText();
+            if (id.equals(ANONYMOUS_ACCESSOR)) marks.add("Anonymous token");
+            return List.of(id, token.path("description").asText(""), String.join(", ", policies),
+                    String.join(", ", identities), expiry(token), utc(token.required("createTime")), String.join(", ", marks));
+        });
+    }
+
+    private static void tokenFieldsShown(JsonNode token, String policy, String identity) {
+        browser.reads("//dl/div[dt and dd]/*", () -> List.of("Accessor ID", token.required("accessorId").asText(),
+                "Description", token.required("description").asText(), "Created", utc(token.required("createTime")),
+                "Expiry", expiry(token), "Marks", "None", "Policies", policy, "Node identities", NODE,
+                "Service identities", identity));
+    }
+
+    /** Count links from the complete token list independently of the policy page's filtered request. */
+    private static void policiesShown() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (JsonNode token : browser.readFrom("server1", TOKENS)) {
+            for (JsonNode link : token.required("policies")) counts.merge(link.required("id").asText(), 1, Integer::sum);
+        }
+        JsonNode policies = browser.readFrom("server1", POLICIES);
+        browser.reads(tableCells("Policies") + "[position() != 3]", () -> cells(policies, policy -> {
+            String id = policy.required("id").asText();
+            boolean builtIn = id.equals(GLOBAL_MANAGEMENT_POLICY) || id.equals(GLOBAL_READ_ONLY_POLICY);
+            return List.of(policy.required("name").asText(), policy.path("description").asText(""),
+                    count(counts.getOrDefault(id, 0), "token"), builtIn ? "Built-in" : "");
+        }));
+    }
+
+    /** A definitive refusal offers neither a retry nor an uncertain outcome's read. Close returns to the page. */
+    private static void refusedChange(String action, String message) {
+        assertEquals(message, browser.submit(action));
+        browser.reads("//section[@aria-label='Outcome']//button", () -> List.of("Close"));
+        browser.closeOutcome();
+        browser.gone("//section[@aria-label='Outcome']");
     }
 
     /** Enters Watches by the primary link with no target in the address and no watch running. */

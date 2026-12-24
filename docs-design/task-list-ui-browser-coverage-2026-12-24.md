@@ -5,7 +5,8 @@
 finding that most of the interface's menu items were never used by a browser test.
 **Last updated:** 2026-12-24. Steps 1 to 5 passed on builds 100 and 101. Build 102 reproduced the session renewal
 defect in step 6. All four new journeys passed on build 103 after the fix in section 8. Step 7 passed on build
-105. Steps 8 and 9 await Jenkins. The inventory counts only verified coverage.
+105. Build 106 passed six of seven new journeys in steps 8 and 9. The Events download failed the console
+check. Its fixture change and steps 10 to 13 await Jenkins. The inventory counts only verified coverage.
 **Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
 **Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
 
@@ -62,10 +63,22 @@ Taken under the working rule "where options remain, take the recommended one, sa
    `/app/data/audit.jsonl` in `docker/config/three-node-acl/server2.json`. Server1 still shows its journal.
    `DockerAclTest` and `DockerAdminUiFailoverBrowserTest` also use this configuration. Neither reads the Audit
    answer. The file uses the server's existing data volume. Reversible.
-5. **An unknown outcome** ("Read the current state", "Submit again") needs a change applied whose answer is lost. A
-   journey may fail the answer through the DevTools protocol after the server has applied the request. Whether
-   Selenium reaches it in the browser container without another dependency is settled at step 12; if not, the reason
-   is recorded here and the Vitest tests remain its cover.
+5. **Lose a single response body in Chromium.** After a successful response arrives for the chosen path,
+   cancel its stream before the interface can read it. Restore the native reader first. This lets the server
+   commit the real change and the test check its state independently. It needs no DevTools connection.
+   This covers loss at the browser, leaving network failures before headers to other tests. Reversible.
+6. **Use browser loopback for Export and Copy.** On build 106 Chromium reported the download from plain
+   HTTP on the Compose network as insecure. Copy also needs a secure context. The same socat image that
+   Testcontainers uses for Compose forwards the browser's `127.0.0.1:18080` to server1. It shares the browser
+   container's network namespace and publishes no port. Headed Chrome already uses loopback. The browser's
+   security settings, console checks and server's content security policy are unchanged. Reversible.
+7. **Exercise the retryable refusal after the removal in the failover test.** With two voters left, either
+   needs the other to commit. Disconnecting the leader until the follower forgets it gives a definite refusal.
+   The browser stays on the follower and the network is restored before resubmission. Reversible.
+8. **Check the exceptional status alerts where the server reports each condition.** The leader that removes
+   itself knows its removal committed. A removed follower may never learn it. Use the last change in the
+   isolated failover cluster for that alert. For fencing, open the failed follower in the existing corruption
+   test in `DockerDurableRestartTest` and compare the warning with its recovery diagnosis. Reversible.
 
 ## 5. Inventory
 
@@ -324,18 +337,21 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
    (items 90 to 95). Verified on build 105.
 8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API, a server's match index,
    lag and last contact with them (item 51); their links; the Events filters and export; the Configuration filters
-   (items 96 to 107). Four journeys written, awaiting Jenkins.
+   (items 96 to 107). Three passed on build 106. The Events download awaits verification on loopback.
 9. [ ] **Govern.** The tenants and namespaces tables and links, the scope pages' tables and events, the name rule,
    and the Audit page's filters, records and paging (items 108 to 121). Decision 4 settled. Three journeys
-   written, awaiting Jenkins.
-10. [ ] **Access.** The status page against `/v1/acl/status`, the Access links, identities, Copy, the token filters,
+   passed on build 106. Awaiting a clean build with step 8.
+10. [ ] **Access.** The status page against `/v1/internal/ui/acl/status`, the Access links, identities, Copy, the token filters,
     the token and policy pages' fields and links, the Delete button, a policy's linked tokens, the refusals of
-    section 5.2, and the Explain page (items 122 to 144, 33).
+    section 5.2, and the Explain page (items 122 to 144, 33). Five tests and one further failover journey written,
+    awaiting Jenkins.
 11. [ ] **Every page.** The consistency selector, Resume, the token details and Change token, Read again once a
     refusal is lifted, No such view, the strip against `/raft/status` and the members read, the empty secret, the
     banners, a restricted token's strip and scope text, the audit links of an outcome (items 1 to 31).
-12. [ ] **Unknown outcome,** after decision 5 (item 34).
-13. [ ] **Without access control** (`DockerAdminUiOpenBrowserTest`, decision 3; items 146 to 150).
+    Written, awaiting Jenkins. The banner on a server without access control belongs to step 13.
+12. [ ] **Unknown outcome,** after decision 5 (item 34). Two journeys written, awaiting Jenkins.
+13. [ ] **Without access control** (`DockerAdminUiOpenBrowserTest`, decision 3, items 14 and 146 to 150).
+    Written, awaiting Jenkins.
 14. [ ] Each new journey shown able to fail on a break of its own, all in one run; reverted.
 15. [ ] The browser classes run on Jenkins once the owner has pushed, the logs audited; the inventory's statuses
     updated; `docs/TESTING.md` and the handover updated.
@@ -471,7 +487,7 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   gates passed. All 25 journeys passed in 313.1 s, including `watch-key` (7.4 s), `watch-prefix` (5.8 s),
   `watch-service` (7.5 s), `watch-sessions` (6.0 s) and `watch-events` (4.9 s). The audit of 960 files
   found no unflagged error or stack trace. The verified count is 93. The seven journeys below came later.
-- **Step 8, Operate (2026-12-24), awaiting Jenkins.** Four journeys in `DockerAdminUiBrowserTest`.
+- **Step 8, Operate (2026-12-24).** Four journeys in `DockerAdminUiBrowserTest`.
   - `cluster-overview` (51, 96 to 98, 100) checks the leader's summary, ten most recent system events or
     fewer, links, both membership tables, quorum and storage fields. It writes enough entries to exercise
     a real snapshot. As in hashicorp/raft, peer progress belongs to the leader. Pausing live updates lets
@@ -483,7 +499,7 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
     download against two commits in newest-first order.
   - `configuration` (106, 107) compares the startup file, time and every setting with the server, combines the
     source and name filters, clears them and follows the Raft Members link.
-- **Step 9, Govern (2026-12-24), awaiting Jenkins.** Three journeys in the same class.
+- **Step 9, Govern (2026-12-24).** Three journeys in the same class.
   - `tenancy-pages` (109, 110, 114, 115, 118) checks both creation forms, their name rule and Cancel. It
     totals a tenant's namespaces, follows links in both directions and checks services, held keys and recent
     events in a scope containing both a free and a held key.
@@ -493,3 +509,54 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
     requests fill one page and leave one record at the byte offset the server returns. The journey checks
     Older and Newest, all filters, the exclusive time boundary and a denied request's link to its event.
     The failed result filter expects an empty page. No server fault is injected.
+- **[Build 106](http://192.168.137.32:8080/job/Qraft/106/) on `28ae594`, 2026-12-24.** The 2,156 default
+  tests, 480 Vitest tests, 38 end-to-end tests and coverage gates passed. Of 85 Docker and slow tests, 84
+  passed and `events-filter` failed. The filters, JSON and filename matched. The console check then caught
+  Chromium's severe warning about a download from `blob:http://server1:8080` over an insecure connection.
+  The other 31 browser tests passed, including all three Govern journeys. The separate failover test passed.
+  The audit of 958 files traced all unflagged errors and stack traces to this one failure. Decision 6 changes
+  how Chromium reaches the page. The download and console assertions still apply. The count stays at 93
+  pending a clean run.
+- **Step 10, Access (2026-12-24), awaiting Jenkins.** Five journeys in `DockerAdminUiBrowserTest` and one
+  more in the existing failover test. The [Access design](../docs/archive/task-list-admin-ui-access-mutations-2026-11-15.md)
+  compares Consul's identities and policy rules. HashiCorp's Raft library has no ACL pages. Its quorum rule
+  determines when the last journey can commit.
+  - `access-status` (122, 123, 144) compares the settings, management and anonymous tokens, permanent writer
+    and expiring identities with the status read. It follows all four Access links and checks the server's
+    explanations for the same service write in two namespaces.
+  - `token-identities` (125, 127 to 130, 132, 134) creates a token with node and scoped service identities,
+    signs in with the copied secret, checks the table and all three filters, and follows its node, service and
+    policy links. Changing policies preserves the identities and expiry. The direct Delete review names the
+    affected clients. Both the accessor and the secret stop working.
+  - `policy-links` (138, 141, 143) counts direct links from the tokens, checks exact, prefix and single rules
+    against the saved document, asks for a scoped decision, and opens a linked token.
+  - `policy-refusals` (33, 139) distinguishes malformed JSON and a non-object from a rule the server rejects
+    and a policy another writer deleted during review.
+  - `access-guards` (33) checks that a temporary writer cannot revoke the last permanent writer and that a
+    reviewed policy is refused after the reviewing token loses its write grant.
+  - `retry-change` (33) checks that the refused policy is absent before and after the partition heals.
+    After Submit again, each voter must hold one policy with the requested rule.
+- **Step 11, shared controls (2026-12-24), awaiting Jenkins.** The [consistency decisions](../docs/archive/task-list-consistency-2026-11-08.md)
+  compare Consul's defaults with Qraft's. The leader confirms a consistent read with a quorum, as in
+  HashiCorp Raft's `VerifyLeader`. Qraft answers default and stale reads locally.
+  - `every-view` (1, 13, 25) clicks all 16 links, checks their addresses, headings and management banner,
+    then returns to Services from an unknown address. The direct address checks remain.
+  - `read-consistency` (6 to 8) changes a paused key through the API before each selection on the leader.
+    It compares the value and read mode, checks the saved path, resumes and follows another write.
+  - `change-token` (10, 11, 13, 22) checks the banner, changes to an expiring token with a policy, role
+    and both identities, loses one authorization answer, uses Try again and checks the menu against self.
+    `restricted-operator` (5, 17, 21, 24) checks the scope and status messages, the empty secret and a
+    refused key read that succeeds through Read again after a policy change while polling is paused.
+  - `cluster-overview` and `follower-progress` (15) compare the strip with status, readiness, membership and
+    ACL status. `retry-change` (16) resumes polling to see the lost leader and readiness warnings, then
+    checks they clear. `removed-status` and `fenced-status` (16) cover the other two alerts under decision 8.
+  - `outcome-audit` (30, 31) follows both links on server2. The event for a key create and the audit record
+    for an edit must match the request IDs read independently from the response headers.
+- **Step 12, unknown outcomes (2026-12-24), awaiting Jenkins.** `unknown-key` (34) reads the committed key
+  before submitting again. The second conditional create must conflict and leave the first index and value
+  intact. `unknown-token` finds the one created token by description and opens it by accessor ID. There is
+  no second submission and no secret on the page.
+- **Step 13, without access control (2026-12-24), awaiting Jenkins.** `open-cluster` (14, 146 to 150) uses
+  the development cluster with its real client. It checks the Access messages, client version and checks,
+  and the warnings when disabling the client's service. It cancels that change. It cancels a server removal,
+  checks the operator token field is empty when reopened, submits the removal and verifies the two voters.

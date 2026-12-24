@@ -30,6 +30,8 @@ import org.openqa.selenium.logging.LogType;
 import org.openqa.selenium.logging.LoggingPreferences;
 import org.openqa.selenium.remote.RemoteWebDriver;
 import org.testcontainers.containers.ComposeContainer;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.selenium.BrowserWebDriverContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -54,7 +56,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The administrative interface in a real browser on a cluster with access control on: a Chromium container on the
+ * The administrative interface in a real browser on a test cluster: a Chromium container on the
  * cluster's network, or with {@code -Dqraft.browser=headed} a Chrome window on this machine for a person to watch. It
  * signs in as any token, runs a journey with a console of its own that must hold no warning or error the journey did
  * not declare, leaves a screenshot of a failing journey in {@code target/browser-screenshots/}, and asks the API
@@ -62,7 +64,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-13
- * @version 1.3
+ * @version 1.4
  */
 final class AdminUiBrowserFixture implements AutoCloseable {
     /**
@@ -91,14 +93,28 @@ final class AdminUiBrowserFixture implements AutoCloseable {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final List<String> servers;
+    private final String defaultToken;
     private final BrowserWebDriverContainer browser;
+    private GenericContainer<?> loopback;
     final RemoteWebDriver page;
 
     /** A browser for `cluster`, once one of its servers knows the management token. */
     AdminUiBrowserFixture(ComposeContainer cluster) {
+        this(cluster, true);
+    }
+
+    /** For an already started cluster without access control, where there is no management token to wait for. */
+    static AdminUiBrowserFixture withoutAccessControl(ComposeContainer cluster) {
+        return new AdminUiBrowserFixture(cluster, false);
+    }
+
+    private AdminUiBrowserFixture(ComposeContainer cluster, boolean accessControl) {
         servers = SharedDockerClusterFixture.getNodeEndpoints(cluster, 3);
-        await().atMost(Duration.ofSeconds(60)).until(() -> servers.stream().anyMatch(server ->
-                status(send(server, MANAGEMENT, "GET", "/v1/acl/token/self", null)) == 200));
+        defaultToken = accessControl ? MANAGEMENT : null;
+        if (accessControl) {
+            await().atMost(Duration.ofSeconds(60)).until(() -> servers.stream().anyMatch(server ->
+                    status(send(server, MANAGEMENT, "GET", "/v1/acl/token/self", null)) == 200));
+        }
         if (HEADED) {
             browser = null;
             page = new ChromeDriver(options());
@@ -115,10 +131,19 @@ final class AdminUiBrowserFixture implements AutoCloseable {
         try {
             page.quit();
         } finally {
-            if (browser != null) {
-                DockerLogCaptureHelper.capture(browser.getContainerId(), "browser", browser.getLogs());
-                browser.stop();
+            try {
+                if (loopback != null) captureAndStop(loopback, "browser-loopback");
+            } finally {
+                if (browser != null) captureAndStop(browser, "browser");
             }
+        }
+    }
+
+    private static void captureAndStop(GenericContainer<?> container, String name) {
+        try {
+            DockerLogCaptureHelper.capture(container.getContainerId(), name, container.getLogs());
+        } finally {
+            container.stop();
         }
     }
 
@@ -147,6 +172,26 @@ final class AdminUiBrowserFixture implements AutoCloseable {
     /** The interface on server1. */
     String ui() {
         return ui("server1");
+    }
+
+    /**
+     * The same server1 page on the browser's loopback interface. The clipboard needs a secure context and on
+     * build 106 Chromium reported a download from plain HTTP on the Compose network as insecure. Headed Chrome
+     * already uses localhost. In Docker, share the browser's network namespace and forward only its loopback port
+     * to server1, using the same socat image as Testcontainers' Compose port forwards. No port is published.
+     */
+    String loopbackUi() {
+        if (HEADED) return ui();
+        if (loopback == null) {
+            GenericContainer<?> forward = new GenericContainer<>(DockerImageName.parse("alpine/socat:1.7.4.3-r0"))
+                    .withNetworkMode("container:" + browser.getContainerId())
+                    .withCreateContainerCmdModifier(command -> command.withEntrypoint("socat"))
+                    .withCommand("-d", "-d", "TCP4-LISTEN:18080,bind=127.0.0.1,reuseaddr,fork", "TCP4:server1:8080")
+                    .waitingFor(Wait.forLogMessage(".*listening on .*127[.]0[.]0[.]1:18080.*\\n", 1));
+            forward.start();
+            loopback = forward;
+        }
+        return "http://127.0.0.1:18080/ui/";
     }
 
     /** A name no other journey uses, valid for a key, a service, a session, a tenant and a namespace. */
@@ -343,9 +388,9 @@ final class AdminUiBrowserFixture implements AutoCloseable {
 
     // ---- The API --------------------------------------------------------------------------------------------------
 
-    /** The first answer to the management token that is not a failure to connect, trying each server in turn. */
+    /** The first answer from a server, using the management token only on a cluster with access control. */
     HttpResponse<String> api(String method, String path, String body, String... headers) {
-        return as(MANAGEMENT, method, path, body, headers);
+        return as(defaultToken, method, path, body, headers);
     }
 
     /** The first answer to `token`, as {@link #api}. */
@@ -357,7 +402,7 @@ final class AdminUiBrowserFixture implements AutoCloseable {
         return null;
     }
 
-    /** The answer to the management token's request, which must be 200, as JSON. */
+    /** The answer to the cluster request, which must be 200, as JSON. */
     JsonNode json(String method, String path, String body, String... headers) {
         return parsed(method + " " + path, api(method, path, body, headers));
     }
@@ -367,7 +412,7 @@ final class AdminUiBrowserFixture implements AutoCloseable {
      * or on the leader the sessions' timers, which no other server has.
      */
     JsonNode readFrom(String server, String path, String... headers) {
-        return parsed(server + " GET " + path, getFrom(server, MANAGEMENT, path, headers));
+        return parsed(server + " GET " + path, getFrom(server, defaultToken, path, headers));
     }
 
     /** The answer of one particular server, including a refusal that belongs in its own audit file. */
@@ -424,10 +469,11 @@ final class AdminUiBrowserFixture implements AutoCloseable {
                                              String... headers) {
         try {
             HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(server + path))
-                    .timeout(Duration.ofSeconds(5)).header("X-Qraft-Token", token)
+                    .timeout(Duration.ofSeconds(5))
                     .header("X-Qraft-Node", NODE).header("Content-Type", "application/json")
                     .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                             : HttpRequest.BodyPublishers.ofString(body));
+            if (token != null) request.header("X-Qraft-Token", token);
             for (int header = 0; header < headers.length; header += 2) {
                 request.setHeader(headers[header], headers[header + 1]);
             }

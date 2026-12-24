@@ -16,6 +16,7 @@
 
 package dev.mars.qraft.raft;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import dev.mars.qraft.testing.fault.ExpectedDockerErrorsHelper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -33,14 +34,17 @@ import java.util.concurrent.atomic.AtomicReference;
 import static dev.mars.qraft.raft.AdminUiBrowserFixture.MANAGEMENT;
 import static dev.mars.qraft.raft.AdminUiBrowserFixture.WAIT;
 import static dev.mars.qraft.raft.AdminUiBrowserFixture.name;
+import static dev.mars.qraft.raft.AdminUiBrowserFixture.status;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * The administrative interface through a leader change: served by a follower, it shows the leader; the leader's
  * container is stopped; the interface shows the leader the others elect, and a key created through it commits; then
- * the stopped server is removed through Raft Members. Stopping the leader leaves its peers unable to reach it, the
- * errors this class declares; the journeys of
+ * the stopped server is removed through Raft Members. A partition between the surviving voters prevents a policy
+ * creation until the operator submits it again after the partition heals. Finally the leader removes itself and
+ * the page on that server reports the removal. Stopping and isolating servers leaves
+ * their peers unable to reach them, the errors this class declares. The journeys of
  * {@link DockerAdminUiBrowserTest} leave their cluster whole, so this one has a cluster of its own (interface browser
  * journeys task list, decision 2).
  *
@@ -50,12 +54,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-13
- * @version 1.2
+ * @version 1.3
  */
 @Tag("docker")
 @Timeout(value = 10, unit = TimeUnit.MINUTES)
 @ExpectedDockerErrorsHelper({
-        // The stopped leader is unreachable, and its name does not resolve once its container has stopped.
+        // A stopped or partitioned server is unreachable and its name no longer resolves.
         dev.mars.qraft.testing.fault.IntentionalErrorFixture.RAFT_PEER_UNREACHABLE,
         dev.mars.qraft.testing.fault.IntentionalErrorFixture.RAFT_PEER_NAME_UNRESOLVED,
         // The new leader compacts its log past the stopped server's next entry and sends it a snapshot, until the
@@ -154,6 +158,101 @@ class DockerAdminUiFailoverBrowserTest {
             browser.gone("//tr[td[normalize-space()='" + leader + "']]");
             browser.gone("//*[@aria-label='Servers unreachable']");
         });
+
+        String remaining = SERVERS.stream().filter(server -> !server.equals(leader) && !server.equals(elected))
+                .findFirst().orElseThrow();
+        retryAfterPartition(elected, remaining);
+        removedStatus(leaderOtherThan(leader));
+    }
+
+    /** Only the leader that removes itself knows its removal committed. This is the cluster's last change. */
+    private static void removedStatus(String leader) throws Exception {
+        String ui = browser.ui(leader);
+        browser.journey("removed-status", List.of(AdminUiBrowserFixture.refused(ui, "/health/ready",
+                503, "Service Unavailable")), () -> {
+            browser.signIn(ui, MANAGEMENT);
+            browser.shown("//span[.='Quorum: 2 of 2 voters reachable']");
+            browser.click("//nav[@aria-label='Primary']//a[.='Raft Members']");
+            browser.button("Remove " + leader);
+            browser.shown("//*[.='This server is the leader: removing it starts an election.']");
+            browser.commit("Remove");
+            await().atMost(WAIT).until(() -> browser.readFrom(leader, "/raft/status").required("removed").asBoolean());
+            assertEquals(503, status(browser.getFrom(leader, MANAGEMENT, "/health/ready")));
+            browser.shown("//*[@aria-label='Removed from the cluster']//*[contains(., 'has been removed')]");
+            browser.shown("//*[@aria-label='Not ready']//*[contains(., 'The server does not meet: removed')]");
+            browser.shown("//span[.='Readiness: Not ready']");
+        });
+    }
+
+    /**
+     * Once there are two voters, neither alone has a quorum. Pause polling until the reviewed write is refused,
+     * then resume to check both alerts during the outage. The follower must first forget its silent leader:
+     * a write sent to a leader that disappears in flight could have an unknown outcome instead.
+     */
+    private static void retryAfterPartition(String leader, String follower) throws Exception {
+        String ui = browser.ui(follower);
+        String policy = name();
+        browser.journey("retry-change", List.of(
+                AdminUiBrowserFixture.refused(ui, "/v1/acl/policy", 503, "Service Unavailable"),
+                AdminUiBrowserFixture.refused(ui, "/health/ready", 503, "Service Unavailable")), () -> {
+            await().atMost(WAIT).until(() -> browser.readFrom(follower, "/v1/operator/raft/configuration")
+                    .path("servers").size() == 2);
+            browser.signIn(ui, MANAGEMENT);
+            browser.page.get(ui + "access/policies");
+            browser.shown("//table[@aria-label='Policies']//a[.='global-management']");
+            browser.shown("//*[normalize-space()='Leader: " + leader + "']");
+            browser.button("Pause live updates");
+            browser.shown("//button[normalize-space()='Resume live updates']");
+            browser.button("Create policy");
+            browser.type("input[aria-label='Name']", policy);
+            browser.replace("textarea[aria-label='Rules (JSON)']", "{\"operator\":\"read\"}");
+            browser.button("Review");
+            browser.shown("//section[@aria-label='Create policy']");
+
+            SharedDockerClusterFixture.partitionContainer(cluster, leader);
+            try {
+                await().atMost(WAIT).until(() -> browser.readFrom(follower, "/raft/status")
+                        .required("leaderId").asText("").isBlank());
+                assertEquals("Not applied: Not the leader. Current state: FOLLOWER. Retrying may succeed.",
+                        browser.submit("Create"));
+                browser.shown("//section[@aria-label='Outcome']//button[normalize-space()='Submit again']");
+                assertEquals(List.of(), policyAccess(follower, policy));
+                assertEquals(503, status(browser.getFrom(follower, MANAGEMENT, "/health/ready")));
+                browser.button("Resume live updates");
+                browser.shown("//*[@aria-label='Not ready']//*[contains(., 'The server does not meet: no_leader')]");
+                browser.shown("//*[@aria-label='No leader']//*[contains(., 'writes cannot be committed')]");
+                browser.shown("//span[.='Leader: none known']");
+                browser.shown("//span[.='Readiness: Not ready']");
+            } finally {
+                SharedDockerClusterFixture.restoreContainerNetwork(cluster, leader);
+            }
+
+            await().atMost(Duration.ofSeconds(60)).until(() -> {
+                if (status(browser.getFrom(leader, MANAGEMENT, "/health/ready")) != 200
+                        || status(browser.getFrom(follower, MANAGEMENT, "/health/ready")) != 200) return false;
+                String elected = browser.readFrom(follower, "/raft/status").path("leaderId").asText("");
+                return (leader.equals(elected) || follower.equals(elected))
+                        && browser.readFrom(elected, "/v1/operator/raft/members")
+                                .path("quorum").path("reachableVoters").asInt() == 2;
+            });
+            assertEquals(List.of(), policyAccess(follower, policy));
+            browser.shown("//span[.='Readiness: Ready']");
+            browser.gone("//*[@aria-label='Not ready' or @aria-label='No leader']");
+            browser.button("Submit again");
+            browser.shown("//section[@aria-label='Outcome']//*[starts-with(., 'Committed and applied')]");
+            browser.gone("//button[normalize-space()='Submit again']");
+            for (String server : List.of(leader, follower)) {
+                await().atMost(WAIT).untilAsserted(() -> assertEquals(List.of("read"), policyAccess(server, policy)));
+            }
+        });
+    }
+
+    private static List<String> policyAccess(String server, String policy) {
+        List<String> grants = new ArrayList<>();
+        for (JsonNode entry : browser.readFrom(server, "/v1/acl/policies")) {
+            if (policy.equals(entry.path("name").asText())) grants.add(entry.path("rules").path("operator").asText());
+        }
+        return grants;
     }
 
     /** The names of the servers in the Raft configuration the answering server holds, in order. */

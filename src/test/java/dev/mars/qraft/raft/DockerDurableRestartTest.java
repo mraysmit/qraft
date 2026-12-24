@@ -373,6 +373,18 @@ class DockerDurableRestartTest {
             String reason = diagnostic.path("fenceReason").asText();
             assertTrue(reason.contains("raft.log") && reason.contains("corrupt at byte"), reason);
             assertTrue(logs.contains(reason), "status retains the recovery failure recorded in the container log");
+            // The same failed recovery must be visible to the operator on this server, with its precise reason.
+            try (AdminUiBrowserFixture browser = AdminUiBrowserFixture.withoutAccessControl(cluster)) {
+                String ui = browser.ui(corruptService);
+                browser.journey("fenced-status", List.of(AdminUiBrowserFixture.refused(ui, "/health/ready",
+                        503, "Service Unavailable")), () -> {
+                    browser.page.get(ui + "members");
+                    browser.shown("//span[.='Answering node: " + corruptService + "']");
+                    browser.shown("//span[.='Readiness: Not ready']");
+                    browser.shown("//*[@aria-label='Not ready']//*[contains(., 'The server does not meet: fenced')]");
+                    assertTrue(browser.text("//*[@aria-label='Storage fenced']").contains(reason));
+                });
+            }
         } finally {
             SharedDockerClusterFixture.stopAndCapture(cluster);
         }
