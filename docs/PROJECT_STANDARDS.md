@@ -1,6 +1,6 @@
 # Qraft Project Standards
 
-**Last updated:** 2026-12-14
+**Last updated:** 2026-12-24
 
 ## 1. Purpose
 
@@ -299,7 +299,7 @@ The embedded interface is TypeScript and React, in `src/main/ui`, built into the
 - Every item the interface offers, a menu item, tab, filter, control or change, is used by a browser journey against
   a real cluster, and what it shows or does is checked against the API. A page opened only to see its heading does not
   count. A new item gets a journey, or a step in one. The inventory of
-  [`task-list-ui-browser-coverage-2026-12-23.md`](../docs-design/task-list-ui-browser-coverage-2026-12-23.md) lists
+  [`task-list-ui-browser-coverage-2026-12-24.md`](../docs-design/task-list-ui-browser-coverage-2026-12-24.md) lists
   each item and the journey that uses it; on 2026-12-14 most had none, and that list carries the work.
 
 ## 9. Dependency management

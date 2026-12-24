@@ -3,8 +3,8 @@
 **Date:** 2026-12-14
 **Status:** In progress. At the owner's word of 2026-12-14, "yes proceed", to the inventory proposed after their
 finding that most of the interface's menu items were never used by a browser test.
-**Last updated:** 2026-12-23. Steps 1 to 5 passed on builds 100 and 101. Build 102 reproduced the session renewal
-defect in step 6. The change in section 8 awaits verification.
+**Last updated:** 2026-12-24. Steps 1 to 5 passed on builds 100 and 101. Build 102 reproduced the session renewal
+defect in step 6. All four new journeys passed on build 103 after the fix in section 8.
 **Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
 **Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
 
@@ -31,8 +31,8 @@ owner was right:
   the Audit page's filters, the Explain page, or any link from one page to another except the five "Open …" links a
   committed create offers.
 
-The 477 Vitest tests do use these controls, in jsdom against a fake API whose answers come from the same reading of
-the API as the interface. They catch a wrong page; they do not catch a request the server reads differently.
+At the start of this list, 477 Vitest tests exercised the interface in jsdom. The fake API used the same assumptions
+as the interface, so those tests could miss a request that the real server interpreted differently.
 
 ## 3. The references
 
@@ -73,14 +73,13 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 `arriving-service`, `every-view`, `key-changes`, `stale-change`, `folder-deletion`, `tokens-and-policies`, `restricted-operator`,
 `service-changes`, `sessions-and-locks`, `tenancy-changes`, `scope`, `leader-change`, since step 3
 `server-removal`, since step 4 `services` and `nodes-and-checks`, and since step 5 `key-navigation`, `key-refusals` and
-`lock-refusals`. Step 6 adds `session-creation`, `sessions-pages`, `session-renewal` and `locks`. Its items stay out of
-the checked totals until the step passes.
+`lock-refusals`. Step 6 adds `session-creation`, `sessions-pages`, `session-renewal` and `locks`.
 
 ### 5.1 Every page
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 1 | Primary navigation: 16 links in Discover, Coordinate, Operate, Govern, Access | Opened (each by its address); clicked: Events, Key/Value, Raft Members, Nodes and Clients, Health Checks | `every-view`, `arriving-service`, `restricted-operator`, `scope`, `server-removal`, `nodes-and-checks`, `key-navigation` |
+| 1 | Primary navigation: 16 links in Discover, Coordinate, Operate, Govern, Access | Opened (each by its address). Clicked Events, Key/Value, Raft Members, Nodes and Clients, Health Checks, Sessions and Locks | `every-view`, `arriving-service`, `restricted-operator`, `scope`, `server-removal`, `nodes-and-checks`, `key-navigation`, `sessions-pages`, `locks` |
 | 2 | Navigation groups a restricted token sees | Checked | `restricted-operator` |
 | 3 | Scope selector: Tenant | Checked | `scope` |
 | 4 | Scope selector: Namespace | Checked | `scope` |
@@ -181,19 +180,19 @@ the checked totals until the step passes.
 | # | Item | Status | By |
 |---|------|--------|----|
 | 76 | Create a session: node, name, TTL | Checked | `sessions-and-locks` |
-| 77 | Create a session: lock delay, behaviour Delete | Passed on 102 | `session-creation` |
-| 78 | Create a session: problems (no node, TTL, lock delay); Cancel | Passed on 102 | `session-creation` |
+| 77 | Create a session: lock delay, behaviour Delete | Checked | `session-creation` |
+| 78 | Create a session: problems (no node, TTL, lock delay); Cancel | Checked | `session-creation` |
 | 79 | "Open the session" link | Checked | `sessions-and-locks` |
-| 80 | Sessions: node filter | Passed on 102 | `sessions-pages` |
-| 81 | Sessions: table columns, a session's link | Passed on 102 | `sessions-pages` |
-| 82 | Session page: its fields, time left | Renewal failed on 102 | `sessions-pages`, `session-renewal` |
+| 80 | Sessions: node filter | Checked | `sessions-pages` |
+| 81 | Sessions: table columns, a session's link | Checked | `sessions-pages` |
+| 82 | Session page: its fields, time left | Checked | `sessions-pages`, `session-renewal` |
 | 83 | Session page: Renew | Checked | `sessions-and-locks` |
 | 84 | Session page: Destroy, its review naming the held key | Checked | `sessions-and-locks` |
-| 85 | Session page: Held keys table and its key link | Passed on 102 | `sessions-pages` |
-| 86 | Session page: All sessions link; Recent events; why it ended | Passed on 102 | `sessions-pages` |
-| 87 | Locks: Held keys table, its key and session links | Passed on 102 | `every-view`; `locks` |
-| 88 | Locks: Lock delays table | Passed on 102 | `every-view`; `locks` |
-| 89 | Locks: Recent invalidations | Passed on 102 | `every-view`; `locks` |
+| 85 | Session page: Held keys table and its key link | Checked | `sessions-pages` |
+| 86 | Session page: All sessions link; Recent events; why it ended | Checked | `sessions-pages` |
+| 87 | Locks: Held keys table, its key and session links | Checked | `every-view`, `locks` |
+| 88 | Locks: Lock delays table | Checked | `every-view`, `locks` |
+| 89 | Locks: Recent invalidations | Checked | `every-view`, `locks` |
 
 ### 5.7 Watches
 
@@ -286,7 +285,7 @@ the checked totals until the step passes.
 | 149 | Remove a server: the operator token asked for that request | None | |
 | 150 | A service's Changes: the note that a client registers its instance again | None | |
 
-**Totals,** counted from the tables above with `awk`, not by hand:
+**Totals** counted from the inventory tables above
 
 | When | Checked | Partly checked | Opened or used | None |
 |------|---------|----------------|----------------|------|
@@ -294,6 +293,7 @@ the checked totals until the step passes.
 | After step 3 | 51 | 3 (items 15, 16, 65) | 14 | 82 |
 | After step 4 | 68 | 4 (items 15, 16, 51, 65) | 11 | 67 |
 | After step 5 | 77 | 3 (items 15, 16, 51) | 11 | 59 |
+| After step 6 | 87 | 3 (items 15, 16, 51) | 8 | 52 |
 
 ## 6. What is not a browser item
 
@@ -315,9 +315,8 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
    Health Checks filters and link; the Nodes tables and a node's explanation (items 35 to 57).
 5. [x] **Key/Value navigation.** Folders, breadcrumbs, links, a key's fields and flags, its events, the create
    problems and Cancel, a create refused as exists, "Create a session first", an acquisition refused (items 58 to 75).
-6. [ ] **Sessions and locks.** Lock delay and behaviour, the node filter, the links, a session's fields and held keys,
-   why it ended, and the Locks page's three tables (items 76 to 89). Verify both renewals on Jenkins after the
-   change in section 8.
+6. [x] **Sessions and locks.** Lock delay and behaviour, the node filter, the links, a session's fields and held keys,
+   renewals from the page and a client, why the session ended, and the Locks page's three tables (items 76 to 89).
 7. [ ] **Watches.** Each of the five targets started, a change made through the API, and its delivery logged
    (items 90 to 95).
 8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API, a server's match index,
@@ -431,8 +430,15 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   index. With no other writes a blocking read could wait 30 s and then pause 5 s between answers. The default suite
   (2,156), Vitest (477), coverage gates and end-to-end suite (38) passed. Docker and slow tests had one failure in
   73. The audit of 958 files found no other failure.
-- **Change awaiting Jenkins verification, reversible.** The detail page reads again immediately after a successful
-  Renew. Both the Sessions list and detail page limit each blocking wait to 5 s. The existing 5 s pause after an
+- **Renewal fix in `93d1db1`.** The detail page reads again immediately after a successful Renew.
+  Both the Sessions list and detail page limit each blocking wait to 5 s. The existing 5 s pause after an
   unchanged index remains. This keeps Consul's leader-local timer semantics. Consul's UI shows no remaining lifetime
   and hashicorp/raft has no UI. Other views keep their existing waits. Three Vitest cases check the new deadline
   after Renew and the two pages' handling of a client renewal at the same index.
+- **[Build 103](http://192.168.137.32:8080/job/Qraft/103/) on `93d1db1`, 2026-12-24.** All 2,156 default tests,
+  480 Vitest tests, 38 end-to-end tests and 73 Docker and slow tests passed with no skips. The coverage gates
+  passed. All 20 browser journeys passed in 280.4 s, including `session-creation` (12.6 s), `sessions-pages`
+  (27.9 s), `session-renewal` (10.2 s) and `locks` (12.3 s). The failover test passed in 31.4 s. Both renewal
+  times and deadlines matched the leader within the limits that failed on build 102. The audit of 960 files
+  was clean. Step 6 brings the checked count to 87. Step 14 still needs deliberate faults for the other three
+  new journeys.

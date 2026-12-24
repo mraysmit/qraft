@@ -1,6 +1,6 @@
 # Running and Auditing the Tests
 
-**Last updated:** 2026-12-23
+**Last updated:** 2026-12-24
 
 This document says how to run Qraft's tests and how to audit what they log. The rules that tests must follow are in
 [PROJECT_STANDARDS.md, section 4](PROJECT_STANDARDS.md#4-testing); the rules for an assistant working in this
@@ -182,7 +182,7 @@ The Docker tests deploy themselves; nothing is deployed by hand first.
 
 `DockerAdminUiBrowserTest` drives the interface in a real browser: a `selenium/standalone-chromium` container, of the
 Selenium version `pom.xml` names, joins the cluster's network and loads the page a server container serves. The first
-run on a machine pulls the image, about 1.5 GB. Its sixteen journeys share one cluster and one browser, and each signs
+run on a machine pulls the image, about 1.5 GB. Its twenty journeys share one cluster and one browser, and each signs
 in for itself, so none depends on another's order:
 
 - a service arriving live; every page the navigation links to, and a page of each thing one names, opened with its
@@ -201,10 +201,20 @@ in for itself, so none depends on another's order:
 - a session created and renewed, a key acquired, released and acquired with it, and the session destroyed;
 - a tenant and a namespace created, their descriptions changed, and deleted; a tenant and namespace chosen in the header's selector.
 
-Every change is checked twice: the page must show it committed, and the API, asked directly, must hold it. The
-journeys do not yet use most of what the interface offers: of the 150 menu items, tabs, filters, controls and changes
-in the inventory of [`task-list-ui-browser-coverage-2026-12-23.md`](../docs-design/task-list-ui-browser-coverage-2026-12-23.md),
-77 are checked by a journey, and that list names each of the rest.
+Four more journeys cover Sessions and Locks in detail.
+
+- `session-creation` checks form validation, cancellation and deletion of held keys when a session ends.
+- `sessions-pages` checks the leader and follower views, node filter, time left, scoped key links, events and the
+  reasons a session ended.
+- `session-renewal` compares the last renewal and deadline with the leader's API after Renew on the page (within
+  5 seconds) and a renewal by a client (within 15 seconds).
+- `locks` checks held keys, lock delays, recent invalidations and their links as keys are released and sessions end.
+
+For each committed change the journeys check both the page's outcome and the API's state. They check 87 of the
+150 menu items, tabs, filters, controls and changes in the
+[browser coverage inventory](../docs-design/task-list-ui-browser-coverage-2026-12-24.md). Three more are partly
+checked, eight have only been opened or used, and 52 have no browser coverage.
+
 `DockerAdminUiFailoverBrowserTest` has its own cluster: the interface, served by a follower, follows the leader's
 container stopped to the leader the others elect, and a key created through it commits; the stopped server is then
 removed through Raft Members, after a review that is first cancelled. Each journey fails on any
