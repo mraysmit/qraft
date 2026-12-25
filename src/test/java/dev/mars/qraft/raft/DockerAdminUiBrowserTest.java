@@ -89,7 +89,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-12-12
- * @version 2.7
+ * @version 2.8
  */
 @Tag("docker")
 @Timeout(value = 15, unit = TimeUnit.MINUTES)
@@ -966,11 +966,164 @@ class DockerAdminUiBrowserTest {
             assertFalse(instanceOf(service, instance).path("enabled").asBoolean());
             assertEquals(9091, instanceOf(service, instance).path("port").asInt());
             browser.closeOutcome();
+            browser.reached(instanceOf(service, instance).required("modifyIndex").asLong());
 
             browser.button("Deregister " + instance);
             browser.commit("Deregister");
             assertEquals(List.of(service + "-1"), instanceIds(service));
         });
+    }
+
+    @Test
+    void aPortEditAndTogglePreserveTheInstancesLocation() throws Exception {
+        browser.journey("service-location", () -> {
+            String service = name();
+            String id = openServiceChanges(service);
+            reviewPort(id);
+            browser.commit("Save");
+            JsonNode saved = instanceOf(service, id);
+            assertEquals(8082, saved.required("port").asInt());
+            assertEquals("dc1", saved.required("datacenter").asText());
+            assertEquals("eu-west", saved.required("region").asText());
+            browser.closeOutcome();
+            browser.reached(saved.required("modifyIndex").asLong());
+            browser.button("Disable " + id);
+            browser.commit("Disable");
+            JsonNode disabled = instanceOf(service, id);
+            assertFalse(disabled.required("enabled").asBoolean());
+            assertEquals("dc1", disabled.required("datacenter").asText());
+            assertEquals("eu-west", disabled.required("region").asText());
+        });
+    }
+
+    /** A second, service-scoped writer commits while the first operator's review stays open. */
+    @Test
+    void anEditMustBeReviewedAgainAgainstTheNewRegistration() throws Exception {
+        browser.journey("service-edit-conflict", serviceConflict("register"), () -> {
+            String service = name();
+            String id = openServiceChanges(service);
+            reviewPort(id);
+            JsonNode other = replaceThroughApi(service, id, false);
+            assertServiceConflict("Save");
+            assertEquals(other, instanceOf(service, id));
+            browser.button("Review again");
+            browser.shown("//p[normalize-space()='Port: 9090 → 8082']");
+            assertEquals(other, instanceOf(service, id));
+            browser.commit("Save");
+            JsonNode saved = instanceOf(service, id);
+            assertEquals(8082, saved.required("port").asInt());
+            assertFalse(saved.required("enabled").asBoolean());
+            assertEquals(other.required("tags"), saved.required("tags"));
+            assertEquals(other.required("metadata"), saved.required("metadata"));
+            assertEquals("dc1", saved.required("datacenter").asText());
+            assertEquals("eu", saved.required("region").asText());
+        });
+    }
+
+    @Test
+    void disablingAnInstanceCannotUndoAnotherWritersPortChange() throws Exception {
+        browser.journey("service-disable-conflict", serviceConflict("register"), () -> {
+            String service = name();
+            String id = openServiceChanges(service);
+            browser.button("Disable " + id);
+            browser.shown("//p[normalize-space()='Enabled: yes → no']");
+            JsonNode other = replaceThroughApi(service, id, true);
+            assertServiceConflict("Disable");
+            assertEquals(other, instanceOf(service, id));
+        });
+    }
+
+    @Test
+    void aDeregistrationReviewCannotDeleteANewInstanceUnderTheOldId() throws Exception {
+        browser.journey("service-removal-conflict", serviceConflict("deregister"), () -> {
+            String service = name();
+            String id = openServiceChanges(service);
+            long before = instanceOf(service, id).required("createIndex").asLong();
+            browser.button("Deregister " + id);
+            browser.shown("//section[@aria-label='Deregister " + id + "']");
+            deregister(id);
+            JsonNode replacement = replaceThroughApi(service, id, true);
+            assertTrue(replacement.required("createIndex").asLong() > before);
+            assertServiceConflict("Deregister");
+            assertEquals(replacement, instanceOf(service, id));
+        });
+    }
+
+    @Test
+    void aSaveCannotBringBackAnInstanceRemovedDuringReview() throws Exception {
+        browser.journey("service-deleted-conflict", serviceConflict("register"), () -> {
+            String service = name();
+            String id = openServiceChanges(service);
+            reviewPort(id);
+            deregister(id);
+            assertFalse(instanceIds(service).contains(id));
+            assertServiceConflict("Save");
+            assertFalse(instanceIds(service).contains(id));
+        });
+    }
+
+    @Test
+    void registrationCannotReplaceAnInstanceCreatedDuringReview() throws Exception {
+        browser.journey("service-create-conflict", serviceConflict("register"), () -> {
+            String service = name();
+            openServiceChanges(service);
+            String id = service + "-3";
+            browser.button("Register an instance");
+            browser.choose("select[aria-label='Node']", NODE);
+            browser.type("input[aria-label='Instance ID']", id);
+            browser.type("input[aria-label='Address']", "10.0.0.9");
+            browser.type("input[aria-label='Port']", "8082");
+            browser.button("Review");
+            browser.shown("//section[@aria-label='Register an instance']");
+            JsonNode other = replaceThroughApi(service, id, true);
+            assertServiceConflict("Register");
+            assertEquals(other, instanceOf(service, id));
+        });
+    }
+
+    /** Keep a sibling registered so the whole service page stays open after removal of the instance under review. */
+    private static String openServiceChanges(String service) {
+        browser.register(service);
+        String id = service + "-2";
+        registerInstance(service, id, "eu-west", 8081, true);
+        browser.signIn(browser.ui(), MANAGEMENT);
+        browser.page.get(browser.ui() + "services/" + service);
+        browser.click("//div[@role='tab' and normalize-space()='Changes']");
+        return id;
+    }
+
+    private static void reviewPort(String id) {
+        browser.button("Update " + id);
+        browser.replace("input[aria-label='Port']", "8082");
+        browser.button("Review");
+        browser.shown("//p[normalize-space()='Port: 8081 → 8082']");
+    }
+
+    private static JsonNode replaceThroughApi(String service, String id, boolean enabled) {
+        JsonNode writer = tokenWith(name(), "{\"service\":{\"" + service + "\":{\"policy\":\"write\"}}}");
+        try {
+            String body = """
+                    {"service":{"serviceId":"%s","serviceName":"%s","address":"10.0.0.9","port":9090,
+                    "tags":["green"],"metadata":{"team":"platform"},"enabled":%s,"datacenter":"dc1","region":"eu"}}"""
+                    .formatted(id, service, enabled);
+            assertEquals(200, status(browser.as(writer.required("secretId").asText(), "PUT", "/v1/catalog/register", body)));
+            JsonNode current = instanceOf(service, id);
+            assertEquals(9090, current.required("port").asInt());
+            browser.reached(current.required("modifyIndex").asLong());
+            return current;
+        } finally {
+            deleteWithItsPolicy(writer);
+        }
+    }
+
+    private static List<Pattern> serviceConflict(String route) {
+        return List.of(refused(browser.ui(), "/v1/catalog/" + route, 409, "Conflict"));
+    }
+
+    private static void assertServiceConflict(String action) {
+        String outcome = browser.submit(action);
+        assertTrue(outcome.startsWith("Rejected: it conflicts with the current state (service_conflict)"), outcome);
+        assertFalse(browser.present("//section[@aria-label='Outcome']//button[normalize-space()='Submit again']"));
     }
 
     /**

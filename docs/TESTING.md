@@ -218,11 +218,16 @@ server's own journal. These journeys also check missing names and saved watch ad
 The remaining tests in this class cover Operate, Govern, Access, shared controls and recovery after a lost
 response. The audit journeys check the journal on server1 and file paging on server2, the only server
 in the ACL test cluster that keeps an audit file. For a forwarded write, `outcome-audit` compares the
-exact commit index shown on the page with the response header and the key's modification index.
+commit index shown on the page with the exact value of `X-Qraft-Index`. The key's `ModifyIndex`
+must be less than or equal to that value.
 
 Across the four browser test classes, build 108 verified all 150 menu items, tabs, filters, controls and
-changes in the [browser coverage inventory](../docs-design/task-list-ui-browser-coverage-2026-12-25.md).
-Step 14 separately tracks which deliberate faults each new journey detects.
+changes in the [browser coverage inventory](archive/task-list-ui-browser-coverage-2026-12-25.md).
+The [fault record](archive/task-list-ui-browser-coverage-2026-12-25.md#9-step-14-evidence) identifies the
+31 deliberate defects the browser journeys detected on 2026-12-25. The isolated job recorded each
+expected assertion failure and checked the browser console independently. When interrupting a journey
+before its normal sign-out, end its session before revoking the token. Leave a polling page before
+deleting its tenant.
 
 The Events export starts a real JSON download and Copy uses the real clipboard. In headed mode
 these use the workstation's download directory and clipboard.

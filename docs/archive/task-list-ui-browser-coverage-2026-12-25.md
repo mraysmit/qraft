@@ -1,12 +1,11 @@
 # Task List: Interface Browser Coverage
 
 **Date:** 2026-12-14
-**Status:** In progress. At the owner's word of 2026-12-14, "yes proceed", to the inventory proposed after their
-finding that most of the interface's menu items were never used by a browser test.
-**Last updated:** 2026-12-25. Build 108 verified steps 8 to 13 and the exact index in item 27.
-All 150 items have a browser check. Step 14 remains open to demonstrate which faults each new journey detects.
-**Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
-**Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
+**Status:** Complete. All 150 items have a verified browser check across 48 journeys.
+**Last updated:** 2026-12-25. Build 108 verified steps 8 to 13. The isolated run for step 14 caught all
+31 deliberate faults. [Section 9](#9-step-14-evidence) records the assertions and audit.
+**Standards:** [`PROJECT_STANDARDS.md`](../PROJECT_STANDARDS.md)
+**Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](task-list-ui-browser-journeys-2026-12-14.md)
 
 ## 1. Goal
 
@@ -342,8 +341,8 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
 12. [x] **Unknown outcome.** Both recovery journeys under decision 5 (item 34).
 13. [x] **Without access control.** The development cluster with a client under decision 3 (items 14 and
     146 to 150). Build 108 verified steps 8 to 13 together.
-14. [ ] In one isolated run, introduce a fault for each new journey and verify that the intended assertion fails.
-    Discard the faults after the run.
+14. [x] Verified each outstanding journey against a deliberate fault in one isolated run and discarded
+    the faults. See [section 9](#9-step-14-evidence).
 15. [x] Build 108 ran the browser classes on the pushed revision. The logs were audited and the inventory,
     testing guide and handover updated on 2026-12-25. Repeat after any further test changes.
 
@@ -460,7 +459,7 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   Each starts its target on the page and checks the address, form, start row and log order. The four indexed
   watches compare deliveries with the response body and `X-Qraft-Index` from the server serving the page. The
   event stream uses that server's own journal. The distinction follows the
-  [Watches design](../docs/archive/task-list-admin-ui-sessions-locks-watches-2026-11-17.md), decision 10.
+  [Watches design](task-list-admin-ui-sessions-locks-watches-2026-11-17.md), decision 10.
   Consul also uses blocking queries for watches. HashiCorp's Raft library has no tab or watch log to test.
   - `watch-key` (90, 95) rejects a missing key name and reloads the saved address. A sibling write separates the
     store index from the watched key's modification index. A subsequent write changes the byte length. The log
@@ -509,7 +508,7 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   how Chromium reaches the page. The download and console assertions still apply. The count at the time stayed at 93
   until the review of item 27.
 - **Step 10, Access (2026-12-24), run on build 107.** Five journeys in `DockerAdminUiBrowserTest` and one
-  more in the existing failover test. The [Access design](../docs/archive/task-list-admin-ui-access-mutations-2026-11-15.md)
+  more in the existing failover test. The [Access design](task-list-admin-ui-access-mutations-2026-11-15.md)
   compares Consul's identities and policy rules. HashiCorp's Raft library has no ACL pages. Its quorum rule
   determines when the last journey can commit.
   - `access-status` (122, 123, 144) compares the settings, management and anonymous tokens, permanent writer
@@ -527,7 +526,7 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
     reviewed policy is refused after the reviewing token loses its write grant.
   - `retry-change` (33) checks that the refused policy is absent before and after the partition heals.
     After Submit again, each voter must hold one policy with the requested rule.
-- **Step 11, shared controls (2026-12-24), run on build 107.** The [consistency decisions](../docs/archive/task-list-consistency-2026-11-08.md)
+- **Step 11, shared controls (2026-12-24), run on build 107.** The [consistency decisions](task-list-consistency-2026-11-08.md)
   compare Consul's defaults with Qraft's. The leader confirms a consistent read with a quorum, as in
   HashiCorp Raft's `VerifyLeader`. Qraft answers default and stale reads locally.
   - `every-view` (1, 13, 25) clicks all 16 links, checks their addresses, headings and management banner,
@@ -565,11 +564,92 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
     write from this run. Build 108 verified the changes.
   - **Item 27 corrected.** The earlier browser assertion checked the start of the outcome message. The
     exact index was checked in Vitest alone. `outcome-audit` now creates through a follower to obtain
-    `X-Qraft-Index`, compares the complete message with that header and checks the key's modification
-    index against it. The audit event comes from that follower and the edit's file record from server2.
+    `X-Qraft-Index`, compares the complete message with that header and checks that the key's
+    `ModifyIndex` does not exceed it. The audit event comes from that follower and the edit's file
+    record from server2.
 - **[Build 108](http://192.168.137.32:8080/job/Qraft/108/) on `ce77db3`, 2026-12-24, audited 2026-12-25.**
   All 2,157 default, 480 frontend, 38 end-to-end and 96 Docker and slow tests passed. The coverage gates
   passed. The 42 main browser tests took 506.5 seconds. The open cluster, failover and fenced follower
   journeys also passed. The audit covered 971 files and found no unflagged errors, stack traces or crashes.
   All 12 relay child processes exited with status 0. The regression for the previous broken pipe, export,
   clipboard sign-in and the full forwarded index comparison passed. The verified inventory is 150 of 150.
+
+## 9. Step 14 evidence
+
+On 2026-12-25 the isolated [Jenkins build 2](http://192.168.137.32:8080/job/Qraft-UI-Step14-999d4c3/2/) caught all 31 deliberate
+faults at revision `999d4c3`. Section 8 records the earlier demonstrations for steps 3 to 5.
+[Build 102](http://192.168.137.32:8080/job/Qraft/102/) exposed the real renewal defect and
+[build 103](http://192.168.137.32:8080/job/Qraft/103/) verified its repair. The table covers the other
+three session and lock journeys, the new journeys in steps 7 to 13 and the extended navigation and
+restricted operator checks.
+
+### How to read the evidence
+
+A separate Jenkins job checked out the same revision as the regular build. It changed the interface
+in that workspace, packaged one jar and gave its Docker image a unique tag. Each row describes one
+change. The four test classes and their assertions stayed unchanged. The temporary browser fixture
+checked each failure against the expected source line and the distinguishing text in the assertion
+or on the page. An unrelated failure, an unexpected console warning, a missed fault or a missing
+trace failed the run. The original waits and console checks stayed in place.
+
+The 30 test methods produced 31 detections because the failover test covers both retry and removal.
+Its leader change and initial server removal still had to succeed. Each
+[retained trace](http://192.168.137.32:8080/job/Qraft-UI-Step14-999d4c3/2/artifact/logs/step14/) is named for its journey and identifies the
+test that caused the failure. For example, `outcome-audit` expected index 96 and saw 97. The
+[console](http://192.168.137.32:8080/job/Qraft-UI-Step14-999d4c3/2/console) records the observed text for checks that wait for an element.
+The assertion links below point to the tested revision. Several watch journeys share a comparison helper.
+
+| Step | Journey | Defect caught | Assertion |
+|---|---|---|---|
+| 6 | `session-creation` | Reopening the form defaulted to a zero lock delay instead of 15 seconds. | [Main L1220](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L1220) |
+| 6 | `sessions-pages` | A follower reported no TTL for a session whose deadline only the leader knows. | [Main L1295](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L1295) |
+| 6 | `locks` | The table added one to each held key's lock index. | [Main L1429](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L1429) |
+| 7 | `watch-key` | The watch overstated the value size by one byte. | [Main L2939](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2939) |
+| 7 | `watch-prefix` | The watch reported a newly added nested key as removed. | [Main L2939](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2939) |
+| 7 | `watch-service` | One instance with unknown health counted as two. | [Main L2939](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2939) |
+| 7 | `watch-sessions` | The initial delivery overstated the session count by 1,000. | [Main L2939](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2939) |
+| 7 | `watch-events` | The initial journal size exceeded both surrounding API reads. | [Main L1612](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L1612) |
+| 8 | `cluster-overview` | A three-voter cluster claimed it could tolerate two failures. | [Main L2465](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2465) |
+| 8 | `follower-progress` | The follower identified itself as the server it follows. | [Main L1666](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L1666) |
+| 8 | `configuration` | The displayed configuration file differed from the server's path. | [Main L1678](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L1678) |
+| 8 | `events-filter` | The export returned the two writes oldest first. | [Main L2629](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2629) |
+| 9 | `tenancy-pages` | The tenant table added one to the namespace count. | [Main L1781](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L1781) |
+| 9 | `audit-journal` | The page described the ephemeral event journal as permanent. | [Main L1918](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L1918) |
+| 9 | `audit-file` | The record for a denied request (HTTP 403) displayed Allowed. | [Main L2712](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2712) |
+| 10 | `access-status` | One permanent ACL writer counted as two. | [Main L2753](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2753) |
+| 10 | `token-identities` | The creation review named the wrong node. | [Main L2069](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2069) |
+| 10 | `policy-links` | The raw policy showed empty rules for a nonempty policy. | [Main L2162](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2162) |
+| 10 | `policy-refusals` | The page attributed a validation refusal to missing permission. | [Main L2888](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2888) |
+| 10 | `access-guards` | The page attributed the last-writer lockout refusal to missing permission. | [Main L2888](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L2888) |
+| 10 | `retry-change` | The page described a retryable refusal as unsafe to retry. | [Failover L216](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiFailoverBrowserTest.java#L216) |
+| 11 | `every-view` | Nodes and Clients came before Services in the primary navigation. | [Main L199](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L199) |
+| 11 | `restricted-operator` | The status strip claimed that viewing cluster status required write access. | [Main L843](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L843) |
+| 11 | `change-token` | The token menu showed the role ID in place of its name. | [Main L288](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L288) |
+| 11 | `read-consistency` | Choosing Consistent produced an address requesting a stale read. | [Main L428](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L428) |
+| 11 | `outcome-audit` | The outcome added one to the index returned by the forwarded write. | [Main L1846](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L1846) |
+| 11 | `removed-status` | A removed server claimed to remain a voting member. | [Failover L181](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiFailoverBrowserTest.java#L181) |
+| 11 | `fenced-status` | The storage alert omitted the reason the server fenced itself. | [Restart L385](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerDurableRestartTest.java#L385) |
+| 12 | `unknown-key` | Recovery showed a negative index for the committed key. | [Main L339](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L339) |
+| 12 | `unknown-token` | Recovery reported no matching token after a successful create. | [Main L366](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiBrowserTest.java#L366) |
+| 13 | `open-cluster` | The token menu claimed the operator was signed in on an open cluster. | [Open L81](https://github.com/mraysmit/qraft/blob/999d4c36440ea15d77a41a99b2c1de68f2539824/src/test/java/dev/mars/qraft/raft/DockerAdminUiOpenBrowserTest.java#L81) |
+
+### Cleanup and audit
+
+[Build 1](http://192.168.137.32:8080/job/Qraft-UI-Step14-999d4c3/1/) caught the same faults but failed three console checks. The deliberate
+failures in `access-guards` and `change-token` interrupted sign-out. Cleanup revoked each temporary
+token while the tab still held it. The next journeys, `change-token` and `watch-prefix`, each saw a
+403 from `/v1/acl/token/self`. In `outcome-audit` the page was still polling the key list when cleanup
+deleted the tenant, so that read returned 404. The audit covered 70 files.
+
+For build 2 the temporary fixture cleared and checked the tab's token before revocation and navigated
+away before deleting the token or tenant. All three cleanup steps ran. The audit covered 8,940 lines
+in 70 files, including 31 attributed traces, 27 Docker logs and the Surefire reports. All 12 relay
+children exited with status 0. There were no unflagged errors, unexpected traces or crash reports.
+
+Jenkins discarded both isolated workspaces and image tags. The one-off job is disabled and its active
+configuration no longer contains the fault script. Its build records retain the evidence. No fault was
+committed or pushed. The regular Qraft job was unchanged.
+
+The regular [build 109](http://192.168.137.32:8080/job/Qraft/109/) ran the same revision without the
+faults. All 2,771 tests and the coverage gates passed. The audit of 966 files found no unflagged errors,
+unexpected stack traces or crash reports.

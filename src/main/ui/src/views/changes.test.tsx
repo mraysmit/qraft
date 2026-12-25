@@ -17,8 +17,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Root } from '../Root';
-import type { AuthorizationCheck, QraftApi, Scope, ServiceBody } from '../api/client';
-import { BOOTSTRAP, fakeApi, memorySession, node, read } from './testing';
+import { ApiError, type AuthorizationCheck, type QraftApi, type Scope, type ServiceBody } from '../api/client';
+import { BOOTSTRAP, entry, fakeApi, memorySession, node, read } from './testing';
 
 // UI-5 task list, Phase 3 and decision 7: a service's instances registered, updated, enabled, disabled and
 // deregistered on nodes the catalog has, in the selected scope, each change reviewed by what a client does to it.
@@ -34,6 +34,7 @@ interface Sent {
   node: string;
   scope: Scope;
   body: ServiceBody | string;
+  expectedModifyIndex: number | undefined;
 }
 
 /** An API recording each catalog change and each authorize check, granting `service:write` unless told not to. */
@@ -46,13 +47,13 @@ function changing(writable = true, overrides: Partial<QraftApi> = {}) {
       checks.push(asked);
       return read(asked.map((check) => ({ ...check, allow: check.resource !== 'service' || writable })), null);
     },
-    registerService: (nodeName, scope, body) => {
-      sent.push({ kind: 'register', node: nodeName, scope, body });
+    registerService: (nodeName, scope, body, expectedModifyIndex?: number) => {
+      sent.push({ kind: 'register', node: nodeName, scope, body, expectedModifyIndex });
       return read({ node: nodeName, service: { serviceId: body.serviceId, serviceName: body.serviceName, nodeId: nodeName,
         tenantId: scope.tenant, namespace: scope.namespace, registered: true } }, 61);
     },
-    deregisterService: (nodeName, scope, serviceId) => {
-      sent.push({ kind: 'deregister', node: nodeName, scope, body: serviceId });
+    deregisterService: (nodeName, scope, serviceId, expectedModifyIndex?: number) => {
+      sent.push({ kind: 'deregister', node: nodeName, scope, body: serviceId, expectedModifyIndex });
       return read({ node: nodeName, serviceId, deregistered: true }, 62);
     },
     ...overrides,
@@ -108,7 +109,8 @@ describe('service changes', () => {
     fireEvent.click(button('Register'));
 
     expect(await screen.findByText(/Committed and applied at index 61/)).toBeInTheDocument();
-    expect(sent).toEqual([{ kind: 'register', node: 'client-a', scope: { tenant: 'default', namespace: 'default' }, body: {
+    expect(sent).toEqual([{ kind: 'register', node: 'client-a', expectedModifyIndex: 0,
+      scope: { tenant: 'default', namespace: 'default' }, body: {
       serviceId: 'web-2', serviceName: 'web', address: '10.0.0.6', port: 8082, tags: ['http', 'v2'],
       metadata: { owner: 'platform', tier: 'front' }, enabled: true } }]);
   });
@@ -157,8 +159,41 @@ describe('service changes', () => {
 
     expect(await screen.findByText(/Committed and applied at index 61/)).toBeInTheDocument();
     expect(sent[0]?.node).toBe('client-a');
+    expect(sent[0]?.expectedModifyIndex).toBe(9);
     expect(sent[0]?.body).toEqual({ serviceId: 'web-1', serviceName: 'web', address: '10.0.0.5', port: 8090, tags: ['http'],
-      metadata: { owner: 'platform' }, enabled: true });
+      metadata: { owner: 'platform' }, enabled: true, datacenter: 'dc1', region: 'eu-west' });
+  });
+
+  it('keeps the edited port after a conflict and reviews it against the newer registration before saving', async () => {
+    const writes: Sent[] = [];
+    const { api } = changing(true, {
+      serviceHealth: () => read([writes.length === 0 ? entry() : entry({
+        port: 9090, modifyIndex: 17, enabled: false, tags: ['green'], metadata: { owner: 'catalog' },
+      })], 45),
+      registerService: (node, scope, body, expectedModifyIndex?: number) => {
+        writes.push({ kind: 'register', node, scope, body, expectedModifyIndex });
+        if (writes.length === 1) {
+          return Promise.reject(new ApiError('/v1/catalog/register', 409, 'service_conflict',
+            'The instance changed.', false, null, null));
+        }
+        return read({ node, service: { serviceId: body.serviceId, serviceName: body.serviceName, nodeId: node,
+          tenantId: scope.tenant, namespace: scope.namespace, registered: true } }, 61);
+      },
+    });
+    await openChanges(api);
+    fireEvent.click(await screen.findByText('Update web-1', { selector: 'button, button span' }));
+    type('Port', '8082');
+    fireEvent.click(button('Review'));
+    fireEvent.click(button('Save'));
+    expect((await screen.findByLabelText('Outcome')).textContent).toContain('service_conflict');
+    expect(screen.queryByText('Submit again')).toBeNull();
+    fireEvent.click(button('Review again'));
+    expect(await screen.findByText('Port: 9090 → 8082')).toBeInTheDocument();
+    expect(writes).toHaveLength(1);
+    fireEvent.click(button('Save'));
+    await screen.findByText(/Committed and applied/);
+    expect(writes.map((write) => write.expectedModifyIndex)).toEqual([9, 17]);
+    expect(writes[1]?.body).toMatchObject({ port: 8082, enabled: false, tags: ['green'], metadata: { owner: 'catalog' } });
   });
 
   it('disables and deregisters an instance', async () => {
@@ -178,6 +213,8 @@ describe('service changes', () => {
 
     expect(sent.map((change) => [change.kind, change.node, typeof change.body === 'string' ? change.body : change.body.enabled]))
       .toEqual([['register', 'client-a', false], ['deregister', 'client-a', 'web-1']]);
+    expect(sent.map((change) => change.expectedModifyIndex)).toEqual([9, 9]);
+    expect(sent[0]?.body).toMatchObject({ datacenter: 'dc1', region: 'eu-west' });
   });
 
   it('are offered without access control, under its warning, asking nothing', async () => {
