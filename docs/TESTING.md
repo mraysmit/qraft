@@ -1,6 +1,6 @@
 # Running and Auditing the Tests
 
-**Last updated:** 2026-12-24
+**Last updated:** 2026-12-25
 
 This document says how to run Qraft's tests and how to audit what they log. The rules that tests must follow are in
 [PROJECT_STANDARDS.md, section 4](PROJECT_STANDARDS.md#4-testing); the rules for an assistant working in this
@@ -183,10 +183,10 @@ The Docker tests deploy themselves; nothing is deployed by hand first.
 `DockerAdminUiBrowserTest` drives the interface in a real browser: a `selenium/standalone-chromium` container, of the
 Selenium version `pom.xml` names, joins the cluster's network and loads the page a server container serves. The first
 run on a machine pulls the image, about 1.5 GB. The journeys share one cluster and one browser, and each signs
-in for itself. Build 105 verified the following 25 journeys.
+in for itself. Build 108 verified 42 tests in this class. The 25 journeys verified by build 105 are listed first.
 
-- a service arriving live; every page the navigation links to, and a page of each thing one names, opened with its
-  heading and no read that failed, nothing on it used;
+- a service arriving live, navigation through all 16 primary links, and detail pages checked for their headings
+  and successful reads.
 - a key created, changed and deleted; a change refused as stale while another writer changed the key; a folder deleted;
 - the key/value folders walked by their links and breadcrumbs, and a key's value, fields and events, read against the
   API; its flags changed; a create the form or the server refuses;
@@ -215,16 +215,15 @@ Five journeys start a watch, change the target through the API and check the del
 `watch-sessions` follows creation and destruction, and `watch-events` compares the stream with the serving
 server's own journal. These journeys also check missing names and saved watch addresses.
 
-For each committed change the journeys check both the page's outcome and the API's state. They check 92 of the
-150 menu items, tabs, filters, controls and changes in the
-[browser coverage inventory](../docs-design/task-list-ui-browser-coverage-2026-12-24.md). Four more are partly
-checked, eight have only been opened or used, and 46 remain unchecked. The count corrects item 27. The
-exact index in the committed outcome still needs a verified comparison with the response header.
+The remaining tests in this class cover Operate, Govern, Access, shared controls and recovery after a lost
+response. The audit journeys check the journal on server1 and file paging on server2, the only server
+in the ACL test cluster that keeps an audit file. For a forwarded write, `outcome-audit` compares the
+exact commit index shown on the page with the response header and the key's modification index.
 
-Build 106 passed six of the seven new Operate and Govern journeys. The ACL test cluster keeps an audit file
-on server2 only, so the Audit journeys check both the journal on server1 and file paging on server2. Chromium
-reported the Events download over plain HTTP as insecure. All browser tests passed on build 107, but the
-log audit found a broken pipe in the loopback relay. Steps 8 to 13 await a clean run.
+Across the four browser test classes, build 108 verified all 150 menu items, tabs, filters, controls and
+changes in the [browser coverage inventory](../docs-design/task-list-ui-browser-coverage-2026-12-25.md).
+Step 14 separately tracks which deliberate faults each new journey detects.
+
 The Events export starts a real JSON download and Copy uses the real clipboard. In headed mode
 these use the workstation's download directory and clipboard.
 
@@ -234,14 +233,14 @@ is archived as `browser-loopback`. The relay ends a transfer at EOF. The export 
 updates paused and the clipboard test returns to the direct route after sign-in with the copied secret.
 Headed Chrome already reaches server1 over loopback.
 
-The pending journeys also check navigation, the token menu, read consistency, paused and resumed reads,
+The journeys also check navigation, the token menu, read consistency, paused and resumed reads,
 the status strip and both audit links. To lose an answer, the browser cancels one successful response body
 before the page reads it. The test checks the committed key or token through the API, then uses the page's
 recovery controls. A repeat conditional create must leave the first key intact. A token create offers no retry.
 
 `DockerAdminUiFailoverBrowserTest` has its own cluster. After the leader stops, the page served by a follower
 shows the newly elected leader. The test creates a key and verifies that it commits. It cancels a removal
-review, then removes the stopped server through Raft Members. The new retry journey partitions the two
+review, then removes the stopped server through Raft Members. The retry journey partitions the two
 surviving voters, checks the rejection of a policy write and submits again once both recover. The last
 journey checks what the leader reports after removing itself.
 

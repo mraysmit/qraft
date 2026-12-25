@@ -3,11 +3,8 @@
 **Date:** 2026-12-14
 **Status:** In progress. At the owner's word of 2026-12-14, "yes proceed", to the inventory proposed after their
 finding that most of the interface's menu items were never used by a browser test.
-**Last updated:** 2026-12-24. Steps 1 to 5 passed on builds 100 and 101. Build 102 reproduced the session renewal
-defect in step 6. All four new journeys passed on build 103 after the fix in section 8. Step 7 passed on build
-105. Build 106 passed six of seven new journeys in steps 8 and 9. The Events download failed the console
-check. All tests passed on build 107, but an unflagged error in the loopback relay blocks acceptance.
-Steps 8 to 13 await a clean run. The inventory counts only verified coverage.
+**Last updated:** 2026-12-25. Build 108 verified steps 8 to 13 and the exact index in item 27.
+All 150 items have a browser check. Step 14 remains open to demonstrate which faults each new journey detects.
 **Standards:** [`PROJECT_STANDARDS.md`](../docs/PROJECT_STANDARDS.md)
 **Follows:** [`task-list-ui-browser-journeys-2026-12-14.md`](../docs/archive/task-list-ui-browser-journeys-2026-12-14.md)
 
@@ -83,57 +80,53 @@ Taken under the working rule "where options remain, take the recommended one, sa
 
 ## 5. Inventory
 
-Each item is marked **Checked** (decision 1), **Opened** (its page loaded by address, its heading seen), **Used**
-(clicked as a step, its own effect not asserted), or **None**. The journeys are named by their screenshot names:
-`arriving-service`, `every-view`, `key-changes`, `stale-change`, `folder-deletion`, `tokens-and-policies`, `restricted-operator`,
-`service-changes`, `sessions-and-locks`, `tenancy-changes`, `scope`, `leader-change`, since step 3
-`server-removal`, since step 4 `services` and `nodes-and-checks`, and since step 5 `key-navigation`, `key-refusals` and
-`lock-refusals`. Step 6 adds `session-creation`, `sessions-pages`, `session-renewal` and `locks`. Step 7 adds
-`watch-key`, `watch-prefix`, `watch-service`, `watch-sessions` and `watch-events`.
+Each row names a journey by its screenshot name. **Checked** means the browser used the control
+and asserted the result under decision 1. The historical counts distinguish a heading seen by address
+(**Opened**), an action taken without checking its effect (**Used**) and no coverage (**None**).
 
 ### 5.1 Every page
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 1 | Primary navigation: 16 links in Discover, Coordinate, Operate, Govern, Access | Opened (each by its address). Clicked Events, Key/Value, Raft Members, Nodes and Clients, Health Checks, Sessions, Locks and Watches | `every-view`, `arriving-service`, `restricted-operator`, `scope`, `server-removal`, `nodes-and-checks`, `key-navigation`, `sessions-pages`, `locks`, `watch-key` |
+| 1 | Primary navigation: 16 links in Discover, Coordinate, Operate, Govern, Access | Checked | `every-view` |
 | 2 | Navigation groups a restricted token sees | Checked | `restricted-operator` |
 | 3 | Scope selector: Tenant | Checked | `scope` |
 | 4 | Scope selector: Namespace | Checked | `scope` |
-| 5 | "The scopes are listed with operator:read." | None | |
-| 6 | Consistency selector: Default, Consistent, Stale | None | |
-| 7 | Pause live updates | Checked | `restricted-operator` |
-| 8 | Resume live updates | None | |
+| 5 | "The scopes are listed with operator:read." | Checked | `restricted-operator` |
+| 6 | Consistency selector: Default, Consistent, Stale | Checked | `read-consistency` |
+| 7 | Pause live updates | Checked | `read-consistency`, `restricted-operator` |
+| 8 | Resume live updates | Checked | `read-consistency` |
 | 9 | Token menu button, its text | Checked | `restricted-operator` |
-| 10 | Token details: accessor ID, description, policies, roles, identities, expiry, expiry warning | None | |
-| 11 | Change token | None | |
+| 10 | Token details: accessor ID, description, policies, roles, identities, expiry, expiry warning | Checked | `change-token` |
+| 11 | Change token | Checked | `change-token` |
 | 12 | Sign out | Checked | `restricted-operator` |
-| 13 | Management token banner | None | |
-| 14 | No-access-control banner | None (ACL cluster) | |
-| 15 | Status strip: answering node, role, leader, term, readiness, quorum, failure tolerance, lag, profile, access control | Leader and quorum checked; the rest none | `leader-change`, `server-removal` |
-| 16 | Status strip alerts: Servers unreachable, Not ready, No leader, Storage fenced, Removed | Servers unreachable checked; the rest none | `server-removal` |
-| 17 | Status strip for a token without operator:read | None | |
-| 18 | Sign-in: secret and Sign in | Checked | every journey |
+| 13 | Management token banner | Checked | `every-view`, `change-token` |
+| 14 | No-access-control banner | Checked | `open-cluster` |
+| 15 | Status strip: answering node, role, leader, term, readiness, quorum, failure tolerance, lag, profile, access control | Checked | `cluster-overview`, `follower-progress` |
+| 16 | Status strip alerts: Servers unreachable, Not ready, No leader, Storage fenced, Removed | Checked | `server-removal`, `retry-change`, `fenced-status`, `removed-status` |
+| 17 | Status strip for a token without operator:read | Checked | `restricted-operator` |
+| 18 | Sign-in: secret and Sign in | Checked | `restricted-operator`, `change-token` |
 | 19 | Sign-in: unknown secret refused | Checked | `restricted-operator` |
 | 20 | Sign-in: session ended, with the reason | Checked | `restricted-operator` |
-| 21 | Sign-in: empty secret | None | |
-| 22 | Token check failed: Try again | None | |
+| 21 | Sign-in: empty secret | Checked | `restricted-operator` |
+| 22 | Token check failed: Try again | Checked | `change-token` |
 | 23 | A read that failed: its panel | Checked (a key outside the token's prefix) | `restricted-operator` |
-| 24 | A read that failed: Read again | None | |
-| 25 | Unknown address: "No such view" and its Services link | None | |
+| 24 | A read that failed: Read again | Checked | `restricted-operator` |
+| 25 | Unknown address: "No such view" and its Services link | Checked | `every-view` |
 | 26 | A page an operator token lacks: "Your token may not read …" | Checked (Cluster Overview) | `restricted-operator` |
 
 ### 5.2 Every change (the `Mutation` panel)
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 27 | The action button, committed outcome with its index | Committed outcome checked, exact index awaiting verification | `outcome-audit` |
+| 27 | The action button, committed outcome with its index | Checked | `outcome-audit` |
 | 28 | Cancel on a review | Checked | `server-removal` |
-| 29 | Close on an outcome | Used | `tokens-and-policies` |
-| 30 | "Audit events of this request" link | None | |
-| 31 | "Audit records of this request" link | None | |
+| 29 | Close on an outcome | Checked | `policy-refusals`, `access-guards` |
+| 30 | "Audit events of this request" link | Checked | `outcome-audit` |
+| 31 | "Audit records of this request" link | Checked | `outcome-audit` |
 | 32 | A refusal: conflict | Checked (stale) | `stale-change` |
-| 33 | A refusal: validation, permission, not found, integrity, retryable | None | |
-| 34 | Unknown outcome: Read the current state, Submit again | None | |
+| 33 | A refusal: validation, permission, not found, integrity, retryable | Checked | `policy-refusals`, `access-guards`, `retry-change` |
+| 34 | Unknown outcome: Read the current state, Submit again | Checked | `unknown-key`, `unknown-token` |
 
 ### 5.3 Services
 
@@ -160,10 +153,10 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 51 | Nodes: Servers table | Names, addresses, roles, votes and reachability checked; match index, lag and last contact none | `nodes-and-checks` |
-| 52 | Nodes: Clients table, its counts of services and failing checks | Checked | `nodes-and-checks` |
+| 51 | Nodes: Servers table | Checked | `nodes-and-checks`, `cluster-overview`, `follower-progress` |
+| 52 | Nodes: Clients table, its counts of services and failing checks | Checked | `nodes-and-checks`, `open-cluster` |
 | 53 | Nodes: explain for a node | Checked (allowed and denied) | `nodes-and-checks` |
-| 54 | Health Checks: the checks and their counts | Checked | `nodes-and-checks` |
+| 54 | Health Checks: the checks and their counts | Checked | `nodes-and-checks`, `open-cluster` |
 | 55 | Health Checks: status filter (All, Critical, Warning, Maintenance, Unknown, Passing) | Checked (Unknown lists none: a check never observed is not listed) | `nodes-and-checks` |
 | 56 | Health Checks: text filter | Checked | `nodes-and-checks` |
 | 57 | Health Checks: a service's link | Checked | `nodes-and-checks` |
@@ -225,65 +218,65 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 96 | Cluster Overview: servers, quorum, services, client nodes, storage | Opened | `every-view` |
-| 97 | Cluster Overview: Raft Members, Storage & Snapshots, All events links; recent events | None | |
-| 98 | Raft Members: the table, the quorum | Checked (a server's reachability; its row gone once removed) | `server-removal` |
-| 99 | Raft Members: Remove a server, its review | Checked | `server-removal` |
-| 100 | Storage & Snapshots: its fields | Opened | `every-view` |
+| 96 | Cluster Overview: servers, quorum, services, client nodes, storage | Checked | `cluster-overview` |
+| 97 | Cluster Overview: Raft Members, Storage & Snapshots, All events links; recent events | Checked | `cluster-overview` |
+| 98 | Raft Members: the table, the quorum | Checked | `cluster-overview`, `follower-progress`, `server-removal` |
+| 99 | Raft Members: Remove a server, its review | Checked | `server-removal`, `removed-status`, `open-cluster` |
+| 100 | Storage & Snapshots: its fields | Checked | `cluster-overview` |
 | 101 | Events: following, a new event shown | Checked | `arriving-service` |
-| 102 | Events: Category | None | |
-| 103 | Events: Least severity | None | |
-| 104 | Events: tenant, namespace, term, correlation ID, least committed index | None | |
-| 105 | Events: Export the events shown | None | |
-| 106 | Configuration: settings, the file and time | Opened | `every-view` |
-| 107 | Configuration: source filter, setting filter, Raft Members link | None | |
+| 102 | Events: Category | Checked | `events-filter` |
+| 103 | Events: Least severity | Checked | `events-filter` |
+| 104 | Events: tenant, namespace, term, correlation ID, least committed index | Checked | `events-filter` |
+| 105 | Events: Export the events shown | Checked | `events-filter` |
+| 106 | Configuration: settings, the file and time | Checked | `configuration` |
+| 107 | Configuration: source filter, setting filter, Raft Members link | Checked | `configuration` |
 
 ### 5.9 Govern
 
 | # | Item | Status | By |
 |---|------|--------|----|
 | 108 | Tenants: Create a tenant | Checked | `tenancy-changes` |
-| 109 | Tenants: the table, its counts, a tenant's link | None | |
-| 110 | Create: a name that breaks the rule; Cancel | None | |
+| 109 | Tenants: the table, its counts, a tenant's link | Checked | `tenancy-pages` |
+| 110 | Create: a name that breaks the rule; Cancel | Checked | `tenancy-pages` |
 | 111 | Tenant page: Create a namespace | Checked | `tenancy-changes` |
 | 112 | Tenant page: Edit the description (`updateTenant`) | Checked | `tenancy-changes` |
 | 113 | Tenant page: Delete this tenant | Checked | `tenancy-changes` |
-| 114 | Tenant page: All tenants link, Namespaces table, Recent events | None | |
-| 115 | Namespaces: the table | Opened | `every-view` |
+| 114 | Tenant page: All tenants link, Namespaces table, Recent events | Checked | `tenancy-pages` |
+| 115 | Namespaces: the table | Checked | `tenancy-pages` |
 | 116 | Namespace page: Edit the description | Checked | `tenancy-changes` |
 | 117 | Namespace page: Delete this namespace, its review | Checked | `tenancy-changes` |
-| 118 | Namespace page: Tenant link, Services and Held keys tables, Recent events | None | |
-| 119 | Audit: the journal shown without an audit file | Opened | `every-view` |
-| 120 | Audit: the filters and Apply; the Result choice | None | |
-| 121 | Audit: the records table, a request's link, Older and Newest records | None (no audit file) | |
+| 118 | Namespace page: Tenant link, Services and Held keys tables, Recent events | Checked | `tenancy-pages` |
+| 119 | Audit: the journal shown without an audit file | Checked | `audit-journal` |
+| 120 | Audit: the filters and Apply; the Result choice | Checked | `audit-file` |
+| 121 | Audit: the records table, a request's link, Older and Newest records | Checked | `audit-file`, `outcome-audit` |
 
 ### 5.10 Access
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 122 | Access status page: profile, ACLs, management tokens, anonymous token, writers, expiring soon | Opened | `every-view` |
-| 123 | Access pages links: Status, Tokens, Policies, Explain | None | |
+| 122 | Access status page: profile, ACLs, management tokens, anonymous token, writers, expiring soon | Checked | `access-status` |
+| 123 | Access pages links: Status, Tokens, Policies, Explain | Checked | `access-status` |
 | 124 | Tokens: Create token with description, a policy, a TTL | Checked | `tokens-and-policies` |
-| 125 | Tokens: node and service identities | None | |
+| 125 | Tokens: node and service identities | Checked | `token-identities` |
 | 126 | Tokens: the secret shown once | Checked | `tokens-and-policies` |
-| 127 | Tokens: Copy | None | |
-| 128 | Tokens: the Policy, Identity and Expiring soon filters | None | |
-| 129 | Tokens: the table and a token's link | None | |
-| 130 | Token page: its fields and links to policies, nodes, services | None | |
+| 127 | Tokens: Copy | Checked | `token-identities` |
+| 128 | Tokens: the Policy, Identity and Expiring soon filters | Checked | `token-identities` |
+| 129 | Tokens: the table and a token's link | Checked | `token-identities` |
+| 130 | Token page: its fields and links to policies, nodes, services | Checked | `token-identities` |
 | 131 | Token page: Edit | Checked (description) | `tokens-and-policies` |
-| 132 | Token page: Edit its policies | None | |
+| 132 | Token page: Edit its policies | Checked | `token-identities` |
 | 133 | Token page: Replace (clone), then delete | Checked | `tokens-and-policies` |
-| 134 | Token page: the Delete button and its review | None | |
+| 134 | Token page: the Delete button and its review | Checked | `token-identities` |
 | 135 | Token page: explain | Checked | `tokens-and-policies` |
 | 136 | Token page: a deleted token said to be gone | Checked | `tokens-and-policies` |
 | 137 | Policies: Create policy | Checked | `tokens-and-policies` |
-| 138 | Policies: the table, linked counts, a policy's link | None | |
-| 139 | Policy form: rules that are not JSON; rules the server refuses | None | |
+| 138 | Policies: the table, linked counts, a policy's link | Checked | `policy-links` |
+| 139 | Policy form: rules that are not JSON; rules the server refuses | Checked | `policy-refusals` |
 | 140 | Policy page: Edit | Checked (description) | `tokens-and-policies` |
-| 141 | Policy page: rules table, linked tokens and their links | None | |
+| 141 | Policy page: rules table, linked tokens and their links | Checked | `policy-links` |
 | 142 | Policy page: Delete | Checked | `tokens-and-policies` |
-| 143 | Policy page: explain | None | |
-| 144 | Explain page | None | |
+| 143 | Policy page: explain | Checked | `policy-links` |
+| 144 | Explain page | Checked | `access-status` |
 
 ### 5.11 Leader change
 
@@ -295,11 +288,11 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 
 | # | Item | Status | By |
 |---|------|--------|----|
-| 146 | The no-access-control banner, "No access control" as the token, the Access page's warning | None | |
-| 147 | Tokens, policies and explain pages: "This server has no access control" | None | |
-| 148 | A change's warning that anyone can change the cluster | None | |
-| 149 | Remove a server: the operator token asked for that request | None | |
-| 150 | A service's Changes: the note that a client registers its instance again | None | |
+| 146 | The no-access-control banner, "No access control" as the token, the Access page's warning | Checked | `open-cluster` |
+| 147 | Tokens, policies and explain pages: "This server has no access control" | Checked | `open-cluster` |
+| 148 | A change's warning that anyone can change the cluster | Checked | `open-cluster` |
+| 149 | Remove a server: the operator token asked for that request | Checked | `open-cluster` |
+| 150 | A service's Changes: the note that a client registers its instance again | Checked | `open-cluster` |
 
 **Totals** counted from the inventory tables above
 
@@ -312,6 +305,7 @@ Each item is marked **Checked** (decision 1), **Opened** (its page loaded by add
 | After step 6 | 87 | 3 (items 15, 16, 51) | 8 | 52 |
 | After step 7 | 93 | 3 (items 15, 16, 51) | 8 | 46 |
 | After reviewing item 27 | 92 | 4 (items 15, 16, 27, 51) | 8 | 46 |
+| After build 108 | 150 | 0 | 0 | 0 |
 
 ## 6. What is not a browser item
 
@@ -337,27 +331,21 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
    renewals from the page and a client, why the session ended, and the Locks page's three tables (items 76 to 89).
 7. [x] **Watches.** Each of the five targets started, a change made through the API, and its delivery logged
    (items 90 to 95). Verified on build 105.
-8. [ ] **Operate.** Cluster Overview, Raft Members and Storage read against the API, a server's match index,
-   lag and last contact with them (item 51); their links; the Events filters and export; the Configuration filters
-   (items 96 to 107). All four passed on 107. Its loopback relay reported an error.
-9. [ ] **Govern.** The tenants and namespaces tables and links, the scope pages' tables and events, the name rule,
-   and the Audit page's filters, records and paging (items 108 to 121). Decision 4 settled. Three journeys
-   passed on builds 106 and 107. Awaiting a clean build with step 8.
-10. [ ] **Access.** The status page against `/v1/internal/ui/acl/status`, the Access links, identities, Copy, the token filters,
-    the token and policy pages' fields and links, the Delete button, a policy's linked tokens, the refusals of
-    section 5.2, and the Explain page (items 122 to 144, 33). Five tests and one further failover journey
-    passed on 107. Awaiting a clean audit.
-11. [ ] **Every page.** The consistency selector, Resume, the token details and Change token, Read again once a
-    refusal is lifted, No such view, the strip against `/raft/status` and the members read, the empty secret, the
-    banners, a restricted token's strip and scope text, the audit links of an outcome (items 1 to 31).
-    The journeys passed on 107. The exact index check for item 27 awaits Jenkins. Step 13 covers the
-    banner on a server without access control.
-12. [ ] **Unknown outcome,** after decision 5 (item 34). Both passed on 107, awaiting a clean audit.
-13. [ ] **Without access control** (`DockerAdminUiOpenBrowserTest`, decision 3, items 14 and 146 to 150).
-    Passed on 107, awaiting a clean audit.
-14. [ ] Each new journey shown able to fail on a break of its own, all in one run; reverted.
-15. [ ] The browser classes run on Jenkins once the owner has pushed, the logs audited; the inventory's statuses
-    updated; `docs/TESTING.md` and the handover updated.
+8. [x] **Operate.** Cluster Overview, the membership tables on the leader and follower, Storage & Snapshots,
+   Events filters and export, and Configuration (items 51 and 96 to 107).
+9. [x] **Govern.** Tenants, namespaces, scope links and events, the name rule, audit journal, file filters,
+   records and paging (items 108 to 121).
+10. [x] **Access.** Security status, identities, Copy, token and policy filters, fields, links, refusals
+    and explanations (items 33 and 122 to 144).
+11. [x] **Every page.** Navigation, consistency, live updates, token details and Change token, recovery
+    from failed reads, status and alerts, the exact outcome index and the audit links (items 1 to 31).
+12. [x] **Unknown outcome.** Both recovery journeys under decision 5 (item 34).
+13. [x] **Without access control.** The development cluster with a client under decision 3 (items 14 and
+    146 to 150). Build 108 verified steps 8 to 13 together.
+14. [ ] In one isolated run, introduce a fault for each new journey and verify that the intended assertion fails.
+    Discard the faults after the run.
+15. [x] Build 108 ran the browser classes on the pushed revision. The logs were audited and the inventory,
+    testing guide and handover updated on 2026-12-25. Repeat after any further test changes.
 
 ## 8. Record
 
@@ -518,8 +506,8 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
   Chromium's severe warning about a download from `blob:http://server1:8080` over an insecure connection.
   The other 31 browser tests passed, including all three Govern journeys. The separate failover test passed.
   The audit of 958 files traced all unflagged errors and stack traces to this one failure. Decision 6 changes
-  how Chromium reaches the page. The download and console assertions still apply. The count stays at 93
-  pending a clean run.
+  how Chromium reaches the page. The download and console assertions still apply. The count at the time stayed at 93
+  until the review of item 27.
 - **Step 10, Access (2026-12-24), run on build 107.** Five journeys in `DockerAdminUiBrowserTest` and one
   more in the existing failover test. The [Access design](../docs/archive/task-list-admin-ui-access-mutations-2026-11-15.md)
   compares Consul's identities and policy rules. HashiCorp's Raft library has no ACL pages. Its quorum rule
@@ -574,8 +562,14 @@ layout at narrow widths, which `DockerAdminUiBrowserTest`'s window size checks o
     the page no longer cancel live streams through the relay. `arriving-service` checks live Events directly.
     The clipboard test uses loopback only through sign-in with the copied secret.
   - The Docker log audit now treats socat's `E` and `F` as errors. Its regression test includes the failed
-    write from this run. The changes await Jenkins.
+    write from this run. Build 108 verified the changes.
   - **Item 27 corrected.** The earlier browser assertion checked the start of the outcome message. The
     exact index was checked in Vitest alone. `outcome-audit` now creates through a follower to obtain
     `X-Qraft-Index`, compares the complete message with that header and checks the key's modification
     index against it. The audit event comes from that follower and the edit's file record from server2.
+- **[Build 108](http://192.168.137.32:8080/job/Qraft/108/) on `ce77db3`, 2026-12-24, audited 2026-12-25.**
+  All 2,157 default, 480 frontend, 38 end-to-end and 96 Docker and slow tests passed. The coverage gates
+  passed. The 42 main browser tests took 506.5 seconds. The open cluster, failover and fenced follower
+  journeys also passed. The audit covered 971 files and found no unflagged errors, stack traces or crashes.
+  All 12 relay child processes exited with status 0. The regression for the previous broken pipe, export,
+  clipboard sign-in and the full forwarded index comparison passed. The verified inventory is 150 of 150.
