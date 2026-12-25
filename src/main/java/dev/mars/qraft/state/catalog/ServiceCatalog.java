@@ -41,9 +41,8 @@ public final class ServiceCatalog implements ServiceCatalogView {
                     .thenComparing(ServiceInstance::nodeId)
                     .thenComparing(ServiceInstance::serviceId);
 
-    private final ConcurrentMap<ServiceInstanceId, ServiceInstance> instances = new ConcurrentHashMap<>();
-    /** Each instance's indexes (catalog indexes list, decision 1). */
-    private final ConcurrentMap<ServiceInstanceId, ServiceCatalogView.Indexes> indexes = new ConcurrentHashMap<>();
+    private static final Indexes UNKNOWN = new Indexes(0, 0);
+    private final ConcurrentMap<ServiceInstanceId, Registration> instances = new ConcurrentHashMap<>();
 
     public void register(ServiceInstance instance) {
         register(instance, 0);
@@ -56,45 +55,42 @@ public final class ServiceCatalog implements ServiceCatalogView {
      */
     public void register(ServiceInstance instance, long index) {
         Objects.requireNonNull(instance, "instance");
-        ServiceInstance previous = instances.put(instance.identity(), instance);
-        ServiceCatalogView.Indexes current = indexes.get(instance.identity());
-        if (previous == null || current == null) {
-            indexes.put(instance.identity(), new ServiceCatalogView.Indexes(index, index));
-        } else if (!previous.withHealth(instance.health()).equals(instance)) {
-            indexes.put(instance.identity(), new ServiceCatalogView.Indexes(current.createIndex(), index));
-        }
+        instances.compute(instance.identity(), (id, previous) -> {
+            if (previous == null) return new Registration(instance, new Indexes(index, index));
+            Indexes indexes = previous.indexes();
+            if (!previous.instance().withHealth(instance.health()).equals(instance)) {
+                indexes = new Indexes(indexes.createIndex(), index);
+            }
+            return new Registration(instance, indexes);
+        });
     }
 
     public boolean deregister(ServiceInstanceId identity) {
         Objects.requireNonNull(identity, "identity");
-        indexes.remove(identity);
         return instances.remove(identity) != null;
     }
 
     public ServiceCatalogView.Indexes indexesOf(ServiceInstanceId identity) {
-        return indexes.getOrDefault(identity, new ServiceCatalogView.Indexes(0, 0));
+        Registration current = instances.get(identity);
+        return current == null ? UNKNOWN : current.indexes();
     }
 
     /** Every instance's indexes, for a snapshot. */
     public java.util.Map<ServiceInstanceId, ServiceCatalogView.Indexes> indexes() {
-        return java.util.Map.copyOf(indexes);
+        return instances.values().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
+                entry -> entry.instance().identity(), Registration::indexes));
     }
 
     /** Restores the indexes a snapshot holds; an instance the snapshot gives none for keeps 0. */
     public void restoreIndexes(java.util.Map<ServiceInstanceId, ServiceCatalogView.Indexes> restored) {
-        indexes.clear();
-        instances.keySet().forEach(identity -> indexes.put(identity, new ServiceCatalogView.Indexes(0, 0)));
-        if (restored != null) {
-            restored.forEach((identity, held) -> {
-                if (instances.containsKey(identity)) indexes.put(identity, held);
-            });
-        }
+        instances.replaceAll((id, current) -> new Registration(current.instance(),
+                restored == null ? UNKNOWN : restored.getOrDefault(id, UNKNOWN)));
     }
 
     @Override
     public Optional<ServiceInstance> find(ServiceInstanceId identity) {
         Objects.requireNonNull(identity, "identity");
-        return Optional.ofNullable(instances.get(identity));
+        return Optional.ofNullable(instances.get(identity)).map(Registration::instance);
     }
 
     public ServiceInstance setHealth(ServiceInstanceId identity, ServiceHealth health) {
@@ -104,21 +100,14 @@ public final class ServiceCatalog implements ServiceCatalogView {
             if (current == null) {
                 throw new IllegalArgumentException("Unknown service instance: " + id);
             }
-            return current.withHealth(health);
-        });
+            return new Registration(current.instance().withHealth(health), current.indexes());
+        }).instance();
     }
 
     /** Replays a pre-composite deregistration whose historical key was serviceId alone. */
     public boolean deregisterLegacy(String serviceId) {
         Objects.requireNonNull(serviceId, "serviceId");
-        boolean[] removed = {false};
-        indexes.keySet().removeIf(identity -> serviceId.equals(identity.serviceId()));
-        instances.entrySet().removeIf(entry -> {
-            boolean matches = serviceId.equals(entry.getKey().serviceId());
-            removed[0] |= matches;
-            return matches;
-        });
-        return removed[0];
+        return instances.keySet().removeIf(identity -> serviceId.equals(identity.serviceId()));
     }
 
     @Override
@@ -126,6 +115,7 @@ public final class ServiceCatalog implements ServiceCatalogView {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(namespace, "namespace");
         return instances.values().stream()
+                .map(Registration::instance)
                 .filter(instance -> tenantId.equals(instance.tenantId()) && namespace.equals(instance.namespace()))
                 .map(ServiceInstance::serviceName)
                 .distinct()
@@ -135,18 +125,28 @@ public final class ServiceCatalog implements ServiceCatalogView {
 
     @Override
     public List<ServiceInstance> instances(ServiceKey service) {
+        return registrations(service).stream().map(Registration::instance).toList();
+    }
+
+    @Override
+    public List<Registration> registrations(ServiceKey service) {
         Objects.requireNonNull(service, "service");
         return instances.values().stream()
-                .filter(instance -> service.equals(instance.serviceKey()))
-                .sorted(INSTANCE_ORDER)
+                .filter(entry -> service.equals(entry.instance().serviceKey()))
+                .sorted(Comparator.comparing(Registration::instance, INSTANCE_ORDER))
                 .toList();
     }
 
     /** Returns every registration, in every tenant and namespace, in deterministic identity order. */
     @Override
     public List<ServiceInstance> instances() {
+        return registrations().stream().map(Registration::instance).toList();
+    }
+
+    @Override
+    public List<Registration> registrations() {
         return instances.values().stream()
-                .sorted(INSTANCE_ORDER)
+                .sorted(Comparator.comparing(Registration::instance, INSTANCE_ORDER))
                 .toList();
     }
 
@@ -154,12 +154,10 @@ public final class ServiceCatalog implements ServiceCatalogView {
     public void replaceAll(List<ServiceInstance> restoredInstances) {
         Objects.requireNonNull(restoredInstances, "restoredInstances");
         instances.clear();
-        indexes.clear();
         restoredInstances.forEach(this::register);
     }
 
     public void clear() {
         instances.clear();
-        indexes.clear();
     }
 }

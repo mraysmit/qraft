@@ -48,12 +48,20 @@ public sealed interface CatalogCommand extends RaftCommand
      * Registers or replaces an instance. {@code declaredCheckIds} lists the checks the registering
      * client will publish, sorted and distinct; replicated checks outside the list are pruned and later
      * observations for them are rejected. {@code null} means the registration declares nothing, as
-     * older clients and log entries do, and existing checks are kept.
+     * older clients and log entries do, and existing checks are kept. An absent expected index allows an
+     * unconditional write, zero requires absence and a positive index requires that exact registration.
      */
-    record Register(ServiceInstance instance, List<String> declaredCheckIds, String nodeUuid)
+    record Register(ServiceInstance instance, List<String> declaredCheckIds, String nodeUuid, Long expectedModifyIndex)
             implements CatalogCommand {
+        public Register(ServiceInstance instance, List<String> declaredCheckIds, String nodeUuid) {
+            this(instance, declaredCheckIds, nodeUuid, null);
+        }
+
         public Register {
             Objects.requireNonNull(instance, "instance");
+            if (expectedModifyIndex != null && expectedModifyIndex < 0) {
+                throw new IllegalArgumentException("expectedModifyIndex must be non-negative");
+            }
             if (declaredCheckIds != null) {
                 TreeSet<String> canonical = new TreeSet<>();
                 for (String checkId : declaredCheckIds) {
@@ -71,9 +79,17 @@ public sealed interface CatalogCommand extends RaftCommand
         }
     }
 
-    record Deregister(String serviceId, String nodeId, String tenantId, String namespace, String nodeUuid)
+    record Deregister(String serviceId, String nodeId, String tenantId, String namespace, String nodeUuid,
+                      Long expectedModifyIndex)
             implements CatalogCommand {
+        public Deregister(String serviceId, String nodeId, String tenantId, String namespace, String nodeUuid) {
+            this(serviceId, nodeId, tenantId, namespace, nodeUuid, null);
+        }
+
         public Deregister {
+            if (expectedModifyIndex != null && (expectedModifyIndex <= 0 || nodeId == null || nodeId.isBlank())) {
+                throw new IllegalArgumentException("A guarded deregistration needs a node and a positive index");
+            }
             if (serviceId == null || serviceId.isBlank()) {
                 throw new IllegalArgumentException("serviceId must not be blank");
             }
@@ -111,7 +127,7 @@ public sealed interface CatalogCommand extends RaftCommand
     }
 
     static CatalogCommand register(ServiceInstance instance) {
-        return new Register(instance, null, null);
+        return register(instance, null, null);
     }
 
     static CatalogCommand register(ServiceInstance instance, Collection<String> declaredCheckIds) {
@@ -120,11 +136,17 @@ public sealed interface CatalogCommand extends RaftCommand
 
     /** A registration from the node with {@code nodeUuid}; {@code null} {@code declaredCheckIds} declares none. */
     static CatalogCommand register(ServiceInstance instance, Collection<String> declaredCheckIds, String nodeUuid) {
-        return new Register(instance, declaredCheckIds == null ? null : List.copyOf(declaredCheckIds), nodeUuid);
+        return register(instance, declaredCheckIds, nodeUuid, null);
+    }
+
+    static CatalogCommand register(ServiceInstance instance, Collection<String> declaredCheckIds, String nodeUuid,
+                                   Long expectedModifyIndex) {
+        return new Register(instance, declaredCheckIds == null ? null : List.copyOf(declaredCheckIds), nodeUuid,
+                expectedModifyIndex);
     }
 
     static CatalogCommand deregister(String serviceId) {
-        return new Deregister(serviceId, "", "", "", null);
+        return new Deregister(serviceId, "", "", "", null, null);
     }
 
     static CatalogCommand deregister(ServiceInstanceId identity) {
@@ -133,9 +155,13 @@ public sealed interface CatalogCommand extends RaftCommand
 
     /** A deregistration from the node with {@code nodeUuid}. */
     static CatalogCommand deregister(ServiceInstanceId identity, String nodeUuid) {
+        return deregister(identity, nodeUuid, null);
+    }
+
+    static CatalogCommand deregister(ServiceInstanceId identity, String nodeUuid, Long expectedModifyIndex) {
         Objects.requireNonNull(identity, "identity");
         return new Deregister(identity.serviceId(), identity.nodeId(),
-                identity.tenantId(), identity.namespace(), nodeUuid);
+                identity.tenantId(), identity.namespace(), nodeUuid, expectedModifyIndex);
     }
 
     static CatalogCommand observe(HealthObservation observation, Instant acceptedAt) {

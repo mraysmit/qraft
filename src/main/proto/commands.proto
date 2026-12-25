@@ -91,6 +91,9 @@ enum CatalogCommandType {
   CATALOG_CMD_DEREGISTER = 2;
   CATALOG_CMD_OBSERVE_HEALTH = 3;
   CATALOG_CMD_EXPIRE_HEALTH = 4;
+  // Older readers must never interpret a guarded command as an unconditional write.
+  CATALOG_CMD_REGISTER_CAS = 5;
+  CATALOG_CMD_DEREGISTER_CAS = 6;
 }
 
 message ServiceInstanceProto {
@@ -124,6 +127,7 @@ message CatalogCommandProto {
   // The ID of the node that sent a registration, deregistration or observation. Absent from older entries
   // and from clients without one.
   optional string node_uuid = 11;
+  optional int64 expected_modify_index = 12;
 }
 
 message HealthObservationCommandProto {

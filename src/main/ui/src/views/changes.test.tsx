@@ -18,7 +18,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Root } from '../Root';
 import { ApiError, type AuthorizationCheck, type QraftApi, type Scope, type ServiceBody } from '../api/client';
-import { BOOTSTRAP, entry, fakeApi, memorySession, node, read } from './testing';
+import { BOOTSTRAP, changingRead, entry, fakeApi, memorySession, node, read } from './testing';
 
 // UI-5 task list, Phase 3 and decision 7: a service's instances registered, updated, enabled, disabled and
 // deregistered on nodes the catalog has, in the selected scope, each change reviewed by what a client does to it.
@@ -194,6 +194,56 @@ describe('service changes', () => {
     await screen.findByText(/Committed and applied/);
     expect(writes.map((write) => write.expectedModifyIndex)).toEqual([9, 17]);
     expect(writes[1]?.body).toMatchObject({ port: 8082, enabled: false, tags: ['green'], metadata: { owner: 'catalog' } });
+  });
+
+  it('keeps a review open without offering to write to a replacement under the same ID', async () => {
+    let attempts = 0;
+    const { api } = changing(true, {
+      serviceHealth: () => read([attempts > 0 ? entry({ createIndex: 16, modifyIndex: 17 }) : entry()]),
+      deregisterService: () => {
+        attempts++;
+        return Promise.reject(new ApiError('/v1/catalog/deregister', 409, 'service_conflict',
+          'The instance changed.', false, null, null));
+      },
+    });
+    await openChanges(api);
+    fireEvent.click(await screen.findByText('Deregister web-1', { selector: 'button, button span' }));
+    fireEvent.click(button('Deregister'));
+    await screen.findByLabelText('Outcome');
+    fireEvent.click(button('Review again'));
+    expect(await screen.findByText(/original instance is no longer available/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deregister' })).toBeNull();
+    expect(attempts).toBe(1);
+  });
+
+  it('keeps the review and outcome when the last instance leaves during a save', async () => {
+    const instances = changingRead(() => read([entry()], 44), () => read([], 45));
+    const { api } = changing(true, {
+      registerService: () => {
+        instances.change();
+        return Promise.reject(new ApiError('/v1/catalog/register', 409, 'service_conflict',
+          'The instance changed.', false, null, null));
+      },
+    });
+    await openChanges({ ...api, serviceHealth: (_name, _scope, options) => instances.read(options) });
+    fireEvent.click(await screen.findByText('Update web-1', { selector: 'button, button span' }));
+    type('Port', '8082');
+    fireEvent.click(button('Review'));
+    fireEvent.click(button('Save'));
+    await screen.findByText(/No instance of web is registered/);
+    expect(screen.getByText('Port: 8081 → 8082')).toBeInTheDocument();
+    expect((await screen.findByLabelText('Outcome')).textContent).toContain('service_conflict');
+    fireEvent.click(button('Review again'));
+    expect(await screen.findByText(/original instance is no longer available/i)).toBeInTheDocument();
+  });
+
+  it('does not mistake an unversioned registration for an available ID', async () => {
+    const { api } = changing(true, { serviceHealth: () => read([entry({ createIndex: 0, modifyIndex: 0 })]) });
+    await openChanges(api);
+    expect(await screen.findByText(/has no modification index/i)).toBeInTheDocument();
+    expect(screen.queryByText('Update web-1')).toBeNull();
+    expect(screen.queryByText('Disable web-1')).toBeNull();
+    expect(screen.queryByText('Deregister web-1')).toBeNull();
   });
 
   it('disables and deregisters an instance', async () => {

@@ -163,6 +163,12 @@ describe('service and membership changes', () => {
     expect(registered.data.service?.registered).toBe(true);
     expect(registered.index).toBe(60);
     expect(deregistered.data.deregistered).toBe(true);
+    await api.registerService('client-a', scope, service, 0);
+    await api.registerService('client-a', scope, service, 60);
+    await api.deregisterService('client-a', scope, 'web-2', 61);
+    expect(calls[2]?.body).toEqual({ service, expectedModifyIndex: 0 });
+    expect(calls[3]?.body).toEqual({ service, expectedModifyIndex: 60 });
+    expect(calls[4]?.body).toEqual({ serviceId: 'web-2', expectedModifyIndex: 61 });
   });
 
   it("removes a server by its ID, with the session's token or, without access control, the operator token given", async () => {

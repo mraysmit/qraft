@@ -168,24 +168,24 @@ public final class ProtobufCommandCodec {
     private static CatalogCommandProto toCatalogProto(CatalogCommand command) {
         var builder = CatalogCommandProto.newBuilder();
         return switch (command) {
-            case CatalogCommand.Register register -> withNodeUuid(builder
-                    .setType(CatalogCommandType.CATALOG_CMD_REGISTER)
+            case CatalogCommand.Register register -> catalogEntry(builder
+                    .setType(register.expectedModifyIndex() == null ? CatalogCommandType.CATALOG_CMD_REGISTER
+                            : CatalogCommandType.CATALOG_CMD_REGISTER_CAS)
                     .setServiceId(register.instance().serviceId())
                     .setInstance(toServiceInstanceProto(register.instance()))
                     .setChecksDeclared(register.declaresChecks())
-                    .addAllDeclaredCheckIds(register.declaresChecks() ? register.declaredCheckIds() : java.util.List.of())
-                    .build(), register.nodeUuid());
-            case CatalogCommand.Deregister deregister -> withNodeUuid(builder
-                    .setType(CatalogCommandType.CATALOG_CMD_DEREGISTER)
+                    .addAllDeclaredCheckIds(register.declaresChecks() ? register.declaredCheckIds() : java.util.List.of()),
+                    register.nodeUuid(), register.expectedModifyIndex());
+            case CatalogCommand.Deregister deregister -> catalogEntry(builder
+                    .setType(deregister.expectedModifyIndex() == null ? CatalogCommandType.CATALOG_CMD_DEREGISTER
+                            : CatalogCommandType.CATALOG_CMD_DEREGISTER_CAS)
                     .setServiceId(deregister.serviceId())
                     .setNodeId(deregister.nodeId())
                     .setTenantId(deregister.tenantId())
-                    .setNamespace(deregister.namespace())
-                    .build(), deregister.nodeUuid());
-            case CatalogCommand.ObserveHealth observe -> withNodeUuid(builder
+                    .setNamespace(deregister.namespace()), deregister.nodeUuid(), deregister.expectedModifyIndex());
+            case CatalogCommand.ObserveHealth observe -> catalogEntry(builder
                     .setType(CatalogCommandType.CATALOG_CMD_OBSERVE_HEALTH)
-                    .setHealthObservation(toHealthObservationProto(observe))
-                    .build(), observe.nodeUuid());
+                    .setHealthObservation(toHealthObservationProto(observe)), observe.nodeUuid(), null);
             case CatalogCommand.ExpireHealth expire -> builder
                     .setType(CatalogCommandType.CATALOG_CMD_EXPIRE_HEALTH)
                     .setHealthExpiry(toHealthExpiryProto(expire))
@@ -193,21 +193,31 @@ public final class ProtobufCommandCodec {
         };
     }
 
-    /** {@code proto} with the ID of the node that sent its command, when the command has one. */
-    private static CatalogCommandProto withNodeUuid(CatalogCommandProto proto, String nodeUuid) {
-        return nodeUuid == null ? proto : proto.toBuilder().setNodeUuid(nodeUuid).build();
+    /** Preserve presence, including zero for a create-only registration. */
+    private static CatalogCommandProto catalogEntry(CatalogCommandProto.Builder builder, String nodeUuid, Long expected) {
+        if (nodeUuid != null) builder.setNodeUuid(nodeUuid);
+        if (expected != null) builder.setExpectedModifyIndex(expected);
+        return builder.build();
     }
 
     private static CatalogCommand fromCatalogProto(CatalogCommandProto proto) {
         String nodeUuid = proto.hasNodeUuid() ? proto.getNodeUuid() : null;
+        boolean guarded = proto.getType() == CatalogCommandType.CATALOG_CMD_REGISTER_CAS
+                || proto.getType() == CatalogCommandType.CATALOG_CMD_DEREGISTER_CAS;
+        if (guarded != proto.hasExpectedModifyIndex()
+                || (proto.getType() == CatalogCommandType.CATALOG_CMD_DEREGISTER_CAS && proto.getNodeId().isBlank())) {
+            throw new IllegalArgumentException("Invalid catalog write condition");
+        }
+        Long expected = guarded ? proto.getExpectedModifyIndex() : null;
         return switch (proto.getType()) {
-            case CATALOG_CMD_REGISTER -> CatalogCommand.register(fromServiceInstanceProto(proto.getInstance()),
-                    proto.getChecksDeclared() ? proto.getDeclaredCheckIdsList() : null, nodeUuid);
-            case CATALOG_CMD_DEREGISTER -> proto.getNodeId().isBlank()
+            case CATALOG_CMD_REGISTER, CATALOG_CMD_REGISTER_CAS -> CatalogCommand.register(
+                    fromServiceInstanceProto(proto.getInstance()),
+                    proto.getChecksDeclared() ? proto.getDeclaredCheckIdsList() : null, nodeUuid, expected);
+            case CATALOG_CMD_DEREGISTER, CATALOG_CMD_DEREGISTER_CAS -> proto.getNodeId().isBlank()
                     ? CatalogCommand.deregister(proto.getServiceId())
                     : CatalogCommand.deregister(new dev.mars.qraft.state.catalog.ServiceInstanceId(
                             scopeOrDefault(proto.getTenantId()), scopeOrDefault(proto.getNamespace()),
-                            proto.getNodeId(), proto.getServiceId()), nodeUuid);
+                            proto.getNodeId(), proto.getServiceId()), nodeUuid, expected);
             case CATALOG_CMD_OBSERVE_HEALTH -> fromHealthObservationProto(proto.getHealthObservation(), nodeUuid);
             case CATALOG_CMD_EXPIRE_HEALTH -> fromHealthExpiryProto(proto.getHealthExpiry());
             default -> throw new IllegalArgumentException("Unknown CatalogCommandType: " + proto.getType());

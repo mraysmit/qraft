@@ -57,6 +57,11 @@ class CatalogCommandCodecTest {
         var identity = instance.identity();
         assertEquals(CatalogCommand.deregister(identity),
                 codec.deserialize(codec.serialize(CatalogCommand.deregister(identity))));
+        for (CatalogCommand guarded : List.of(CatalogCommand.register(instance, null, null, 0L),
+                CatalogCommand.register(instance, List.of("http"), "node-uuid", 17L),
+                CatalogCommand.deregister(identity, "node-uuid", 17L))) {
+            assertEquals(guarded, codec.deserialize(codec.serialize(guarded)));
+        }
     }
 
     @Test

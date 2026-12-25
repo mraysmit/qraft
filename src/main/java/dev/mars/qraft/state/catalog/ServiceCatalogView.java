@@ -43,6 +43,13 @@ public interface ServiceCatalogView {
     /** An instance's indexes (catalog indexes list): the entry that registered it and the one that last changed it. */
     record Indexes(long createIndex, long modifyIndex) { }
 
+    /** A read must never pair a previous registration with the index of its replacement. */
+    record Registration(ServiceInstance instance, Indexes indexes) { }
+
+    List<Registration> registrations(ServiceKey service);
+
+    List<Registration> registrations();
+
     /** The indexes of {@code identity}, 0 for an instance this catalog does not know or a snapshot that had none. */
     default Indexes indexesOf(ServiceInstanceId identity) {
         return new Indexes(0, 0);
@@ -59,6 +66,10 @@ public interface ServiceCatalogView {
             }
             @Override public List<ServiceInstance> instances(ServiceKey service) { return catalog.instances(service); }
             @Override public List<ServiceInstance> instances() { return catalog.instances(); }
+            @Override public List<Registration> registrations(ServiceKey service) {
+                return catalog.registrations(service);
+            }
+            @Override public List<Registration> registrations() { return catalog.registrations(); }
         };
     }
 }

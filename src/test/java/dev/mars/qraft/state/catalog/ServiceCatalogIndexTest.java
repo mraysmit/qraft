@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.mars.qraft.common.Node;
 import dev.mars.qraft.raft.RaftCommand;
+import dev.mars.qraft.raft.RaftCommandResult;
 import dev.mars.qraft.state.CatalogCommand;
 import dev.mars.qraft.state.NodeCommand;
 import dev.mars.qraft.state.QraftStateStore;
@@ -30,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /**
  * Tests a service instance's indexes (catalog indexes list, Phase 1, decisions 1 and 3), as Consul's {@code CreateIndex}
@@ -62,6 +64,23 @@ class ServiceCatalogIndexTest {
     }
 
     @Test
+    void theSecondCommittedEditCannotReplaceTheFirstOrClearItsCheckDeclaration() throws Exception {
+        ServiceInstance original = web(8080, ServiceHealth.PASSING);
+        long reviewed = apply(CatalogCommand.register(original, List.of("http")));
+        var read = store.getServiceCatalog().registrations(original.serviceKey()).getFirst();
+        var first = CatalogCommand.register(web(9090, ServiceHealth.PASSING), null, null, reviewed);
+        var second = CatalogCommand.register(web(8082, ServiceHealth.PASSING), List.of(), null, reviewed);
+        apply(first);
+        assertEquals(original, read.instance());
+        assertEquals(reviewed, read.indexes().modifyIndex());
+        assertEquals(indexes(), store.getServiceCatalog().registrations(original.serviceKey()).getFirst().indexes());
+        byte[] afterFirst = store.takeSnapshot();
+        assertEquals("http", new ObjectMapper().readTree(afterFirst).at("/declaredChecks/0/checkIds/0").asText());
+        assertEquals("service_conflict", assertInstanceOf(RaftCommandResult.Refused.class, store.apply(second)).code());
+        assertEquals(new ObjectMapper().readTree(afterFirst), new ObjectMapper().readTree(store.takeSnapshot()));
+    }
+
+    @Test
     void anInstanceKeepsTheIndexThatRegisteredItAndTheOneThatLastChangedIt() throws Exception {
         apply(NodeCommand.register(Node.of("host-a", "10.0.0.1", null, null, Map.of()), Instant.EPOCH));
         long registered = apply(CatalogCommand.register(web(8080, ServiceHealth.PASSING)));
@@ -82,6 +101,8 @@ class ServiceCatalogIndexTest {
         older.remove("serviceIndexes");
         QraftStateStore fromOlder = new QraftStateStore();
         fromOlder.restoreSnapshot(new ObjectMapper().writeValueAsBytes(older));
+        assertInstanceOf(RaftCommandResult.Refused.class,
+                fromOlder.apply(CatalogCommand.register(web(8082, ServiceHealth.PASSING), null, null, 0L)));
         assertEquals(new ServiceCatalogView.Indexes(0, 0), fromOlder.getServiceCatalog().indexesOf(
                 web(9090, ServiceHealth.PASSING).identity()));
 

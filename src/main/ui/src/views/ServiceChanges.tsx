@@ -21,7 +21,7 @@ import type { QraftApi, Scope, ServiceBody } from '../api/client';
 import type { CatalogNode, HealthEntry, ServiceInstance } from '../api/schemas';
 import { useRead } from '../useRead';
 import { scopeText } from './common';
-import { Mutation } from './Mutation';
+import { Mutation, type Outcome } from './Mutation';
 
 /** The node metadata a client sets: a node that carries it has a client running on it. */
 const CLIENT_KEY = 'qraft.version';
@@ -57,7 +57,52 @@ const bodyOf = (instance: ServiceInstance): ServiceBody => ({
   tags: instance.tags,
   metadata: instance.metadata,
   enabled: instance.enabled,
+  datacenter: instance.datacenter,
+  region: instance.region,
 });
+
+const isServiceConflict = (outcome: Outcome) => outcome.kind === 'conflict' && outcome.code === 'service_conflict';
+
+/** A conflict never resubmits. Only the original instance can become the basis of a new review. */
+function ReviewAgain({ api, scope, instance, onRead, toggle = false }: {
+  api: QraftApi;
+  scope: Scope;
+  instance: ServiceInstance;
+  onRead: (current: ServiceInstance) => void;
+  toggle?: boolean;
+}) {
+  const [reading, setReading] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  async function review() {
+    setReading(true);
+    try {
+      // A follower waits for the conflicting entry before answering the write. A leader-only read would fail there.
+      const { data } = await api.serviceHealth(instance.serviceName, scope);
+      const current = data.find(({ service }) => service.nodeId === instance.nodeId
+        && service.serviceId === instance.serviceId && service.createIndex === instance.createIndex
+        && service.tenantId === instance.tenantId && service.namespace === instance.namespace)?.service;
+      if (!current || current.modifyIndex === 0) {
+        setProblem('The original instance is no longer available. Close this review to choose another instance.');
+      } else if (toggle && current.enabled !== instance.enabled) {
+        setProblem('The requested change is already in effect.');
+      } else if (current.modifyIndex <= instance.modifyIndex) {
+        setProblem('A newer registration is not available. Check the current state before trying again.');
+      } else {
+        onRead(current);
+      }
+    } catch (error) {
+      setProblem(`Could not read the current registration. ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setReading(false);
+    }
+  }
+  return (
+    <>
+      {problem !== null && <p>{problem}</p>}
+      <Button onClick={review} loading={reading}>Review again</Button>
+    </>
+  );
+}
 
 /**
  * A service's changes (UI-5 task list, decision 7): instances registered, updated, enabled, disabled and
@@ -89,28 +134,37 @@ export function ServiceChanges({ api, name, scope, entries }: {
     if (panel.kind === 'update') {
       return <Update api={api} instance={instance} scope={scope} identity={identity} note={note} nodes={known} onClose={close} />;
     }
+    const detail = (outcome: Outcome) => isServiceConflict(outcome) && (
+      <ReviewAgain api={api} scope={scope} instance={instance} toggle={panel.kind === 'toggle'}
+        onRead={(current) => setPanel({ ...panel, instance: current })} />
+    );
+    const endpoint = <p>{`Address: ${instance.address}:${instance.port}`}</p>;
     if (panel.kind === 'toggle') {
       const enabling = !instance.enabled;
       return (
         <Mutation
+          key={instance.modifyIndex}
           title={`${enabling ? 'Enable' : 'Disable'} ${instance.serviceId}`}
           identity={identity}
-          review={<><p>{`Enabled: ${enabling ? 'no → yes' : 'yes → no'}`}</p>{note}</>}
+          review={<>{endpoint}<p>{`Enabled: ${enabling ? 'no → yes' : 'yes → no'}`}</p>{note}</>}
           action={enabling ? 'Enable' : 'Disable'}
           idempotent
-          submit={() => api.registerService(node, scope, { ...bodyOf(instance), enabled: enabling })}
+          detail={detail}
+          submit={() => api.registerService(node, scope, { ...bodyOf(instance), enabled: enabling }, instance.modifyIndex)}
           onClose={close}
         />
       );
     }
     return (
       <Mutation
+        key={instance.modifyIndex}
         title={`Deregister ${instance.serviceId}`}
         identity={identity}
-        review={<><p>The instance and its checks leave the catalog; its node stays.</p>{note}</>}
+        review={<>{endpoint}<p>The instance and its checks leave the catalog; its node stays.</p>{note}</>}
         action="Deregister"
         idempotent
-        submit={() => api.deregisterService(node, scope, instance.serviceId)}
+        detail={detail}
+        submit={() => api.deregisterService(node, scope, instance.serviceId, instance.modifyIndex)}
         onClose={close}
       />
     );
@@ -125,17 +179,21 @@ export function ServiceChanges({ api, name, scope, entries }: {
       <div><Button onClick={() => setPanel({ kind: 'register' })}>Register an instance</Button></div>
       <ul aria-label="Instances to change">
         {entries.map(({ service: instance }) => (
-          <li key={instance.serviceId} style={{ marginBottom: 8 }}>
-            <Space wrap>
-              <span>{`${instance.serviceId} on ${instance.nodeId ?? 'no node'} · ${instance.enabled ? 'enabled' : 'disabled'}`}</span>
-              <Button size="small" onClick={() => setPanel({ kind: 'update', instance })}>{`Update ${instance.serviceId}`}</Button>
-              <Button size="small" onClick={() => setPanel({ kind: 'toggle', instance })}>
-                {`${instance.enabled ? 'Disable' : 'Enable'} ${instance.serviceId}`}
-              </Button>
-              <Button size="small" danger onClick={() => setPanel({ kind: 'deregister', instance })}>
-                {`Deregister ${instance.serviceId}`}
-              </Button>
-            </Space>
+          <li key={JSON.stringify([instance.nodeId, instance.serviceId])} style={{ marginBottom: 8 }}>
+            {instance.modifyIndex === 0 ? (
+              <span>{`${instance.serviceId} on ${instance.nodeId} has no modification index. Changes are unavailable.`}</span>
+            ) : (
+              <Space wrap>
+                <span>{`${instance.serviceId} on ${instance.nodeId ?? 'no node'} · ${instance.enabled ? 'enabled' : 'disabled'}`}</span>
+                <Button size="small" onClick={() => setPanel({ kind: 'update', instance })}>{`Update ${instance.serviceId}`}</Button>
+                <Button size="small" onClick={() => setPanel({ kind: 'toggle', instance })}>
+                  {`${instance.enabled ? 'Disable' : 'Enable'} ${instance.serviceId}`}
+                </Button>
+                <Button size="small" danger onClick={() => setPanel({ kind: 'deregister', instance })}>
+                  {`Deregister ${instance.serviceId}`}
+                </Button>
+              </Space>
+            )}
           </li>
         ))}
       </ul>
@@ -166,19 +224,24 @@ const fieldsOf = (instance: ServiceInstance): Fields => ({
 const list = (text: string) => text.split(',').map((item) => item.trim()).filter((item) => item !== '');
 
 /** The body the fields give, or what is wrong with them; checked for form only, the server decides the rest. */
-function parse(fields: Fields, name: string): ServiceBody | string {
+function parse(fields: Fields, name: string, base?: ServiceInstance): ServiceBody | string {
   if (fields.node === '') return 'Choose the node the instance runs on.';
   if (fields.serviceId.trim() === '') return 'Give the instance an ID.';
   const port = Number(fields.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return 'The port is a number from 1 to 65535.';
+  const before = base && fieldsOf(base);
   const metadata: Record<string, string> = {};
-  for (const item of list(fields.metadata)) {
-    const equals = item.indexOf('=');
-    if (equals <= 0) return 'Metadata is key=value, separated by commas.';
-    metadata[item.slice(0, equals).trim()] = item.slice(equals + 1).trim();
+  if (fields.metadata !== before?.metadata) {
+    for (const item of list(fields.metadata)) {
+      const equals = item.indexOf('=');
+      if (equals <= 0) return 'Metadata is key=value, separated by commas.';
+      metadata[item.slice(0, equals).trim()] = item.slice(equals + 1).trim();
+    }
   }
-  return { serviceId: fields.serviceId.trim(), serviceName: name, address: fields.address.trim(), port,
-    tags: list(fields.tags), metadata, enabled: fields.enabled };
+  return { ...(base && bodyOf(base)), serviceId: base?.serviceId ?? fields.serviceId.trim(), serviceName: name,
+    address: base && fields.address === before?.address ? base.address : fields.address.trim(), port,
+    tags: base && fields.tags === before?.tags ? base.tags : list(fields.tags),
+    metadata: base && fields.metadata === before?.metadata ? base.metadata : metadata, enabled: fields.enabled };
 }
 
 function InstanceForm({ nodes, initial, fixed, onReview, onCancel }: {
@@ -238,12 +301,14 @@ function Register({ api, name, scope, nodes, hasClient, onClose }: {
   const [fields, setFields] = useState<Fields | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const blank: Fields = { node: '', serviceId: '', address: '', port: '', tags: '', metadata: '', enabled: true };
+  const [editing, setEditing] = useState(true);
   const body = fields === null ? null : parse(fields, name);
-  if (fields === null || typeof body === 'string' || body === null) {
+  if (editing || fields === null || typeof body === 'string' || body === null) {
     return (
       <>
         <InstanceForm nodes={nodes} initial={fields ?? blank} fixed={false} onCancel={onClose} onReview={(given) => {
           const parsed = parse(given, name);
+          setEditing(typeof parsed === 'string');
           setProblem(typeof parsed === 'string' ? parsed : null);
           setFields(given);
         }} />
@@ -276,13 +341,16 @@ function Register({ api, name, scope, nodes, hasClient, onClose }: {
       )}
       action="Register"
       idempotent
-      submit={() => api.registerService(fields.node, scope, body)}
+      submit={() => api.registerService(fields.node, scope, body, 0)}
+      detail={(outcome) => isServiceConflict(outcome) && (
+        <Button onClick={() => setEditing(true)}>Choose another instance ID</Button>
+      )}
       onClose={onClose}
     />
   );
 }
 
-function Update({ api, instance, scope, identity, note, nodes, onClose }: {
+function Update({ api, instance: initial, scope, identity, note, nodes, onClose }: {
   api: QraftApi;
   instance: ServiceInstance;
   scope: Scope;
@@ -293,12 +361,13 @@ function Update({ api, instance, scope, identity, note, nodes, onClose }: {
 }) {
   const [fields, setFields] = useState<Fields | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const body = fields === null ? null : parse(fields, instance.serviceName);
+  const [instance, setInstance] = useState(initial);
+  const body = fields === null ? null : parse(fields, instance.serviceName, instance);
   if (fields === null || typeof body === 'string' || body === null) {
     return (
       <>
         <InstanceForm nodes={nodes} initial={fields ?? fieldsOf(instance)} fixed onCancel={onClose} onReview={(given) => {
-          const parsed = parse(given, instance.serviceName);
+          const parsed = parse(given, instance.serviceName, instance);
           setProblem(typeof parsed === 'string' ? parsed : null);
           setFields(given);
         }} />
@@ -307,6 +376,18 @@ function Update({ api, instance, scope, identity, note, nodes, onClose }: {
     );
   }
   const before = fieldsOf(instance);
+  const reviewAgain = (current: ServiceInstance) => {
+    const latest = fieldsOf(current);
+    setFields({
+      ...latest,
+      address: fields.address === before.address ? latest.address : fields.address,
+      port: fields.port === before.port ? latest.port : fields.port,
+      tags: fields.tags === before.tags ? latest.tags : fields.tags,
+      metadata: fields.metadata === before.metadata ? latest.metadata : fields.metadata,
+      enabled: fields.enabled === before.enabled ? latest.enabled : fields.enabled,
+    });
+    setInstance(current);
+  };
   const changes: string[] = [];
   const compare = (label: string, was: string, now: string) => {
     if (was !== now) changes.push(`${label}: ${was || 'none'} → ${now || 'none'}`);
@@ -318,6 +399,7 @@ function Update({ api, instance, scope, identity, note, nodes, onClose }: {
   compare('Enabled', before.enabled ? 'yes' : 'no', body.enabled ? 'yes' : 'no');
   return (
     <Mutation
+      key={instance.modifyIndex}
       title={`Update ${instance.serviceId}`}
       identity={identity}
       review={(
@@ -328,7 +410,10 @@ function Update({ api, instance, scope, identity, note, nodes, onClose }: {
       )}
       action="Save"
       idempotent
-      submit={() => api.registerService(instance.nodeId ?? '', scope, body)}
+      detail={(outcome) => isServiceConflict(outcome) && (
+        <ReviewAgain api={api} scope={scope} instance={instance} onRead={reviewAgain} />
+      )}
+      submit={() => api.registerService(instance.nodeId ?? '', scope, body, instance.modifyIndex)}
       onClose={onClose}
     />
   );

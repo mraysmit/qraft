@@ -18,6 +18,8 @@ package dev.mars.qraft.server.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -34,6 +36,7 @@ import dev.mars.qraft.server.acl.AclPrincipal;
 import dev.mars.qraft.server.acl.AclResolver;
 import dev.mars.qraft.state.catalog.HealthCheckState;
 import dev.mars.qraft.state.catalog.HealthObservation;
+import dev.mars.qraft.state.catalog.ServiceCatalogView.Registration;
 import dev.mars.qraft.state.catalog.ServiceInstance;
 import dev.mars.qraft.common.concurrent.Deadlines;
 import dev.mars.qraft.state.catalog.ServiceInstanceId;
@@ -147,14 +150,13 @@ public final class HttpApiServer implements AutoCloseable {
     private volatile dev.mars.qraft.server.session.SessionTtlExpiry sessionTtl;
 
     /**
-     * {@code instance} as a read answers it: its own fields, with the entry that registered it and the one that last
+     * {@code registration} as a read answers it: its own fields, with the entry that registered it and the one that last
      * changed it as {@code createIndex} and {@code modifyIndex} (catalog indexes list, decision 2).
      */
-    Map<String, Object> instanceView(ServiceInstance instance) {
+    private Map<String, Object> instanceView(Registration registration) {
         @SuppressWarnings("unchecked")
-        Map<String, Object> view = objectMapper.convertValue(instance, LinkedHashMap.class);
-        dev.mars.qraft.state.catalog.ServiceCatalogView.Indexes indexes =
-                stateStore.getServiceCatalog().indexesOf(instance.identity());
+        Map<String, Object> view = objectMapper.convertValue(registration.instance(), LinkedHashMap.class);
+        var indexes = registration.indexes();
         view.put("createIndex", indexes.createIndex());
         view.put("modifyIndex", indexes.modifyIndex());
         return view;
@@ -904,10 +906,14 @@ public final class HttpApiServer implements AutoCloseable {
         if (principal == null) return;
         try {
             RequestContext context = new TokenRequestContext(exchange, principal);
+            ObjectNode body = catalogBody(exchange);
+            Long expected = takeExpectedIndex(body);
+            if (expected != null && body.has("node")) {
+                throw new IllegalArgumentException("expectedModifyIndex applies only to a service");
+            }
             CatalogRegistrationRequest request = objectMapper.readerFor(CatalogRegistrationRequest.class)
                     .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                    .readValue(exchange.getRequestBody());
-            if (request == null) throw new IllegalArgumentException("The body must be a JSON object");
+                    .readValue(body);
             request.requireSomethingToRegister();
             Optional<Node> node = request.toNode(context);
             ServiceInstance instance = request.service() == null ? null
@@ -925,7 +931,9 @@ public final class HttpApiServer implements AutoCloseable {
             }
             if (instance != null) {
                 RaftCommandResult<?> result = submit(dev.mars.qraft.state.tenancy.ScopedWrite.of(instance.tenantId(),
-                        instance.namespace(), CatalogCommand.register(instance, declaredCheckIds, context.nodeUuid())));
+                        instance.namespace(), CatalogCommand.register(instance, declaredCheckIds, context.nodeUuid(),
+                                expected)));
+                if (serviceConflict(exchange, result)) return;
                 if (refusedForItsScope(exchange, result)) return;
                 if (refusedAsReserved(exchange, context.nodeId(), result)) return;
                 if (!(result instanceof RaftCommandResult.Success<?>)) {
@@ -1088,6 +1096,33 @@ public final class HttpApiServer implements AutoCloseable {
                 + "reset index, a whole number above zero");
     }
 
+    private ObjectNode catalogBody(HttpExchange exchange) throws IOException {
+        JsonNode body = objectMapper.reader().with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .readTree(exchange.getRequestBody());
+        if (!(body instanceof ObjectNode object)) {
+            throw new IllegalArgumentException("The body must be a JSON object");
+        }
+        return object;
+    }
+
+    /** Only omission means unconditional. In particular JSON null and a numeric string are invalid. */
+    private static Long takeExpectedIndex(ObjectNode body) {
+        JsonNode index = body.remove("expectedModifyIndex");
+        if (index == null) return null;
+        if (!index.isIntegralNumber() || !index.canConvertToLong() || index.longValue() < 0) {
+            throw new IllegalArgumentException("expectedModifyIndex must be a non-negative integer");
+        }
+        return index.longValue();
+    }
+
+    private boolean serviceConflict(HttpExchange exchange, RaftCommandResult<?> result) throws IOException {
+        if (!(result instanceof RaftCommandResult.Refused<?> refusal && refusal.code().equals("service_conflict"))) {
+            return false;
+        }
+        respondError(exchange, 409, refusal.code(), refusal.message(), false);
+        return true;
+    }
+
     /** Answers {@code result} when it refuses a write because a node of another ID holds the name. */
     private boolean refusedAsReserved(HttpExchange exchange, String name, RaftCommandResult<?> result)
             throws IOException {
@@ -1130,9 +1165,10 @@ public final class HttpApiServer implements AutoCloseable {
         try {
             RequestContext context = new TokenRequestContext(exchange, principal);
             boolean writesNode = principal.allows(nodeWrite(context.nodeId()));
-            com.fasterxml.jackson.databind.JsonNode body = objectMapper.readTree(exchange.getRequestBody());
-            if (body == null || !body.isObject()) {
-                throw new IllegalArgumentException("The body must be a JSON object");
+            ObjectNode body = catalogBody(exchange);
+            Long expected = takeExpectedIndex(body);
+            if (expected != null && (expected == 0 || !body.has("serviceId"))) {
+                throw new IllegalArgumentException("A guarded deregistration needs a serviceId and a positive index");
             }
             if (!body.isEmpty()) {
                 String field = body.fieldNames().next();
@@ -1154,7 +1190,8 @@ public final class HttpApiServer implements AutoCloseable {
                     }
                     if (refused(exchange, principal, serviceWrite(existing.get()))) return;
                 }
-                RaftCommandResult<?> removed = submit(CatalogCommand.deregister(identity, context.nodeUuid()));
+                RaftCommandResult<?> removed = submit(CatalogCommand.deregister(identity, context.nodeUuid(), expected));
+                if (serviceConflict(exchange, removed)) return;
                 if (refusedAsReserved(exchange, context.nodeId(), removed)) return;
                 setAppliedIndex(exchange);
                 Map<String, Object> answer = new LinkedHashMap<>();
@@ -1304,8 +1341,8 @@ public final class HttpApiServer implements AutoCloseable {
         boolean filtered = readable.size() < all.size();
         List<Map<String, Object>> summary = new ArrayList<>();
         for (String service : readable) {
-            List<ServiceInstance> instances = stateStore.getServiceCatalog().instances(scope.service(service));
-            List<ServiceInstance> counted = readableInstances(principal, instances);
+            List<Registration> instances = stateStore.getServiceCatalog().registrations(scope.service(service));
+            List<Registration> counted = readableRegistrations(principal, instances);
             filtered |= counted.size() < instances.size();
             summary.add(serviceSummary(service, scope, counted));
         }
@@ -1313,26 +1350,25 @@ public final class HttpApiServer implements AutoCloseable {
         respondJson(exchange, 200, summary);
     }
 
-    private Map<String, Object> serviceSummary(String service, ReadScope scope, List<ServiceInstance> instances) {
+    private Map<String, Object> serviceSummary(String service, ReadScope scope, List<Registration> instances) {
         Map<String, Integer> health = new LinkedHashMap<>();
         for (dev.mars.qraft.state.catalog.ServiceHealth state : PUBLIC_HEALTH) {
             health.put(state.name().toLowerCase(Locale.ROOT), 0);
         }
         long modifyIndex = 0;
-        for (ServiceInstance instance : instances) {
-            health.merge(publicHealth(instance.health()).name().toLowerCase(Locale.ROOT), 1, Integer::sum);
-            modifyIndex = Math.max(modifyIndex,
-                    stateStore.getServiceCatalog().indexesOf(instance.identity()).modifyIndex());
+        for (Registration entry : instances) {
+            health.merge(publicHealth(entry.instance().health()).name().toLowerCase(Locale.ROOT), 1, Integer::sum);
+            modifyIndex = Math.max(modifyIndex, entry.indexes().modifyIndex());
         }
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", service);
         entry.put("tenantId", scope.tenantId());
         entry.put("namespace", scope.namespace());
-        entry.put("tags", instances.stream().flatMap(instance -> instance.tags().stream()).distinct().sorted().toList());
+        entry.put("tags", instances.stream().flatMap(item -> item.instance().tags().stream()).distinct().sorted().toList());
         entry.put("instanceCount", instances.size());
         entry.put("health", health);
-        entry.put("datacenters", presentValues(instances.stream().map(ServiceInstance::datacenter).toList()));
-        entry.put("regions", presentValues(instances.stream().map(ServiceInstance::region).toList()));
+        entry.put("datacenters", presentValues(instances.stream().map(item -> item.instance().datacenter()).toList()));
+        entry.put("regions", presentValues(instances.stream().map(item -> item.instance().region()).toList()));
         entry.put("modifyIndex", modifyIndex);
         return entry;
     }
@@ -1441,13 +1477,12 @@ public final class HttpApiServer implements AutoCloseable {
         if (scope == null) return;
         if (!readyToRead(exchange, ReadIndex.APPLIED)) return;
         setAppliedIndex(exchange);
-        List<ServiceInstance> all = stateStore.getServiceCatalog().instances().stream()
-                .filter(instance -> node.equals(instance.nodeId())
-                        && scope.tenantId().equals(instance.tenantId())
-                        && scope.namespace().equals(instance.namespace()))
+        List<Registration> all = stateStore.getServiceCatalog().registrations().stream()
+                .filter(item -> node.equals(item.instance().nodeId())
+                        && scope.tenantId().equals(item.instance().tenantId())
+                        && scope.namespace().equals(item.instance().namespace()))
                 .toList();
-        List<ServiceInstance> readable = principal.allows(nodeRead(node))
-                ? all.stream().filter(instance -> principal.allows(serviceRead(instance))).toList() : List.of();
+        List<Registration> readable = readableRegistrations(principal, all);
         markFiltered(exchange, all, readable);
         respondJson(exchange, 200, readable.stream().map(this::instanceView).toList());
     }
@@ -1468,8 +1503,8 @@ public final class HttpApiServer implements AutoCloseable {
         if (scope == null) return;
         if (!readyToRead(exchange, ReadIndex.APPLIED)) return;
         setAppliedIndex(exchange);
-        List<ServiceInstance> all = stateStore.getServiceCatalog().instances(scope.service(serviceName));
-        List<ServiceInstance> readable = readableInstances(principal, all);
+        List<Registration> all = stateStore.getServiceCatalog().registrations(scope.service(serviceName));
+        List<Registration> readable = readableRegistrations(principal, all);
         markFiltered(exchange, all, readable);
         respondJson(exchange, 200, readable.stream().map(this::instanceView).toList());
     }
@@ -1479,8 +1514,15 @@ public final class HttpApiServer implements AutoCloseable {
      * {@code service:read} on its service, as Consul's {@code CheckServiceNode.CanRead}.
      */
     private static List<ServiceInstance> readableInstances(AclPrincipal principal, List<ServiceInstance> instances) {
-        return instances.stream().filter(instance -> principal.allows(nodeRead(instance.nodeId()))
-                && principal.allows(serviceRead(instance))).toList();
+        return instances.stream().filter(instance -> canRead(principal, instance)).toList();
+    }
+
+    private static List<Registration> readableRegistrations(AclPrincipal principal, List<Registration> entries) {
+        return entries.stream().filter(entry -> canRead(principal, entry.instance())).toList();
+    }
+
+    private static boolean canRead(AclPrincipal principal, ServiceInstance instance) {
+        return principal.allows(nodeRead(instance.nodeId())) && principal.allows(serviceRead(instance));
     }
 
     /**
@@ -1574,13 +1616,13 @@ public final class HttpApiServer implements AutoCloseable {
         setAppliedIndex(exchange);
         Map<ServiceInstanceId, List<HealthCheckState>> checks = stateStore.healthChecks().stream()
                 .collect(Collectors.groupingBy(state -> state.checkId().serviceInstanceId()));
-        List<ServiceInstance> all = stateStore.getServiceCatalog().instances(scope.service(serviceName));
-        List<ServiceInstance> readable = readableInstances(principal, all);
+        List<Registration> all = stateStore.getServiceCatalog().registrations(scope.service(serviceName));
+        List<Registration> readable = readableRegistrations(principal, all);
         markFiltered(exchange, all, readable);
         List<HealthServiceEntry> entries = readable.stream()
-                .map(instance -> HealthServiceEntry.from(instance, instanceView(instance),
-                        checks.getOrDefault(instance.identity(), List.of()),
-                        stateStore.findNode(instance.nodeId()).map(Node::status).orElse(null)))
+                .map(item -> HealthServiceEntry.from(item.instance(), instanceView(item),
+                        checks.getOrDefault(item.instance().identity(), List.of()),
+                        stateStore.findNode(item.instance().nodeId()).map(Node::status).orElse(null)))
                 .filter(entry -> !passingOnly || entry.passing())
                 .toList();
         respondJson(exchange, 200, entries);
@@ -2058,7 +2100,10 @@ public final class HttpApiServer implements AutoCloseable {
             // Header names are compared as HTTP compares them, whatever case the leader's server wrote them in.
             if (header.getKey().equalsIgnoreCase("X-Qraft-Index")) index = header.getValue();
         }
-        if (answer.getStatus() < 300 && index != null) {
+        // A fresh review goes back to this server too. Catch up through the entry that rejected the edit.
+        boolean catalogConflict = answer.getStatus() == 409
+                && (raw.equals("/v1/catalog/register") || raw.equals("/v1/catalog/deregister"));
+        if ((answer.getStatus() < 300 || catalogConflict) && index != null) {
             try {
                 // The wait answers once the applied index passes the one given, so one less waits for this one.
                 stateStore.awaitAppliedIndex(Long.parseLong(index) - 1, raftTimeout);

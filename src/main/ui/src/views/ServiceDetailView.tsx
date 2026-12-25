@@ -15,7 +15,7 @@
  */
 
 import { Descriptions, Empty, Space, Table, Tabs, Tag, Typography } from 'antd';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useAccess } from '../access';
 import type { QraftApi, Scope } from '../api/client';
 import type { Check, HealthEntry, ServiceInstance } from '../api/schemas';
@@ -45,6 +45,7 @@ import { ServiceChanges, useServiceWrite } from './ServiceChanges';
 export function ServiceDetailView({ api, name, scope }: { api: QraftApi; name: string; scope: Scope }) {
   const access = useAccess();
   const writable = useServiceWrite(api, name, scope);
+  const [changing, setChanging] = useState(false);
   const { consistency } = useRouter();
   const [state, again] = useLiveRead(
     (wait) => api.serviceHealth(name, scope, { consistency, ...wait }),
@@ -58,13 +59,15 @@ export function ServiceDetailView({ api, name, scope }: { api: QraftApi; name: s
     body = <Failure title={`Service ${name} could not be read`} error={state.error} onRetry={again} />;
   } else if (shown === undefined) {
     body = <Typography.Text>Reading service {name}…</Typography.Text>;
-  } else if (shown.data.length === 0) {
+  } else if (shown.data.length === 0 && !changing) {
     body = <Empty description={`No instance of ${name} is registered in ${scopeText(scope)}.`} />;
   } else {
     body = (
       <>
         <ReadMeta read={shown} stale={state.status !== 'ready'} resynchronized={state.status === 'ready' && state.resynchronized} />
+        {shown.data.length === 0 && <Empty description={`No instance of ${name} is registered in ${scopeText(scope)}.`} />}
         <Tabs
+          onChange={(tab) => setChanging(tab === 'changes')}
           items={[
             { key: 'overview', label: 'Overview', children: <Overview entries={shown.data} /> },
             { key: 'instances', label: 'Instances', children: <Instances entries={shown.data} /> },
@@ -75,7 +78,8 @@ export function ServiceDetailView({ api, name, scope }: { api: QraftApi; name: s
             ...(writable ? [{
               key: 'changes',
               label: 'Changes',
-              children: <ServiceChanges api={api} name={name} scope={scope} entries={shown.data} />,
+              children: <ServiceChanges key={JSON.stringify([name, scope.tenant, scope.namespace])}
+                api={api} name={name} scope={scope} entries={shown.data} />,
             }] : []),
             // UI-5: what a token may do with this service, explained by the server, to a token with acl:read.
             ...(access.mode === 'token' && access.may.aclRead ? [{

@@ -396,6 +396,16 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
         }
     }
 
+    /** Called in committed log order, before any registration, check or event changes. */
+    private boolean matchesRegistration(ServiceInstanceId identity, long expected) {
+        if (expected == 0) return serviceCatalog.find(identity).isEmpty();
+        return serviceCatalog.indexesOf(identity).modifyIndex() == expected;
+    }
+
+    private static RaftCommandResult<?> serviceConflict() {
+        return new RaftCommandResult.Refused<>("service_conflict", "The service registration has changed");
+    }
+
     private RaftCommandResult<?> applyCatalogCommand(CatalogCommand command) {
         return switch (command) {
             case CatalogCommand.Register register -> {
@@ -404,8 +414,13 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
                     metrics().registration("refused");
                     yield new RaftCommandResult.CasMismatch<>(holder);
                 }
-                metrics().registration("registered");
                 ServiceInstanceId identity = register.instance().identity();
+                if (register.expectedModifyIndex() != null
+                        && !matchesRegistration(identity, register.expectedModifyIndex())) {
+                    metrics().registration("refused");
+                    yield serviceConflict();
+                }
+                metrics().registration("registered");
                 serviceCatalog.register(register.instance(), lastAppliedIndex.get() + 1);
                 event(register.instance().tenantId(), register.instance().namespace(),
                         new CatalogEvents.ServiceRegistered(register.instance().serviceId(),
@@ -415,7 +430,8 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
                     declaredChecks.put(identity, register.declaredCheckIds());
                     pruned = healthChecks.keySet().removeIf(check -> check.serviceInstanceId().equals(identity)
                             && !register.declaredCheckIds().contains(check.checkId()));
-                } else {
+                } else if (register.expectedModifyIndex() == null) {
+                    // Preserve legacy replay. A guarded edit without a declaration leaves the client's checks intact.
                     declaredChecks.remove(identity);
                 }
                 // Without checks, a registration keeps the health it carries, as older log entries expect.
@@ -430,6 +446,11 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
                 if (holder != null) {
                     metrics().deregistration("refused");
                     yield new RaftCommandResult.CasMismatch<>(holder);
+                }
+                if (deregister.expectedModifyIndex() != null
+                        && !matchesRegistration(deregister.identity(), deregister.expectedModifyIndex())) {
+                    metrics().deregistration("refused");
+                    yield serviceConflict();
                 }
                 List<ServiceInstance> leaving = deregister.isLegacy()
                         ? serviceCatalog.instances().stream()

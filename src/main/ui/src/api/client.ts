@@ -193,6 +193,8 @@ export interface TokenBody {
 export interface ServiceBody {
   serviceId: string;
   serviceName: string;
+  datacenter?: string | null;
+  region?: string | null;
   address: string;
   port: number;
   tags: string[];
@@ -298,10 +300,10 @@ export interface QraftApi {
   deletePolicy(id: string): Promise<Read<boolean>>;
   /** The server's explanation of whether a token may make a request, and why. */
   explain(query: ExplainQuery, options?: Abortable): Promise<Read<Explanation>>;
-  /** Registers, or registers again, an instance on `node` in `scope`. Idempotent for the same instance ID. */
-  registerService(node: string, scope: Scope, service: ServiceBody): Promise<Read<Registration>>;
-  /** Deregisters an instance from `node` in `scope`. Idempotent. */
-  deregisterService(node: string, scope: Scope, serviceId: string): Promise<Read<Deregistration>>;
+  /** Zero creates only, a positive index replaces the reviewed version and omission allows either. */
+  registerService(node: string, scope: Scope, service: ServiceBody, expectedModifyIndex?: number): Promise<Read<Registration>>;
+  /** With a positive index, removes only the version reviewed by the caller. */
+  deregisterService(node: string, scope: Scope, serviceId: string, expectedModifyIndex?: number): Promise<Read<Deregistration>>;
   /**
    * Removes a server by its ID. Without access control it needs the operator token, given for this request only;
    * with it, the session's token with `operator:write`.
@@ -620,10 +622,10 @@ export function createApi(apiBasePath: string, fetcher: typeof fetch = fetch, cr
     updatePolicy: (id, body) => write(`v1/acl/policy/${segment(id)}`, PolicySchema, 'PUT', body),
     deletePolicy: (id) => write(`v1/acl/policy/${segment(id)}`, z.boolean(), 'DELETE'),
     explain: (query, options = {}) => read('v1/acl/explain', ExplanationSchema, {}, options.signal, 'POST', query),
-    registerService: (node, scope, service) => write('v1/catalog/register', RegistrationSchema, 'PUT', { service },
-      { 'X-Qraft-Node': node, ...scopeHeaders(scope) }),
-    deregisterService: (node, scope, serviceId) => write('v1/catalog/deregister', DeregistrationSchema, 'PUT', { serviceId },
-      { 'X-Qraft-Node': node, ...scopeHeaders(scope) }),
+    registerService: (node, scope, service, expectedModifyIndex) => write('v1/catalog/register', RegistrationSchema,
+      'PUT', { service, expectedModifyIndex }, { 'X-Qraft-Node': node, ...scopeHeaders(scope) }),
+    deregisterService: (node, scope, serviceId, expectedModifyIndex) => write('v1/catalog/deregister', DeregistrationSchema,
+      'PUT', { serviceId, expectedModifyIndex }, { 'X-Qraft-Node': node, ...scopeHeaders(scope) }),
     removeServer: (serverId, operatorToken) => write(`v1/operator/raft/peer?id=${encodeURIComponent(serverId)}`,
       RemovalSchema, 'DELETE', undefined, operatorToken === undefined ? {} : { [TOKEN_HEADER]: operatorToken }),
     kvLevel: (prefix, scope = DEFAULT_SCOPE, options = {}) =>

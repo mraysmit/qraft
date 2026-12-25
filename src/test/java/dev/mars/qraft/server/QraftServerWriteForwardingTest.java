@@ -169,6 +169,22 @@ class QraftServerWriteForwardingTest {
 
         assertEquals(200, send(follower, "PUT", "/v1/catalog/register", "{\"node\":{\"address\":\"10.0.0.1\"}}",
                 "X-Qraft-Node", "host-a").statusCode(), "the identity header is carried to the leader");
+        String createOnly = """
+                {"service":{"serviceId":"web-1","serviceName":"web","address":"10.0.0.1","port":8080},
+                 "expectedModifyIndex":0}
+                """;
+        assertEquals(200, send(follower, "PUT", "/v1/catalog/register", createOnly,
+                "X-Qraft-Node", "host-a").statusCode());
+        HttpResponse<String> conflict = send(follower, "PUT", "/v1/catalog/register", createOnly,
+                "X-Qraft-Node", "host-a");
+        assertEquals(409, conflict.statusCode(), conflict.body());
+        assertEquals("service_conflict", JSON.readTree(conflict.body()).required("code").asText());
+        assertFalse(JSON.readTree(conflict.body()).required("retryable").asBoolean());
+        assertEquals("server" + (leader + 1), conflict.headers().firstValue("X-Qraft-Forwarded-To").orElseThrow());
+        long refusedAt = Long.parseLong(conflict.headers().firstValue("X-Qraft-Index").orElseThrow());
+        HttpResponse<String> reviewed = send(follower, "GET", "/v1/catalog/service/web", null);
+        assertTrue(Long.parseLong(reviewed.headers().firstValue("X-Qraft-Index").orElseThrow()) >= refusedAt);
+        assertEquals(1, JSON.readTree(reviewed.body()).size());
         HttpResponse<String> created = send(follower, "PUT", "/v1/session/create", "{\"Node\":\"host-a\",\"TTL\":\"10s\"}");
         assertEquals(200, created.statusCode(), created.body());
         String session = JSON.readTree(created.body()).path("ID").asText();

@@ -261,6 +261,32 @@ Register body: `node` (`address`, `datacenter`, `region`, `metadata`) and `servi
 declared check IDs). Unknown fields are refused. The whole body is checked before anything is replicated. The answer
 is `{"node": ..., "registered": true, "service": {...}}`, with the halves that were registered.
 
+**Conditional service writes.** To protect a reviewed change, include `expectedModifyIndex` beside `service` or
+`serviceId` in the JSON body. The server checks the instance identified by tenant, namespace, node and service ID
+when it applies the committed command. Use the instance's `modifyIndex` from a catalog or health read. The response
+header `X-Qraft-Index` tracks all applied entries and can advance independently.
+
+| Operation | Value of `expectedModifyIndex` | Effect |
+|---|---|---|
+| Register a new service instance | `0` | Create only if the ID is free on that node in that scope |
+| Replace or toggle a service instance | Positive integer | Replace only the reviewed version |
+| Deregister a service instance | Positive integer | Remove only the reviewed version |
+| Either route | Omitted | Retain the existing unconditional behaviour |
+
+For example, `{"serviceId":"web-1","expectedModifyIndex":17}` removes only version 17. A registration still
+sends the complete service. A conditional registration that omits `checks` preserves the existing check declaration.
+Unrelated writes, health observations and identical registrations leave the instance's version unchanged.
+An existing instance restored without indexes still occupies its ID. Zero cannot replace it.
+
+A condition must be a JSON integer in the range 0 through 9223372036854775807. Node writes, combined node and
+service writes, and removals with zero reject the condition with HTTP 400. Normal ACL and node ownership checks
+still apply. On `service_conflict`, read the instance again and review the differences before submitting another
+write. The administrative interface keeps the draft and requires a new review. A different `createIndex` means
+the ID has been reused and the old review cannot be applied to it.
+
+Upgrade every server before sending conditional writes or using the updated service editor. These operations
+use new replicated command types so older servers cannot replay them as unconditional writes.
+
 Observe body: `serviceId`, `checkId`, `status`, `sequenceNumber`, `observedAt`, `ttlMillis`, `required`, `output` and
 `deregisterAfterMillis`.
 
@@ -276,6 +302,7 @@ Codes of these routes:
 | 404 | `tenant_not_found`, `namespace_not_found` | register | The scope does not exist |
 | 409 | `node_name_reserved` | the writes | A node of another ID holds the name; details `node` and `holder` |
 | 409 | `registration_rejected` | register | The replicated catalog did not accept the registration |
+| 409 | `service_conflict` | register, deregister | The instance is missing, has changed, or already exists on a create-only write. No change was made. `retryable` is false |
 | 409 | `stale_observation` | observe | Older than the accepted observation; detail `currentSequenceNumber` |
 
 ### 4.3 Nodes
