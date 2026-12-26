@@ -22,9 +22,12 @@ import dev.mars.qraft.raft.RaftCommandResult;
 import dev.mars.qraft.server.health.ManualExpiryTimeHelper;
 import dev.mars.qraft.state.NodeCommand;
 import dev.mars.qraft.state.QraftStateStore;
+import dev.mars.qraft.state.kv.KvCommand;
+import dev.mars.qraft.state.kv.KvScope;
 import dev.mars.qraft.state.session.Session;
 import dev.mars.qraft.state.session.SessionBehavior;
 import dev.mars.qraft.state.session.SessionCommand;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -34,8 +37,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -43,7 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Tests session TTLs on the leader (sessions list, decision 2, Phase 2), as Consul's {@code session_ttl.go}: a timer at
  * twice the TTL, from the session's creation or renewal, or from this server's leadership; a renewal resets it and is
  * not replicated; a lapsed session is destroyed through Raft at the leader's time; a session without a TTL never
- * lapses; and only the leader renews.
+ * lapses; and only the leader renews. A scan must respect renewals and leadership changes while it waits for Raft.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-11-08
@@ -65,13 +72,119 @@ class SessionTtlExpiryTest {
     }
 
     private SessionTtlExpiry expiry() {
+        return expiry(this::propose);
+    }
+
+    private SessionTtlExpiry expiry(Function<RaftCommand, CompletableFuture<RaftCommandResult<?>>> submit) {
         propose(NodeCommand.register(Node.of("host-a", "10.0.0.1", null, null, Map.of()), START));
-        return new SessionTtlExpiry(store.getSessions(), this::propose, time, time, Duration.ofSeconds(1));
+        return new SessionTtlExpiry(store.getSessions(), submit, time, time, Duration.ofSeconds(1));
     }
 
     private void session(String id, Duration ttl) {
         propose(SessionCommand.create(new Session(id, "host-a", id, SessionBehavior.RELEASE, ttl, Duration.ZERO, 0,
                 time.instant())));
+    }
+
+    /** Hold the first proposal before application. Later proposals apply immediately on the same thread. */
+    private SessionTtlExpiry holdFirstLapse(List<String> submitted, CompletableFuture<Void> resume) {
+        return expiry(command -> {
+            submitted.add(assertInstanceOf(SessionCommand.Destroy.class, command).id());
+            if (submitted.size() == 1) return resume.thenCompose(ignored -> propose(command));
+            return propose(command);
+        });
+    }
+
+    private void lock(String id) {
+        session(id, TTL);
+        assertEquals(new RaftCommandResult.Success<>(true),
+                propose(KvCommand.lock(KvScope.DEFAULT, id, new byte[0], 0, id, time.instant())).join());
+    }
+
+    private String holder(String key) {
+        return store.getKv().get(KvScope.DEFAULT, key).orElseThrow().session();
+    }
+
+    @RepeatedTest(3)
+    void aRenewalWhileTheFirstLapseIsPendingKeepsTheOtherSessionAndItsLockUntilTheNewDeadline() {
+        List<String> submitted = new ArrayList<>();
+        CompletableFuture<Void> resume = new CompletableFuture<>();
+        try (SessionTtlExpiry expiry = holdFirstLapse(submitted, resume)) {
+            expiry.leadershipChanged(true);
+            lock("s1");
+            lock("s2");
+            time.advance(TTL.multipliedBy(2));
+
+            assertEquals(1, submitted.size());
+            String first = submitted.getFirst();
+            String other = first.equals("s1") ? "s2" : "s1";
+            assertEquals(first, holder(first));
+            assertEquals(other, expiry.renew(other).orElseThrow().id());
+            Instant now = time.instant();
+            var timer = new SessionTtlExpiry.Timer(now, now.plus(TTL.multipliedBy(2)));
+            assertEquals(timer, expiry.timers().orElseThrow().get(other));
+
+            resume.complete(null);
+            assertAll(
+                    () -> assertEquals(List.of(first), submitted, "the old scan must skip the renewed session"),
+                    () -> assertTrue(store.getSessions().get(first).isEmpty()),
+                    () -> assertNull(holder(first)),
+                    () -> assertTrue(store.getSessions().get(other).isPresent()),
+                    () -> assertEquals(other, holder(other)),
+                    () -> assertEquals(Map.of(other, timer), expiry.timers().orElseThrow()));
+
+            time.advance(Duration.ofSeconds(19));
+            assertEquals(other, holder(other));
+            time.advance(Duration.ofSeconds(1));
+            assertEquals(List.of(first, other), submitted);
+            assertEquals(timer.expiresAt(), destroyed.getLast().at());
+            assertTrue(store.getSessions().get(other).isEmpty());
+            assertNull(holder(other));
+        }
+    }
+
+    @RepeatedTest(3)
+    void aScanFromAnEarlierLeadershipCannotContinueWhenItsFirstLapseCommits() {
+        List<String> submitted = new ArrayList<>();
+        CompletableFuture<Void> resume = new CompletableFuture<>();
+        try (SessionTtlExpiry expiry = holdFirstLapse(submitted, resume)) {
+            expiry.leadershipChanged(true);
+            lock("s1");
+            lock("s2");
+            time.advance(TTL.multipliedBy(2));
+            assertEquals(1, submitted.size());
+            String first = submitted.getFirst();
+            String other = first.equals("s1") ? "s2" : "s1";
+
+            expiry.leadershipChanged(false);
+            expiry.leadershipChanged(true);
+            resume.complete(null);
+            assertEquals(List.of(first), submitted);
+            assertNull(holder(first));
+            assertEquals(other, holder(other));
+            assertEquals(1, time.pendingTasks(), "only the current leader's scan is armed");
+            time.advance(TTL.multipliedBy(2));
+            assertEquals(List.of(first, other), submitted);
+            assertNull(holder(other));
+        }
+    }
+
+    @RepeatedTest(3)
+    void aSessionCannotBeRenewedOnceItsOwnLapseHasBeenSubmitted() {
+        List<String> submitted = new ArrayList<>();
+        CompletableFuture<Void> resume = new CompletableFuture<>();
+        try (SessionTtlExpiry expiry = holdFirstLapse(submitted, resume)) {
+            expiry.leadershipChanged(true);
+            lock("s1");
+            time.advance(TTL.multipliedBy(2));
+            assertEquals(List.of("s1"), submitted);
+            assertEquals("s1", holder("s1"));
+
+            Optional<Session> renewal = expiry.renew("s1");
+            resume.complete(null);
+            assertTrue(store.getSessions().get("s1").isEmpty());
+            assertNull(holder("s1"));
+            assertTrue(renewal.isEmpty(), "the leader acknowledged a renewal it could no longer honour");
+        }
     }
 
     @Test
