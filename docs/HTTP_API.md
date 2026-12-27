@@ -1,6 +1,6 @@
 # Qraft HTTP API Reference
 
-**Last updated:** 2026-12-04
+**Last updated:** 2026-12-26
 
 This is the complete reference for Qraft's two HTTP APIs: the server API that every server in server mode serves, and
 the local API that a client in client mode serves to the applications on its host. It is derived from the route code
@@ -368,8 +368,11 @@ A session is answered with `ID`, `Name`, `Node`, `LockDelay` (nanoseconds), `Beh
 duration, or empty), `CreateIndex` and `ModifyIndex`. The writes take no query parameter. Other codes: 400
 `invalid_json`, 400 `invalid_session`, 400 `node_not_found` (create for an unknown node), 409 `session_rejected`.
 
-Only the leader keeps session timers, so a renewal is always answered by the leader: a follower forwards it like any
-other write.
+Only the leader keeps session timers. A follower forwards a renewal to the leader like any other write.
+Renewal can still extend a session while the expiry scan waits for another session's destruction. Once the
+leader submits this session's expiry to Raft, it refuses renewal with 404 `session_not_found`, even while the
+session and its locks remain visible pending application. A proposal timeout does not reopen renewal on that
+leader because the command may still commit.
 
 ### 4.6 Tenancy
 

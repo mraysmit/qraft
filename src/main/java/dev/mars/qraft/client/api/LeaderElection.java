@@ -35,7 +35,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * that session, if it can, and campaigns again with a new one.
  *
  * <p>The listener hears {@code elected} and {@code lost} in turn, on the election's own virtual thread. {@link #close()}
- * stops the campaign, releases the key if it is held, telling the listener {@code lost}, and destroys the session.
+ * stops the campaign. If it held the key, it attempts release and tells the listener {@code lost} even if the
+ * release fails. It then attempts to destroy the session.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-11-08
@@ -170,20 +171,22 @@ public final class LeaderElection implements AutoCloseable {
     private void stop() {
         String ended = session;
         if (ended == null) return;
-        try {
-            if (leading) {
-                leading = false;
+        if (leading) {
+            leading = false;
+            try {
                 api.keyValue().release(key, value, ended);
+            } catch (QraftApiException failed) {
+                LOG.warn("The leader election on {} could not release its key for session {}: {}",
+                        key, ended, failed.getMessage());
+            } finally {
                 tell(false);
             }
+        }
+        try {
             api.sessions().destroy(ended);
         } catch (QraftApiException failed) {
-            LOG.warn("The leader election on {} could not release its key or destroy session {}, which lapses with "
-                    + "its TTL: {}", key, ended, failed.getMessage());
-            if (leading) {
-                leading = false;
-                tell(false);
-            }
+            LOG.warn("The leader election on {} could not destroy session {}, which lapses with its TTL: {}",
+                    key, ended, failed.getMessage());
         } finally {
             session = null;
         }

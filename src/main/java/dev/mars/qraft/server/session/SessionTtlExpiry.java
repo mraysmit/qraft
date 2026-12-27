@@ -74,6 +74,8 @@ public final class SessionTtlExpiry implements AutoCloseable {
     private final Map<String, Instant> deadlines = new HashMap<>();
     /** When each session was last renewed in this leadership, for the administrative interface alone. */
     private final Map<String, Instant> renewals = new HashMap<>();
+    /** Expiries submitted in this leadership. Even a timed-out proposal can still release the session's locks. */
+    private final Set<String> expiring = new HashSet<>();
     private Runnable detach = () -> { };
     private boolean leader;
     private boolean closed;
@@ -112,13 +114,14 @@ public final class SessionTtlExpiry implements AutoCloseable {
         cancel();
         deadlines.clear();
         renewals.clear();
+        expiring.clear();
         leaderSince = nowLeader ? clock.instant() : null;
         if (nowLeader) arm(Duration.ZERO, term);
     }
 
     /**
-     * Renews the session named {@code id}: it lapses {@value #TTL_MULTIPLIER} times its TTL from now. Empty when there
-     * is no such session.
+     * Renews the session named {@code id}: it lapses {@value #TTL_MULTIPLIER} times its TTL from now. Empty when the
+     * session is absent or this leader has already submitted its expiry to Raft.
      *
      * @throws IllegalStateException when this server does not lead, as only the leader keeps the timers
      */
@@ -128,8 +131,10 @@ public final class SessionTtlExpiry implements AutoCloseable {
         if (session.isEmpty()) {
             deadlines.remove(id);
             renewals.remove(id);
+            expiring.remove(id);
             return session;
         }
+        if (expiring.contains(id)) return Optional.empty();
         if (hasTtl(session.get())) {
             Instant now = clock.instant();
             deadlines.put(id, now.plus(lifetime(session.get())));
@@ -172,6 +177,7 @@ public final class SessionTtlExpiry implements AutoCloseable {
             cancel();
             deadlines.clear();
             renewals.clear();
+            expiring.clear();
         }
     }
 
@@ -196,6 +202,7 @@ public final class SessionTtlExpiry implements AutoCloseable {
             }
             deadlines.keySet().retainAll(present);
             renewals.keySet().retainAll(present);
+            expiring.retainAll(present);
         }
         destroy(armedTerm, lapsed, 0, now).whenComplete((ignored, failure) -> {
             synchronized (this) {
@@ -206,31 +213,44 @@ public final class SessionTtlExpiry implements AutoCloseable {
 
     /** Destroys the lapsed sessions from {@code from} on, one after another. */
     private CompletableFuture<Void> destroy(long armedTerm, List<String> lapsed, int from, Instant now) {
-        synchronized (this) {
-            if (from >= lapsed.size() || closed || !leader || armedTerm != term) {
-                return CompletableFuture.completedFuture(null);
-            }
-        }
-        String id = lapsed.get(from);
+        String id;
+        int next;
         CompletableFuture<RaftCommandResult<?>> outcome;
-        try {
-            outcome = proposer.apply(SessionCommand.lapse(id, now));
-        } catch (RuntimeException e) {
-            outcome = CompletableFuture.failedFuture(e);
+        synchronized (this) {
+            if (closed || !leader || armedTerm != term) return CompletableFuture.completedFuture(null);
+            // A renewal can move a deadline while a previous proposal is outstanding. Choose and submit
+            // under the same lock as renew, then wait for Raft outside it.
+            while (from < lapsed.size()) {
+                Instant deadline = deadlines.get(lapsed.get(from));
+                if (deadline != null && !deadline.isAfter(now)) break;
+                from++;
+            }
+            if (from == lapsed.size()) return CompletableFuture.completedFuture(null);
+            id = lapsed.get(from);
+            next = from + 1;
+            expiring.add(id);
+            try {
+                outcome = proposer.apply(SessionCommand.lapse(id, now));
+            } catch (RuntimeException e) {
+                outcome = CompletableFuture.failedFuture(e);
+            }
         }
         return outcome.handle((result, failure) -> {
             if (failure == null && result instanceof RaftCommandResult.Success<?>) {
                 LOG.info("Session {} lapsed without renewal and was destroyed", id);
                 synchronized (this) {
-                    deadlines.remove(id);
-                    renewals.remove(id);
+                    if (armedTerm == term) {
+                        deadlines.remove(id);
+                        renewals.remove(id);
+                        expiring.remove(id);
+                    }
                 }
             } else {
                 LOG.warn("Lapsed session {} could not be destroyed, and is tried again at the next interval: {}", id,
                         failure != null ? Objects.toString(failure.getMessage(), failure.toString()) : result);
             }
             return null;
-        }).thenCompose(ignored -> destroy(armedTerm, lapsed, from + 1, now));
+        }).thenCompose(ignored -> destroy(armedTerm, lapsed, next, now));
     }
 
     private static boolean hasTtl(Session session) {

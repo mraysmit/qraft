@@ -1,6 +1,6 @@
 # Qraft Operations Runbook
 
-**Last updated:** 2026-12-04
+**Last updated:** 2026-12-26
 
 This runbook is for the people who deploy and run Qraft. It covers what runs where, how to start a cluster, how to
 watch it, and what to do when something goes wrong. Two references hold the full lists this runbook does not repeat:
@@ -1035,8 +1035,9 @@ A process elects itself leader of something through its client's local API:
 2. Try to take the lock: `PUT /v1/kv/service/billing/leader?acquire=<session>` with the leader's address as the body.
    `true` means this process leads. `false` means another session holds the key, or the lock delay after the last
    holder's session ended has not passed.
-3. While leading, renew the session within its TTL: `PUT /v1/session/renew/<session>`. A 404 means the session has
-   ended, and the process must stop acting as leader at once.
+3. While leading, renew the session within its TTL with `PUT /v1/session/renew/<session>`. On a 404, stop acting
+   as leader at once. The session has ended or the leader has submitted its expiry to Raft. The key may still
+   show the old holder until the expiry takes effect.
 4. To step down, `PUT /v1/kv/service/billing/leader?release=<session>`, then `PUT /v1/session/destroy/<session>`.
 5. Others watch the key with a blocking read, `GET /v1/kv/service/billing/leader?index=<X-Qraft-Index>&wait=5m`.
    When its `Session` is gone, they go back to step 2.
