@@ -160,6 +160,11 @@ public enum IntentionalErrorFixture {
                     + " a published snapshot is missing or older than the log\\. Preserve the storage directory"
                     + " for diagnosis and restore this node from its peers"),
 
+    /** Recovery and startup each report the published snapshot whose payload the test damaged. */
+    RAFT_RECOVERY_SNAPSHOT_CRC_MISMATCH("dev.mars.qraft.raft.RaftNode", Level.ERROR,
+            "(?:Recovery failed|Failed to recover Raft state from storage): Corrupt snapshot\\.dat: CRC mismatch",
+            null, "java\\.io\\.IOException: Corrupt snapshot\\.dat: CRC mismatch"),
+
     /** A follower refuses an append that would overwrite an entry it has already committed. */
     COMMITTED_ENTRY_REPLACEMENT("dev.mars.qraft.raft.RaftNode", Level.ERROR,
             "Refusing AppendEntries from leader \\S+: it would replace the committed entry at index \\d+"

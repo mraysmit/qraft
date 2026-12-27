@@ -18,6 +18,7 @@ package dev.mars.qraft.raft;
 
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.qraft.raft.storage.snapshot.FileSnapshotStore;
+import dev.mars.qraft.raft.storage.snapshot.SnapshotFileFixture;
 import dev.mars.qraft.raft.storage.snapshot.SnapshotStoreCrashWriterFixture;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,8 +47,10 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 
 import static dev.mars.qraft.raft.RaftAwaitHelper.await;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -60,8 +64,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * creation of the temporary file and its publication it restarts from its log, and keeps the unpublished
  * file aside.
  *
- * <p>The last tests cover the state that recovery must refuse: a log compacted further than the published
- * snapshot reaches, which means a published snapshot is missing or has been replaced by an older one.
+ * <p>Recovery restores a legacy snapshot and replays the remaining log. It refuses a corrupt published
+ * snapshot or a log compacted further than the published snapshot reaches.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-09-14
@@ -150,6 +154,40 @@ class RaftNodeRealSnapshotRecoveryTest {
     @Test
     void restartAfterPrefixCompactionUsesNewSnapshotAndWalSuffix() throws Exception {
         verifyRecovery(SnapshotStoreCrashWriterFixture.AFTER_PREFIX_COMPACTION, 4, List.of(5L));
+    }
+
+    @Test
+    void legacySnapshotRestoresTheCompactedPrefixAndRecoveryAppliesTheRemainingEntry() throws Exception {
+        seedWal();
+        SnapshotStore.SnapshotData snapshot = replacementSnapshot();
+        Path published = directory.resolve("snapshot.dat");
+        byte[] legacy = SnapshotFileFixture.legacy(snapshot);
+        Files.write(published, legacy);
+        compactWalThrough(snapshot.lastIncludedIndex());
+        assertWalHolds(List.of(5L));
+
+        startNodeAndAssertWholeState(snapshot.lastIncludedIndex());
+        assertArrayEquals(legacy, Files.readAllBytes(published), "recovery leaves the legacy file in place");
+    }
+
+    @Test
+    void aDamagedPublishedSnapshotFencesTheNodeAndPreservesTheFileAndLogSuffix() throws Exception {
+        seedStorage();
+        compactWalThrough(3);
+        Path published = directory.resolve("snapshot.dat");
+        byte[] damaged = Files.readAllBytes(published);
+        SnapshotFileFixture.damagePayload(damaged);
+        Files.write(published, damaged);
+
+        IntentionalErrorsHelper.expect(IntentionalErrorFixture.RAFT_RECOVERY_SNAPSHOT_CRC_MISMATCH, 2);
+        node = durableNode(new QraftStateStore(), MEMBERS);
+        CompletionException failure = assertThrows(CompletionException.class, () -> await(node.start()));
+        assertEquals("Corrupt snapshot.dat: CRC mismatch",
+                assertInstanceOf(IOException.class, failure.getCause()).getMessage());
+        assertFalse(node.isRunning());
+        assertTrue(node.isFenced());
+        assertArrayEquals(damaged, Files.readAllBytes(published));
+        assertWalHolds(List.of(4L, 5L));
     }
 
     @Test

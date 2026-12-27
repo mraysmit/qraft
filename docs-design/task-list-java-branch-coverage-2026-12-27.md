@@ -52,10 +52,21 @@ This keeps the leader-local timers and replicated invalidation used by
 [HashiCorp Raft](https://github.com/hashicorp/raft/blob/main/api.go#L795-L810) documents the uncertainty of
 pending writes across leadership loss. The renewal cutoff is a Qraft decision and requires no wire format change.
 
+## 3. Published snapshots and recovery
+
+The new tests await a Jenkins run on the revision containing them. Build 116 runs the earlier documentation
+commit `7edd7c1`.
+
+- [ ] Verify that `FileSnapshotStoreTest` rejects short files, incomplete headers, unknown versions, negative
+  boundaries, empty or inconsistent lengths, trailing bytes and a changed payload bit. Check the reason and
+  the bytes left on disk for each refusal.
+- [ ] Verify that a legacy snapshot loads unchanged and that the next successful save writes the current format.
+- [ ] Verify that `RaftNodeRealSnapshotRecoveryTest` restores a legacy snapshot and replays the remaining log entry.
+- [ ] Verify that a checksum mismatch fences the node and leaves the damaged snapshot and remaining log entries
+  available for diagnosis. Both recovery log sites must attribute the exception to the test.
+
 ## Remaining coverage work
 
-3. [ ] Check published snapshots with damaged headers, lengths and payloads. Verify recovery from a valid legacy
-   file and preservation of corrupt files for diagnosis.
 4. [ ] Exercise interrupted snapshot transfers, valid resume offsets, invalid cursors and incorrect final chunks.
    Check replication progress before and after the final acknowledgement.
 5. [ ] Forward a stale deregistration through a follower. Verify the conflict and preservation of the replacement.
