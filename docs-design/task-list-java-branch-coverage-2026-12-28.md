@@ -74,20 +74,28 @@ The audit covered 974 retained files, including 220 Docker logs, with no unexpla
 
 ## 4. Interrupted and malformed snapshot transfers
 
-The new cases await Jenkins verification. The sender tests use a three-chunk snapshot, a transport that holds
-each response until the test supplies it, and a manual clock. The receiver tests start with committed data and
-a partially assembled snapshot.
+[Build 118](http://192.168.137.32:8080/job/Qraft/118/) on `24703be` passed all 14 executions of the 10 new
+scenarios. The default suite passed 2,208 Java tests and 484 frontend tests. All 38 end-to-end tests and 102
+Docker tests passed. The audit covered 979 retained files, including 220 Docker logs, with no unexplained
+errors or stack traces.
 
-- [ ] Verify that requesting chunk one while receiving chunk two produces the sequence `0, 1, 2, 1, 2`.
-  Compare each chunk with the published bytes. Only the final acknowledgement should advance the follower's
-  match and next indexes.
-- [ ] Verify that retry indexes `-1` and `3` end the transfer without advancing replication. The next heartbeat
-  should start a fresh transfer from zero.
-- [ ] Interrupt the second chunk. Verify one attributed transfer failure and no retry at 249 ms, then a fresh
-  first chunk at 250 ms.
-- [ ] Send zero and negative chunk counts, negative and out-of-range indexes, and an early or missing final
-  flag. Verify that the follower discards the partial transfer, preserves committed state and publishes the
-  correct bytes once after a clean restart.
+| JaCoCo branch coverage | Build 117 | Build 118 |
+|---|---:|---:|
+| `sendSnapshotChunk` | 5/10 | 6/10 |
+| `applyOutboundSnapshotResponse` | 17/24 | 21/24 |
+| `planInstalledSnapshot` | 37/44 | 40/44 |
+| `RaftNode` | 982/1,166 (84.22%) | 990/1,166 (84.91%) |
+| All Java classes | 7,563/9,088 (83.22%) | 7,571/9,088 (83.31%) |
+
+- [x] Requesting chunk one again produced the sequence `0, 1, 2, 1, 2`. Each chunk matched the published bytes.
+  Only the final acknowledgement advanced the follower's match and next indexes.
+- [x] Retry indexes `-1` and `3` ended the transfer without advancing replication. The next heartbeat started
+  a fresh transfer from zero.
+- [x] Interrupting the second chunk produced one attributed failure per repetition. The manual clock showed
+  no retry at 249 ms and a fresh first chunk at 250 ms.
+- [x] The follower rejected zero and negative chunk counts, negative and out-of-range indexes, and early or
+  missing final flags. It discarded the partial transfer, preserved committed state and published the correct
+  bytes once when the transfer restarted.
 
 ## Remaining coverage work
 
