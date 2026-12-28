@@ -16,12 +16,14 @@
 
 package dev.mars.qraft.server;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.server.config.AppConfig;
 import dev.mars.qraft.server.http.HttpApiServer;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,13 +32,13 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 
 import static dev.mars.qraft.testing.TestPortsHelper.freePort;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -84,8 +86,9 @@ class QraftServerWriteForwardingTest {
     private HttpResponse<String> send(int server, String method, String path, String body, String... headers)
             throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + httpPorts.get(server)
-                + path)).method(method, body == null ? HttpRequest.BodyPublishers.noBody()
-                : HttpRequest.BodyPublishers.ofString(body));
+                + path)).timeout(Duration.ofSeconds(30))
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(body));
         for (int i = 0; i < headers.length; i += 2) request.header(headers[i], headers[i + 1]);
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
@@ -113,18 +116,8 @@ class QraftServerWriteForwardingTest {
      */
     @Test
     void aFollowerAnswersTheReadOnlyPostRoutesItselfAndForwardsNoneOfThem() throws Exception {
-        startCluster();
-        waitUntil(() -> leader() >= 0, "a leader was elected");
-        int leader = leader();
+        int leader = startClusterWithKnownLeader();
         int follower = (leader + 1) % 3;
-        waitUntil(() -> {
-            try {
-                return send(follower, "GET", "/raft/status", null).body().contains("\"leaderId\":\"server"
-                        + (leader + 1) + "\"");
-            } catch (Exception unanswered) {
-                return false;
-            }
-        }, "the follower knows the leader");
         java.util.concurrent.atomic.AtomicInteger forwarded = new java.util.concurrent.atomic.AtomicInteger();
         servers.get(follower).httpApi().orElseThrow().useWriteForwarding((to, request) -> {
             forwarded.incrementAndGet();
@@ -139,20 +132,60 @@ class QraftServerWriteForwardingTest {
         assertEquals(0, forwarded.get(), "a read-only route is answered from the follower's own applied state");
     }
 
+    @RepeatedTest(3)
+    void aStaleDeregistrationThroughAFollowerLeavesTheReplacementVisibleImmediately() throws Exception {
+        int leader = startClusterWithKnownLeader();
+        int follower = (leader + 1) % 3;
+        String create = """
+                {"service":{"serviceId":"web-1","serviceName":"web","address":"10.0.0.1","port":%d},
+                 "expectedModifyIndex":0}
+                """;
+        HttpResponse<String> created = send(follower, "PUT", "/v1/catalog/register", create.formatted(8080),
+                "X-Qraft-Node", "host-a");
+        assertEquals(200, created.statusCode(), created.body());
+        long reviewed = webInstance(follower, 0).required("modifyIndex").asLong();
+        assertTrue(reviewed > 0);
+        String remove = JSON.writeValueAsString(Map.of("serviceId", "web-1", "expectedModifyIndex", reviewed));
+
+        // A second operator removes the reviewed instance and reuses its identity on the leader.
+        HttpResponse<String> deleted = send(leader, "PUT", "/v1/catalog/deregister", remove,
+                "X-Qraft-Node", "host-a");
+        assertEquals(200, deleted.statusCode(), deleted.body());
+        assertTrue(JSON.readTree(deleted.body()).required("deregistered").asBoolean());
+        HttpResponse<String> recreated = send(leader, "PUT", "/v1/catalog/register", create.formatted(9090),
+                "X-Qraft-Node", "host-a");
+        assertEquals(200, recreated.statusCode(), recreated.body());
+        JsonNode replacement = webInstance(leader, 0);
+        assertEquals(9090, replacement.required("port").asInt());
+        assertTrue(replacement.required("createIndex").asLong() > reviewed);
+
+        HttpResponse<String> conflict = send(follower, "PUT", "/v1/catalog/deregister", remove,
+                "X-Qraft-Node", "host-a");
+        assertEquals(409, conflict.statusCode(), conflict.body());
+        assertEquals("server" + (leader + 1), conflict.headers().firstValue("X-Qraft-Forwarded-To").orElseThrow());
+        JsonNode error = JSON.readTree(conflict.body());
+        assertEquals("service_conflict", error.required("code").asText());
+        assertFalse(error.required("retryable").asBoolean(true));
+        long refusedAt = Long.parseLong(conflict.headers().firstValue("X-Qraft-Index").orElseThrow());
+        assertTrue(refusedAt > replacement.required("modifyIndex").asLong());
+        // The first read after the 409 must already include the refusal. Polling would hide a stale answer.
+        assertEquals(replacement, webInstance(follower, refusedAt));
+        assertEquals(replacement, webInstance(leader, refusedAt));
+    }
+
+    private JsonNode webInstance(int server, long minimumIndex) throws Exception {
+        HttpResponse<String> read = send(server, "GET", "/v1/catalog/service/web", null);
+        assertEquals(200, read.statusCode(), read.body());
+        assertTrue(Long.parseLong(read.headers().firstValue("X-Qraft-Index").orElseThrow()) >= minimumIndex);
+        JsonNode instances = JSON.readTree(read.body());
+        assertEquals(1, instances.size(), read.body());
+        return instances.required(0);
+    }
+
     @Test
     void aFollowerAnswersAWriteWithTheLeadersAnswer() throws Exception {
-        startCluster();
-        waitUntil(() -> leader() >= 0, "a leader was elected");
-        int leader = leader();
+        int leader = startClusterWithKnownLeader();
         int follower = (leader + 1) % 3;
-        waitUntil(() -> {
-            try {
-                return send(follower, "GET", "/raft/status", null).body().contains("\"leaderId\":\"server"
-                        + (leader + 1) + "\"");
-            } catch (Exception unanswered) {
-                return false;
-            }
-        }, "the follower knows the leader");
 
         HttpResponse<String> written = send(follower, "PUT", "/v1/kv/app/config?flags=7", "forwarded");
         assertEquals(200, written.statusCode(), written.body());
@@ -237,18 +270,8 @@ class QraftServerWriteForwardingTest {
 
     @Test
     void aWriteForwardedToALeaderThisServerStopsFollowingIsAnsweredAtOnceAsPerhapsApplied() throws Exception {
-        startCluster();
-        waitUntil(() -> leader() >= 0, "a leader was elected");
-        int leader = leader();
+        int leader = startClusterWithKnownLeader();
         int follower = (leader + 1) % 3;
-        waitUntil(() -> {
-            try {
-                return send(follower, "GET", "/raft/status", null).body().contains("\"leaderId\":\"server"
-                        + (leader + 1) + "\"");
-            } catch (Exception unanswered) {
-                return false;
-            }
-        }, "the follower knows the leader");
 
         // A leader cut off by the network takes a forwarded write on a connection that still looks ready and never
         // answers it (DockerClientTopologyTest, 2026-11-13); this forward never answers either.
@@ -289,18 +312,8 @@ class QraftServerWriteForwardingTest {
     void aWriteNotYetSentWhenThisServerStopsFollowingItsLeaderIsAnsweredAsNotApplied() throws Exception {
         // Jenkins build 80: the leader stopped while a forward waited for its connection; the follower stopped
         // following it before the write was sent, and answered outcome_unknown, though the write was never sent.
-        startCluster();
-        waitUntil(() -> leader() >= 0, "a leader was elected");
-        int leader = leader();
+        int leader = startClusterWithKnownLeader();
         int follower = (leader + 1) % 3;
-        waitUntil(() -> {
-            try {
-                return send(follower, "GET", "/raft/status", null).body().contains("\"leaderId\":\"server"
-                        + (leader + 1) + "\"");
-            } catch (Exception unanswered) {
-                return false;
-            }
-        }, "the follower knows the leader");
 
         // A forward still waiting for its connection: a call that is never sent.
         CompletableFuture<dev.mars.qraft.raft.ForwardCall> waiting = new CompletableFuture<>();
@@ -326,7 +339,7 @@ class QraftServerWriteForwardingTest {
         assertTrue(!call.markSent(), "the write was withdrawn, and is never sent");
     }
 
-    private void startCluster() throws Exception {
+    private int startClusterWithKnownLeader() throws Exception {
         Map<String, Integer> raftPorts = new LinkedHashMap<>();
         Map<String, String> nodes = new LinkedHashMap<>();
         for (String id : List.of("server1", "server2", "server3")) {
@@ -350,11 +363,17 @@ class QraftServerWriteForwardingTest {
             servers.add(new QraftServerService(executor.stateLoop(), executor.blockingTasks(), config));
         }
         for (QraftServerService server : servers) server.start().get(30, TimeUnit.SECONDS);
-    }
-
-    private static void waitUntil(BooleanSupplier condition, String description) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-        while (!condition.getAsBoolean() && System.nanoTime() < deadline) Thread.sleep(50);
-        assertTrue(condition.getAsBoolean(), description);
+        do {
+            int leader = leader();
+            if (leader >= 0) {
+                int follower = (leader + 1) % 3;
+                HttpResponse<String> status = send(follower, "GET", "/raft/status", null);
+                if (status.statusCode() == 200 && ("server" + (leader + 1)).equals(
+                        JSON.readTree(status.body()).path("leaderId").asText())) return leader;
+            }
+            Thread.sleep(50);
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("The follower did not identify the elected leader");
     }
 }

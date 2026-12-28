@@ -17,9 +17,13 @@
 package dev.mars.qraft.client.catalog;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -30,8 +34,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
+import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -57,10 +66,13 @@ class HttpCatalogClientForwardTest {
 
     /** A server that answers every request with {@code status} and {@code body}, counting them. */
     private URI server(int status, String body, AtomicInteger hits) throws Exception {
+        return server(status, body, (exchange, request) -> hits.incrementAndGet());
+    }
+
+    private URI server(int status, String body, BiConsumer<HttpExchange, byte[]> observe) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
-            hits.incrementAndGet();
-            exchange.getRequestBody().readAllBytes();
+            observe.accept(exchange, exchange.getRequestBody().readAllBytes());
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(status, bytes.length);
@@ -81,6 +93,52 @@ class HttpCatalogClientForwardTest {
 
     private static String error(String code) {
         return "{\"code\":\"" + code + "\",\"message\":\"m\",\"retryable\":true}";
+    }
+
+    private record WriteFixture(String seed, String method, String path, String requestId, String node, String body) { }
+
+    private URI recordingServer(String seed, String index, int status, String body, List<WriteFixture> writes)
+            throws Exception {
+        return server(status, body, (exchange, request) -> {
+            writes.add(new WriteFixture(seed, exchange.getRequestMethod(), exchange.getRequestURI().toString(),
+                    exchange.getRequestHeaders().getFirst("X-Request-Id"),
+                    exchange.getRequestHeaders().getFirst("X-Qraft-Node"), new String(request, StandardCharsets.UTF_8)));
+            exchange.getResponseHeaders().set("X-Qraft-Index", index);
+        });
+    }
+
+    private static Stream<Arguments> deregistrationAnswers() {
+        return Stream.of(
+                Arguments.of(409, "{\"code\":\"service_conflict\",\"retryable\":false}", false),
+                Arguments.of(503, "{\"code\":\"outcome_unknown\",\"retryable\":false}", false),
+                Arguments.of(503, error("unclassified"), false),
+                Arguments.of(503, "Service unavailable", false),
+                Arguments.of(500, error("leader_unavailable"), false),
+                Arguments.of(503, error("leader_unavailable"), true),
+                Arguments.of(503, error("draining"), true),
+                Arguments.of(429, error("busy"), true));
+    }
+
+    @ParameterizedTest
+    @MethodSource("deregistrationAnswers")
+    void aGuardedDeregistrationMovesOnOnlyWhenTheFirstServerAppliedNothing(
+            int status, String body, boolean moveOn) throws Exception {
+        List<WriteFixture> writes = new CopyOnWriteArrayList<>();
+        String success = "{\"deregistered\":true}";
+        HttpCatalogClient forwarding = client(recordingServer("first", "42", status, body, writes),
+                recordingServer("second", "43", 200, success, writes));
+        String path = "/v1/catalog/deregister";
+        String remove = "{\"serviceId\":\"web-1\",\"expectedModifyIndex\":37}";
+        ForwardedResponse answer = forwarding.forward("PUT", path, remove.getBytes(StandardCharsets.UTF_8), "r-5",
+                Map.of("X-Qraft-Node", "host-a", "Content-Type", "application/json"))
+                .get(15, TimeUnit.SECONDS).orElseThrow();
+
+        WriteFixture first = new WriteFixture("first", "PUT", path, "r-5", "host-a", remove);
+        WriteFixture second = new WriteFixture("second", "PUT", path, "r-5", "host-a", remove);
+        assertEquals(moveOn ? List.of(first, second) : List.of(first), writes);
+        assertEquals(moveOn ? 200 : status, answer.status());
+        assertArrayEquals((moveOn ? success : body).getBytes(StandardCharsets.UTF_8), answer.body());
+        assertEquals(moveOn ? "43" : "42", answer.headers().get("X-Qraft-Index"));
     }
 
     @Test

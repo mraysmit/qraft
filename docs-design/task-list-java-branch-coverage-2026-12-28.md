@@ -97,10 +97,21 @@ errors or stack traces.
   missing final flags. It discarded the partial transfer, preserved committed state and published the correct
   bytes once when the transfer restarted.
 
+## 5. Forwarded deregistration and client retries
+
+The tests are ready for Jenkins verification. No production code changed.
+
+- [ ] Run the three-server case in `QraftServerWriteForwardingTest` three times. Review an instance through a
+  follower, remove it on the leader and reuse its ID on a different port. Send the original removal through
+  the follower. Check the forwarding destination, the non-retryable 409 `service_conflict` and the applied
+  index. The first reads on the follower and leader must show the replacement unchanged.
+- [ ] Check all eight responses in `HttpCatalogClientForwardTest` using two recording HTTP servers. A conflict,
+  an unknown outcome, an unclassified or malformed 503 and a 500 must each produce exactly one request.
+  A 429 or a 503 reporting `leader_unavailable` or `draining` must send the same guarded request once to the
+  second server. Check the returned status, body and index for every case.
+
 ## Remaining coverage work
 
-5. [ ] Forward a stale deregistration through a follower. Verify the conflict and preservation of the replacement.
-   Count client writes on conflicts, ambiguous outcomes and explicitly retryable refusals.
 6. [ ] Remove a scope or session between validation and application. Check the refusal, stored state and events.
 7. [ ] Reject inconsistent conditional commands during replay. Keep legacy commands and guarded creation at index
    zero working.
