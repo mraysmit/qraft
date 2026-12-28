@@ -54,21 +54,43 @@ pending writes across leadership loss. The renewal cutoff is a Qraft decision an
 
 ## 3. Published snapshots and recovery
 
-The new tests await a Jenkins run on the revision containing them. Build 116 runs the earlier documentation
-commit `7edd7c1`.
+[Build 117](http://192.168.137.32:8080/job/Qraft/117/) on `a1ba406` passed all 14 new cases. The default
+suite passed 2,194 Java tests and 484 frontend tests. All 38 end-to-end and 102 Docker tests passed.
+The audit covered 974 retained files, including 220 Docker logs, with no unexplained errors or stack traces.
 
-- [ ] Verify that `FileSnapshotStoreTest` rejects short files, incomplete headers, unknown versions, negative
-  boundaries, empty or inconsistent lengths, trailing bytes and a changed payload bit. Check the reason and
-  the bytes left on disk for each refusal.
-- [ ] Verify that a legacy snapshot loads unchanged and that the next successful save writes the current format.
-- [ ] Verify that `RaftNodeRealSnapshotRecoveryTest` restores a legacy snapshot and replays the remaining log entry.
-- [ ] Verify that a checksum mismatch fences the node and leaves the damaged snapshot and remaining log entries
-  available for diagnosis. Both recovery log sites must attribute the exception to the test.
+| JaCoCo branch coverage | Build 116 | Build 117 |
+|---|---:|---:|
+| `FileSnapshotStore.decode` | 10/20 (50%) | 20/20 (100%) |
+| `FileSnapshotStore` | 24/44 (54.55%) | 34/44 (77.27%) |
+| All Java classes | 7,553/9,088 (83.11%) | 7,563/9,088 (83.22%) |
+
+- [x] The store rejected short files, incomplete headers, unknown versions, negative boundaries, empty or
+  inconsistent lengths, trailing bytes and a changed payload bit. Each refusal gave the expected reason and
+  left the file unchanged.
+- [x] A legacy snapshot loaded unchanged. The next successful save wrote the current format.
+- [x] The node restored a legacy snapshot at index 4 and replayed the remaining log entry at index 5.
+- [x] A checksum mismatch fenced the node and preserved the damaged file and remaining log entries.
+  Both recovery log sites attributed the exception to the test.
+
+## 4. Interrupted and malformed snapshot transfers
+
+The new cases await Jenkins verification. The sender tests use a three-chunk snapshot, a transport that holds
+each response until the test supplies it, and a manual clock. The receiver tests start with committed data and
+a partially assembled snapshot.
+
+- [ ] Verify that requesting chunk one while receiving chunk two produces the sequence `0, 1, 2, 1, 2`.
+  Compare each chunk with the published bytes. Only the final acknowledgement should advance the follower's
+  match and next indexes.
+- [ ] Verify that retry indexes `-1` and `3` end the transfer without advancing replication. The next heartbeat
+  should start a fresh transfer from zero.
+- [ ] Interrupt the second chunk. Verify one attributed transfer failure and no retry at 249 ms, then a fresh
+  first chunk at 250 ms.
+- [ ] Send zero and negative chunk counts, negative and out-of-range indexes, and an early or missing final
+  flag. Verify that the follower discards the partial transfer, preserves committed state and publishes the
+  correct bytes once after a clean restart.
 
 ## Remaining coverage work
 
-4. [ ] Exercise interrupted snapshot transfers, valid resume offsets, invalid cursors and incorrect final chunks.
-   Check replication progress before and after the final acknowledgement.
 5. [ ] Forward a stale deregistration through a follower. Verify the conflict and preservation of the replacement.
    Count client writes on conflicts, ambiguous outcomes and explicitly retryable refusals.
 6. [ ] Remove a scope or session between validation and application. Check the refusal, stored state and events.

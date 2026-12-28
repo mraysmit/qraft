@@ -35,6 +35,8 @@ import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -46,6 +48,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static dev.mars.qraft.raft.RaftAwaitHelper.awaitStateLoop;
 import static dev.mars.qraft.raft.RaftAwaitHelper.await;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -56,7 +59,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Tests that {@link RaftNode} sequences follower snapshot installation: publication, restore,
  * suffix retention or removal, stale and duplicate transfers, fencing on uncertain failures, and
  * transfers in several chunks, including chunks out of order, a missing first chunk, a repeated chunk,
- * and a transfer the leader restarts.
+ * and a transfer the leader restarts. Invalid chunk counts, positions and final flags discard the partial
+ * transfer without disturbing committed state.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-09-14
@@ -273,6 +277,57 @@ class RaftNodeInstalledSnapshotSequencingTest {
         assertEquals(0, storage.saveCount());
         assertEquals(0, storage.prefixTruncateCount());
         assertEquals(0, node.getSnapshotLastIndex());
+    }
+
+    @ParameterizedTest(name = "chunk {0} of {1}, done={2}")
+    @CsvSource({
+            "0,  0, false",
+            "0, -1, false",
+            "-1, 3, false",
+            "3,  3, false",
+            "1,  3, true",
+            "2,  3, false"
+    })
+    void malformedChunkDiscardsThePartialTransferButKeepsCommittedState(int index, int total, boolean done) {
+        assertTrue(await(node.handleAppendEntriesRequest(appendPut(1, 2, "before", "kept"))).getSuccess());
+        byte[] snapshot = snapshotBytes(5, "installed", "whole");
+        byte[][] chunks = thirds(snapshot);
+        InstallSnapshotRequest first = installRequest(1, 5, 1, 0, 3, chunks[0], false);
+        InstallSnapshotRequest middle = installRequest(1, 5, 1, 1, 3, chunks[1], false);
+        InstallSnapshotRequest last = installRequest(1, 5, 1, 2, 3, chunks[2], true);
+        assertTrue(await(node.handleInstallSnapshot(first)).getSuccess());
+        // For a missing final flag, reach the last chunk in order so only the flag is wrong.
+        if (index == 2) assertTrue(await(node.handleInstallSnapshot(middle)).getSuccess());
+        InstallSnapshotRequest malformed = (index == 2 ? last : middle).toBuilder()
+                .setChunkIndex(index).setTotalChunks(total).setDone(done).build();
+
+        InstallSnapshotResponse refused = await(node.handleInstallSnapshot(malformed));
+        assertFalse(refused.getSuccess());
+        assertEquals(0, refused.getNextChunkIndex());
+        assertEquals(InstallSnapshotResponse.RejectionReason.UNSPECIFIED, refused.getRejectionReason());
+        assertEquals(0, storage.saveCount());
+        assertEquals(0, storage.prefixTruncateCount());
+        assertEquals(0, storage.suffixTruncateCount());
+        assertEquals(0, node.getSnapshotLastIndex());
+        assertEquals(2, node.getCommitIndex());
+        assertEquals(2, node.getLastApplied());
+        assertNull(stateMachine.restoreContext());
+        assertEquals("kept", stateMachine.valueOf("before"));
+
+        InstallSnapshotResponse orphan = await(node.handleInstallSnapshot(middle));
+        assertFalse(orphan.getSuccess());
+        assertEquals(InstallSnapshotResponse.RejectionReason.ASSEMBLER_STATE_LOST, orphan.getRejectionReason());
+        assertEquals(0, orphan.getNextChunkIndex());
+        for (InstallSnapshotRequest chunk : List.of(first, middle, last)) {
+            assertTrue(await(node.handleInstallSnapshot(chunk)).getSuccess());
+        }
+        assertEquals(1, storage.saveCount());
+        assertArrayEquals(snapshot, await(storage.loadLatest()).orElseThrow().data());
+        assertEquals(5, node.getSnapshotLastIndex());
+        assertEquals(5, node.getCommitIndex());
+        assertEquals(5, node.getLastApplied());
+        assertEquals("whole", stateMachine.valueOf("installed"));
+        assertNull(stateMachine.valueOf("before"));
     }
 
     @Test

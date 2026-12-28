@@ -16,6 +16,7 @@
 
 package dev.mars.qraft.raft;
 
+import com.google.protobuf.ByteString;
 import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
@@ -24,10 +25,16 @@ import dev.mars.qraft.raft.grpc.VoteResponse;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.testing.RaftTestCommandsHelper;
+import dev.mars.qraft.testing.fault.IntentionalErrorFixture;
+import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -46,8 +53,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * A peer that answers under its configured name with another server ID, as a server that lost its storage does,
  * is neither counted nor listened to, even when it reports a higher term; the configured server's answer to the
  * same request is counted. A snapshot answered by another server ID ends that transfer, and a removed server's
- * transfer is forgotten, so neither stops a later snapshot to the name. A non-voter's acknowledgement does not
- * count towards a commit, and a server that is not a voter in any configuration never campaigns.
+ * transfer is forgotten, so neither stops a later snapshot to the name. A configured follower can request a
+ * chunk again, but only acknowledgement of the final chunk advances its progress. An invalid retry index ends
+ * the transfer without advancing progress. An interrupted transfer starts over after backoff.
+ * A non-voter's acknowledgement does not count towards a commit, and a server that is not a voter in any
+ * configuration never campaigns.
  *
  * <p>The test answers each request by hand. Before asserting that something did not happen, it sends the node a
  * vote request, which the node's transition sequencer handles after every earlier transition, so the answer
@@ -59,6 +69,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class RaftNodeServerIdCountingTest {
     private static final Set<String> MEMBERS = Set.of("a", "b", "c");
+    // Four half-chunk values in the JSON snapshot occupy three chunks after Base64 encoding.
+    private static final int LARGE_VALUE_SIZE = RaftNode.SNAPSHOT_CHUNK_SIZE / 2;
     private static final String WIPED = "00000000-0000-0000-0000-00000000dead";
 
     private RaftExecutorsFixture runtime;
@@ -253,9 +265,121 @@ class RaftNodeServerIdCountingTest {
         assertFalse(await(leader.isSendingSnapshotTo("c")), "the removed server's transfer is forgotten");
     }
 
+    @RepeatedTest(3)
+    void aFollowerCanResumeAtChunkOneAndOnlyTheFinalAcknowledgementAdvancesItsIndexes() throws Exception {
+        HeldRaftTransportFixture held = new HeldRaftTransportFixture();
+        TestRaftStorageFixture storage = new TestRaftStorageFixture();
+        RaftNode leader = leaderSendingCASnapshot(held, storage, LARGE_VALUE_SIZE);
+        byte[] published = await(storage.loadLatest()).orElseThrow().data();
+        long boundary = leader.getSnapshotLastIndex();
+        long next = follower(leader).nextIndex();
+        assertTrue(next <= boundary);
+
+        // After two acknowledgements c loses chunk one. It asks for it again when it sees chunk two.
+        int[] order = {0, 1, 2, 1, 2};
+        for (int sent = 0; sent < order.length; sent++) {
+            int chunk = order[sent];
+            assertEquals(sent + 1, held.snapshots.size(), "one request at a time");
+            var request = held.snapshots.get(sent).request();
+            assertEquals(serverIdOf("c"), request.getTargetServerId());
+            assertEquals(boundary, request.getLastIncludedIndex());
+            assertEquals(3, request.getTotalChunks());
+            assertEquals(chunk, request.getChunkIndex());
+            assertEquals(chunk == 2, request.getDone());
+            int offset = chunk * RaftNode.SNAPSHOT_CHUNK_SIZE;
+            int length = Math.min(RaftNode.SNAPSHOT_CHUNK_SIZE, published.length - offset);
+            assertEquals(ByteString.copyFrom(published, offset, length), request.getData());
+            assertTrue(await(leader.isSendingSnapshotTo("c")));
+            assertProgress(leader, 0, next);
+
+            if (sent == 2) answerChunk(leader, held, false, 1);
+            else answerChunk(leader, held, true, chunk + 1);
+        }
+
+        assertEquals(order.length, held.snapshots.size());
+        assertFalse(await(leader.isSendingSnapshotTo("c")));
+        assertProgress(leader, boundary, boundary + 1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 3})
+    void anInvalidRetryIndexEndsTheTransferAndTheNextHeartbeatStartsAtZero(int retry) throws Exception {
+        HeldRaftTransportFixture held = new HeldRaftTransportFixture();
+        RaftNode leader = leaderSendingCASnapshot(held, new TestRaftStorageFixture(), LARGE_VALUE_SIZE);
+        long next = follower(leader).nextIndex();
+        var first = held.snapshots.getFirst().request();
+        assertEquals(3, first.getTotalChunks());
+        assertEquals(0, first.getChunkIndex());
+        answerChunk(leader, held, true, 1);
+        assertEquals(1, held.snapshots.getLast().request().getChunkIndex());
+        assertProgress(leader, 0, next);
+        answerChunk(leader, held, false, retry);
+
+        assertFalse(await(leader.isSendingSnapshotTo("c")));
+        assertEquals(2, held.snapshots.size(), "an invalid index must not trigger an immediate resend");
+        assertProgress(leader, 0, next);
+        cluster.timers(leader).firePeriodic(ManualRaftClusterFixture.HEARTBEAT_MS);
+        awaitTrue(() -> held.snapshots.size() == 3, "a later heartbeat starts a fresh transfer");
+        assertEquals(first, held.snapshots.getLast().request());
+        assertProgress(leader, 0, next);
+    }
+
+    @RepeatedTest(3)
+    void anInterruptionAfterTheFirstChunkRestartsFromZeroAfterBackoff() throws Exception {
+        HeldRaftTransportFixture held = new HeldRaftTransportFixture();
+        RaftNode leader = leaderSendingCASnapshot(held, new TestRaftStorageFixture(), LARGE_VALUE_SIZE);
+        long next = follower(leader).nextIndex();
+        var first = held.snapshots.getFirst().request();
+        assertEquals(0, first.getChunkIndex());
+        answerChunk(leader, held, true, 1);
+        var interrupted = held.snapshots.getLast();
+        assertEquals(1, interrupted.request().getChunkIndex());
+        IntentionalErrorsHelper.expect(IntentionalErrorFixture.RAFT_SNAPSHOT_TRANSFER_INTERRUPTED, 1);
+        assertTrue(interrupted.response().completeExceptionally(new IOException("UNAVAILABLE: io exception")));
+        barrier(leader);
+
+        assertFalse(await(leader.isSendingSnapshotTo("c")));
+        assertProgress(leader, 0, next);
+        cluster.timers(leader).advanceTime(249);
+        cluster.timers(leader).firePeriodic(ManualRaftClusterFixture.HEARTBEAT_MS);
+        barrier(leader);
+        assertFalse(await(leader.isSendingSnapshotTo("c")), "the first retry delay is 250 ms");
+        assertEquals(2, held.snapshots.size());
+        cluster.timers(leader).advanceTime(1);
+        cluster.timers(leader).firePeriodic(ManualRaftClusterFixture.HEARTBEAT_MS);
+        awaitTrue(() -> held.snapshots.size() == 3, "the retry delay has elapsed");
+        assertEquals(first, held.snapshots.getLast().request());
+        assertProgress(leader, 0, next);
+    }
+
+    private static RaftMembership.Member follower(RaftNode leader) throws Exception {
+        return await(leader.membership()).servers().stream()
+                .filter(member -> member.name().equals("c")).findFirst().orElseThrow();
+    }
+
+    private static void assertProgress(RaftNode leader, long match, long next) throws Exception {
+        RaftMembership.Member peer = follower(leader);
+        assertEquals(match, peer.matchIndex());
+        assertEquals(next, peer.nextIndex());
+        assertEquals(leader.getSnapshotLastIndex(), leader.getCommitIndex(), "only the compacted log is committed");
+    }
+
+    private static void answerChunk(RaftNode leader, HeldRaftTransportFixture held, boolean success, int next)
+            throws Exception {
+        var sent = held.snapshots.getLast();
+        assertTrue(sent.response().complete(InstallSnapshotResponse.newBuilder()
+                .setTerm(sent.request().getTerm()).setFollowerServerId(serverIdOf("c"))
+                .setSuccess(success).setNextChunkIndex(next).build()));
+        barrier(leader);
+    }
+
     /** Returns a leader of a, b and c that has compacted its log and is sending c, which never answered, a snapshot. */
     private RaftNode leaderSendingCASnapshot(HeldRaftTransportFixture held) throws Exception {
-        TestRaftStorageFixture storage = new TestRaftStorageFixture();
+        return leaderSendingCASnapshot(held, new TestRaftStorageFixture(), 1);
+    }
+
+    private RaftNode leaderSendingCASnapshot(HeldRaftTransportFixture held, TestRaftStorageFixture storage,
+                                            int valueSize) throws Exception {
         storage.open(null).get(10, TimeUnit.SECONDS);
         RaftNode leader = cluster.add(cluster.builder("a", MEMBERS, held, new QraftStateStore(),
                         RaftNodeMode.durable(storage, storage))
@@ -270,7 +394,7 @@ class RaftNodeServerIdCountingTest {
         for (int i = 0; i < 4; i++) {
             long index = leader.getLastLogIndex() + 1;
             CompletableFuture<?> write = leader.submitCommand(
-                    RaftTestCommandsHelper.put("k" + i, "v"));
+                    RaftTestCommandsHelper.put("k" + i, String.valueOf(i).repeat(valueSize)));
             awaitTrue(() -> held.appendCarrying(index, "b") != null, "the entry is sent to b");
             held.appendCarrying(index, "b").complete(ack(1, index, serverIdOf("b")));
             await(write);
