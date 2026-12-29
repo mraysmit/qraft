@@ -1,5 +1,8 @@
 # Java branch coverage follow-up
 
+All seven tasks were verified by December 29, 2026. Java branch coverage rose from 7,539/9,080 (83.03%)
+in build 113 to 7,592/9,088 (83.54%) in build 122.
+
 Jenkins build 113 is the coverage baseline. [Build 114](http://192.168.137.32:8080/job/Qraft/114/) on
 `c734e79` reproduced three failures in all three repetitions. The audit of 619 retained files found no
 unrelated failures. The default suite failed before the end-to-end and Docker stages.
@@ -145,16 +148,28 @@ Only the removal produced domain events, all at the removal's index.
 
 ## 7. Conditional catalog commands during replay
 
-`CatalogCommandCodecTest` builds protobuf entries independently of the current encoder. The cases below
-await Jenkins verification.
+[Build 122](http://192.168.137.32:8080/job/Qraft/122/) on `b2794cb` passed 2,241 Java tests, 484 frontend tests,
+38 end-to-end tests and 102 Docker tests. All coverage gates passed. The audit covered 972 retained files,
+including 26 helper logs and 220 Docker logs, with no unexplained errors or stack traces.
 
-- [ ] Decode unconditional registrations and removals with no index, including the older removal by service ID
-  alone. Preserve zero as a create-only registration and a positive index as a guarded removal.
-- [ ] Reject nine malformed entries before application. Each changes one field of a valid entry and checks the
-  reason for rejection. These cover missing or unexpected indexes, missing or blank node names, a negative
+| Scope | Build 121 | Build 122 |
+|---|---:|---:|
+| `ProtobufCommandCodec` | 70/77 (90.91%) | 72/77 (93.51%) |
+| `CatalogCommand.Register` | 11/14 (78.57%) | 12/14 (85.71%) |
+| `CatalogCommand.Deregister` | 11/18 (61.11%) | 14/18 (77.78%) |
+| All Java classes | 7,588/9,088 (83.49%) | 7,592/9,088 (83.54%) |
+
+JaCoCo recorded all six previously missed branches in the four conditions under test. The overall gain was
+four branches. Compared with build 121, `KvEntry` covered one more branch and `RaftNode`, `MembershipService`
+and `BlockingTaskExecutor.PendingTask` each covered one fewer. No production code changed in this task.
+
+All 20 cases in `CatalogCommandCodecTest` passed, including the 13 added here. The tests build protobuf
+entries independently of the current encoder.
+
+- [x] Registrations and removals without an index decoded as unconditional writes, including the older removal
+  by service ID alone. An explicit zero preserved create-only registration. A positive removal index survived decoding.
+- [x] The decoder rejected nine malformed entries before application. Each case changed one field and checked
+  the rejection reason. These covered missing or unexpected indexes, missing or blank node names, a negative
   registration index and non-positive removal indexes.
-- [ ] Construct guarded removals directly with null, empty and whitespace-only node names. All three must fail
-  even when the index is positive.
-
-For each defect, inspect the failing assertion on Jenkins before changing production code. Verify the fix with
-the repeated regression cases and audit the retained logs for all suites.
+- [x] Direct construction of a guarded removal rejected null, empty and whitespace-only node names even with
+  a positive index.
