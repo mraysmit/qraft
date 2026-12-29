@@ -31,6 +31,8 @@ import dev.mars.qraft.state.kv.KvCommand;
 import dev.mars.qraft.state.kv.KvEntry;
 import dev.mars.qraft.state.kv.KvScope;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -42,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -212,6 +215,22 @@ class QraftStateStoreSessionTest {
         SessionCommand create = SessionCommand.create(session("s1", "host-a", SessionBehavior.RELEASE,
                 Duration.ofNanos(1_001_000)));
         assertEquals(create, codec.deserialize(codec.serialize(create)));
+        assertEquals(SessionCommandProto.CommandCase.CREATE_PRECISE, SessionCodec.toProto(create).getCommandCase(),
+                "a reader that only knows whole milliseconds must not apply a shortened delay");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 0, 1_000_000})
+    void aPreciseCreationRejectsAnInvalidNanosecondRemainder(int remainder) {
+        SessionCommand create = SessionCommand.create(session("s1", "host-a", SessionBehavior.RELEASE,
+                Duration.ofNanos(999_999)));
+        SessionCommandProto valid = SessionCodec.toProto(create);
+        assertEquals(create, SessionCodec.fromProto(valid));
+        SessionCommandProto.Builder malformed = valid.toBuilder();
+        malformed.getCreatePreciseBuilder().setLockDelayRemainderNs(remainder);
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> SessionCodec.fromProto(malformed.build()));
+        assertEquals("Invalid lock delay remainder in nanoseconds: " + remainder, failure.getMessage());
     }
 
     @Test
@@ -219,8 +238,10 @@ class QraftStateStoreSessionTest {
         SessionCommandProto older = SessionCommandProto.newBuilder().setCreate(SessionProto.newBuilder()
                 .setId("s1").setNode("host-a").setName("lock-s1").setBehavior("release")
                 .setTtlMs(30_000).setLockDelayMs(15_000).setCreateTimeMs(T0.toEpochMilli())).build();
-        assertEquals(SessionCommand.create(session("s1", "host-a", SessionBehavior.RELEASE, Duration.ofSeconds(15))),
-                SessionCodec.fromProto(older));
+        SessionCommand create = SessionCommand.create(session("s1", "host-a", SessionBehavior.RELEASE,
+                Duration.ofSeconds(15)));
+        assertEquals(create, SessionCodec.fromProto(older));
+        assertEquals(older, SessionCodec.toProto(create), "whole milliseconds keep the original wire format");
     }
 
     @Test

@@ -1239,5 +1239,10 @@ skipping it: as a follower it refuses the append, and a recovering server stops 
 Unknown fields inside a known command are read past. So upgrade every server before using a feature that adds
 commands, such as ACLs, key/value, sessions, or tenants and namespaces.
 
+**Session lock delays.** During a rolling upgrade, use whole milliseconds for `LockDelay` until every
+server supports `create_precise`. Whole milliseconds retain the original session command. Finer delays
+use a new command that an older server refuses to apply. An older leader truncates the fraction before
+writing the entry. Upgrading cannot recover precision already lost in an existing log.
+
 **Pre-votes during an upgrade.** A server that does not support pre-votes answers a pre-vote request with gRPC
 `UNIMPLEMENTED`, and the asking server counts it as willing, so a cluster upgraded one server at a time still elects.

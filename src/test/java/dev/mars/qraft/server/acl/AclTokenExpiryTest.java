@@ -55,6 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AclTokenExpiryTest {
     private static final Instant START = Instant.parse("2026-11-07T10:00:00Z");
     private static final Duration INTERVAL = Duration.ofSeconds(30);
+    private static final Duration FIRST_EXPIRY = Duration.ofMinutes(1);
 
     private final ManualExpiryTimeHelper time = new ManualExpiryTimeHelper(START);
     private final AclState state = new AclState();
@@ -123,7 +124,7 @@ class AclTokenExpiryTest {
     }
 
     private void finishOldBatch(boolean commit) {
-        Set<String> expired = Set.of(token(INTERVAL), token(INTERVAL));
+        Set<String> expired = Set.of(token(FIRST_EXPIRY), token(FIRST_EXPIRY));
         String lasting = token(null);
         CompletableFuture<RaftCommandResult<?>> held = new CompletableFuture<>();
         try (AclTokenExpiry expiry = new AclTokenExpiry(AclView.of(state), command -> {
@@ -132,7 +133,7 @@ class AclTokenExpiryTest {
             return held;
         }, time, time, INTERVAL, 1)) {
             expiry.leadershipChanged(true);
-            time.advance(INTERVAL);
+            time.advance(FIRST_EXPIRY);
             assertEquals(1, proposed.size());
             AclCommand.DeleteExpiredTokens first = proposed.getFirst();
             assertEquals(1, first.accessorIds().size());
@@ -165,8 +166,8 @@ class AclTokenExpiryTest {
 
     @RepeatedTest(3)
     void aFailedSubmissionRetriesAtTheNextIntervalWithANewExpiryCutoff() {
-        String first = token(INTERVAL);
-        String later = token(INTERVAL.multipliedBy(2));
+        String first = token(FIRST_EXPIRY);
+        String later = token(FIRST_EXPIRY.plus(INTERVAL));
         String lasting = token(null);
         IntentionalErrorsHelper.expect(IntentionalErrorFixture.ACL_EXPIRY_SUBMISSION_WARNING, 1);
         try (AclTokenExpiry expiry = new AclTokenExpiry(AclView.of(state), command -> {
@@ -176,10 +177,10 @@ class AclTokenExpiryTest {
                     "First ACL expiry submission unavailable");
         }, time, time, INTERVAL, 2)) {
             expiry.leadershipChanged(true);
-            time.advance(INTERVAL);
+            time.advance(FIRST_EXPIRY);
             assertEquals(List.of(List.of(first)), deleted());
             assertTrue(AclView.of(state).token(first).isPresent());
-            assertEquals(START.plus(INTERVAL.multipliedBy(2)), time.nextTaskAt());
+            assertEquals(START.plus(FIRST_EXPIRY).plus(INTERVAL), time.nextTaskAt());
             time.advance(INTERVAL.minusNanos(1));
             assertEquals(1, proposed.size());
             time.advance(Duration.ofNanos(1));

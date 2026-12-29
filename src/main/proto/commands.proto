@@ -327,6 +327,12 @@ message SessionProto {
   int64 create_time_ms = 7;
 }
 
+// The whole milliseconds stay in session.lock_delay_ms. Only a nonzero remainder uses this command.
+message PreciseSessionCreateProto {
+  SessionProto session = 1;
+  int32 lock_delay_remainder_ns = 2; // 1 through 999999
+}
+
 message SessionDestroyProto {
   string id = 1;
   int64 at_ms = 2;
@@ -426,6 +432,8 @@ message SessionCommandProto {
   oneof command {
     SessionProto create = 1;
     SessionDestroyProto destroy = 2;
+    // An old reader must refuse this entry instead of silently applying a shorter lock delay.
+    PreciseSessionCreateProto create_precise = 3;
   }
 }
 

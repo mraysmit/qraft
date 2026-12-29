@@ -16,6 +16,7 @@
 
 package dev.mars.qraft.state.session;
 
+import dev.mars.qraft.raft.grpc.PreciseSessionCreateProto;
 import dev.mars.qraft.raft.grpc.SessionCommandProto;
 import dev.mars.qraft.raft.grpc.SessionDestroyProto;
 import dev.mars.qraft.raft.grpc.SessionProto;
@@ -24,23 +25,30 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * The protobuf form of {@link SessionCommand} (sessions list, Phase 1); durations and times in milliseconds.
+ * The protobuf form of {@link SessionCommand}. A lock delay with a fraction of a millisecond uses a distinct
+ * creation command so older servers cannot discard the fraction when applying the log.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-11-08
  * @version 1.0
  */
 public final class SessionCodec {
+    private static final int NANOS_PER_MILLISECOND = 1_000_000;
+
     private SessionCodec() { }
 
     public static SessionCommandProto toProto(SessionCommand command) {
         return switch (command) {
             case SessionCommand.Create create -> {
                 Session session = create.session();
-                yield SessionCommandProto.newBuilder().setCreate(SessionProto.newBuilder().setId(session.id())
+                SessionProto.Builder fields = SessionProto.newBuilder().setId(session.id())
                         .setNode(session.node()).setName(session.name()).setBehavior(session.behavior().apiName())
                         .setTtlMs(session.ttl().toMillis()).setLockDelayMs(session.lockDelay().toMillis())
-                        .setCreateTimeMs(session.createTime().toEpochMilli())).build();
+                        .setCreateTimeMs(session.createTime().toEpochMilli());
+                int remainder = session.lockDelay().getNano() % NANOS_PER_MILLISECOND;
+                if (remainder == 0) yield SessionCommandProto.newBuilder().setCreate(fields).build();
+                yield SessionCommandProto.newBuilder().setCreatePrecise(PreciseSessionCreateProto.newBuilder()
+                        .setSession(fields).setLockDelayRemainderNs(remainder)).build();
             }
             case SessionCommand.Destroy destroy -> {
                 SessionDestroyProto.Builder proto = SessionDestroyProto.newBuilder().setId(destroy.id())
@@ -54,16 +62,26 @@ public final class SessionCodec {
 
     public static SessionCommand fromProto(SessionCommandProto proto) {
         return switch (proto.getCommandCase()) {
-            case CREATE -> {
-                SessionProto session = proto.getCreate();
-                yield new SessionCommand.Create(new Session(session.getId(), session.getNode(), session.getName(),
-                        SessionBehavior.ofApiName(session.getBehavior()), Duration.ofMillis(session.getTtlMs()),
-                        Duration.ofMillis(session.getLockDelayMs()), 0, Instant.ofEpochMilli(session.getCreateTimeMs())));
+            case CREATE -> create(proto.getCreate(), 0);
+            case CREATE_PRECISE -> {
+                PreciseSessionCreateProto precise = proto.getCreatePrecise();
+                int remainder = precise.getLockDelayRemainderNs();
+                if (remainder <= 0 || remainder >= NANOS_PER_MILLISECOND) {
+                    throw new IllegalArgumentException("Invalid lock delay remainder in nanoseconds: " + remainder);
+                }
+                yield create(precise.getSession(), remainder);
             }
             case DESTROY -> new SessionCommand.Destroy(proto.getDestroy().getId(),
                     Instant.ofEpochMilli(proto.getDestroy().getAtMs()), cause(proto.getDestroy().getCause()));
             case COMMAND_NOT_SET -> throw new IllegalArgumentException("a session command holds no change");
         };
+    }
+
+    private static SessionCommand.Create create(SessionProto session, int remainder) {
+        Duration lockDelay = Duration.ofMillis(session.getLockDelayMs()).plusNanos(remainder);
+        return new SessionCommand.Create(new Session(session.getId(), session.getNode(), session.getName(),
+                SessionBehavior.ofApiName(session.getBehavior()), Duration.ofMillis(session.getTtlMs()),
+                lockDelay, 0, Instant.ofEpochMilli(session.getCreateTimeMs())));
     }
 
     /** A destroy's cause as written; none is a destroy through the API, as every entry written before causes is. */
