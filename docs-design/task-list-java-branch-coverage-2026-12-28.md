@@ -99,20 +99,42 @@ errors or stack traces.
 
 ## 5. Forwarded deregistration and client retries
 
-The tests are ready for Jenkins verification. No production code changed.
+[Build 120](http://192.168.137.32:8080/job/Qraft/120/) on `e05e340` passed 2,219 Java tests, 484 frontend
+tests, 38 end-to-end tests and 102 Docker tests. All coverage gates passed. The audit covered 969 retained
+files, including 26 helper logs and 220 Docker logs, with no unexplained errors or stack traces.
+No production code changed.
 
-- [ ] Run the three-server case in `QraftServerWriteForwardingTest` three times. Review an instance through a
-  follower, remove it on the leader and reuse its ID on a different port. Send the original removal through
-  the follower. Check the forwarding destination, the non-retryable 409 `service_conflict` and the applied
-  index. The first reads on the follower and leader must show the replacement unchanged.
-- [ ] Check all eight responses in `HttpCatalogClientForwardTest` using two recording HTTP servers. A conflict,
-  an unknown outcome, an unclassified or malformed 503 and a 500 must each produce exactly one request.
-  A 429 or a 503 reporting `leader_unavailable` or `draining` must send the same guarded request once to the
-  second server. Check the returned status, body and index for every case.
+| Scope | Build 119 | Build 120 |
+|---|---:|---:|
+| `HttpApiServer` | 648/754 (85.94%) | 651/754 (86.34%) |
+| `HttpCatalogClient` | 257/322 (79.81%) | 260/322 (80.75%) |
+| All Java classes | 7,568/9,088 (83.27%) | 7,577/9,088 (83.37%) |
+
+- [x] All three repetitions in `QraftServerWriteForwardingTest` forwarded the stale removal to the elected
+  leader and returned a non-retryable 409 `service_conflict`. The first reads on the follower and leader
+  had reached the refusal index and showed the replacement unchanged.
+- [x] All eight cases in `HttpCatalogClientForwardTest` verified the requests in order and the returned status,
+  body and index. A conflict, an unknown outcome, an unclassified or malformed 503 and a 500 each produced
+  one request. A 429 or a 503 reporting `leader_unavailable` or `draining` sent the same guarded request
+  once to the second server.
+
+## 6. Removing a scope or session after validation
+
+`HttpApiServerWriteOrderingTest` uses two voters and manual Raft timers. The follower accepts the removal
+and then the HTTP write. The test holds both acknowledgements until it has seen the second entry replicated
+and verified that neither entry has been applied on the leader. This distinguishes a refusal at application
+time from an identical response during initial validation.
+
+Run each case three times on Jenkins. Check the commit and applied indexes, the HTTP response, a subsequent
+read and the exact domain events. Only the removal may produce events.
+
+- [ ] Delete the tenant before a key write. Expect 404 `tenant_not_found` and no stored key.
+- [ ] Delete the namespace before a registration. Expect 404 `namespace_not_found` and an empty service list.
+- [ ] Destroy the session before a lock acquisition. Expect 400 `invalid_session` and the original key, value,
+  flags and indexes unchanged.
 
 ## Remaining coverage work
 
-6. [ ] Remove a scope or session between validation and application. Check the refusal, stored state and events.
 7. [ ] Reject inconsistent conditional commands during replay. Keep legacy commands and guarded creation at index
    zero working.
 
