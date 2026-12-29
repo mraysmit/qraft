@@ -16,23 +16,36 @@
 
 package dev.mars.qraft.state;
 
-import dev.mars.qraft.state.catalog.ServiceHealth;
+import dev.mars.qraft.raft.grpc.CatalogCommandProto;
+import dev.mars.qraft.raft.grpc.RaftCommandMessage;
+import dev.mars.qraft.raft.grpc.ServiceInstanceProto;
 import dev.mars.qraft.state.catalog.HealthObservation;
 import dev.mars.qraft.state.catalog.ServiceCheckId;
+import dev.mars.qraft.state.catalog.ServiceHealth;
 import dev.mars.qraft.state.catalog.ServiceInstance;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static dev.mars.qraft.raft.grpc.CatalogCommandType.CATALOG_CMD_DEREGISTER;
+import static dev.mars.qraft.raft.grpc.CatalogCommandType.CATALOG_CMD_DEREGISTER_CAS;
+import static dev.mars.qraft.raft.grpc.CatalogCommandType.CATALOG_CMD_REGISTER;
+import static dev.mars.qraft.raft.grpc.CatalogCommandType.CATALOG_CMD_REGISTER_CAS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * Tests catalog command encoding round trips, legacy JSON entry decoding, and rejection of corrupt
- * or incomplete payloads.
+ * Tests catalog command encoding round trips, legacy entry decoding, and rejection of corrupt payloads
+ * and inconsistent write conditions before replay can change the catalog.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-09-12
@@ -47,13 +60,88 @@ class CatalogCommandCodecTest {
 
     private final ProtobufRaftCommandCodec codec = new ProtobufRaftCommandCodec();
 
+    // Build old log entries independently of the current encoder. Neither type carried a condition.
+    private static CatalogCommandProto.Builder registration() {
+        return CatalogCommandProto.newBuilder().setType(CATALOG_CMD_REGISTER).setServiceId("search-1")
+                .setInstance(ServiceInstanceProto.newBuilder().setServiceId("search-1").setServiceName("search")
+                        .setNodeId("node-1").setAddress("10.0.0.4").setPort(9090).setHealth("PASSING"));
+    }
+
+    private static CatalogCommandProto.Builder deregistration() {
+        return CatalogCommandProto.newBuilder().setType(CATALOG_CMD_DEREGISTER)
+                .setServiceId("search-1").setNodeId("node-1");
+    }
+
+    private static CatalogCommandProto.Builder guardedRegistration() {
+        return registration().setType(CATALOG_CMD_REGISTER_CAS).setExpectedModifyIndex(17);
+    }
+
+    private static CatalogCommandProto.Builder guardedRemoval() {
+        return deregistration().setType(CATALOG_CMD_DEREGISTER_CAS).setExpectedModifyIndex(17);
+    }
+
+    private static byte[] entry(CatalogCommandProto.Builder command) {
+        return RaftCommandMessage.newBuilder().setCatalogCommand(command).build().toByteArray();
+    }
+
+    @Test
+    void replayDistinguishesAnAbsentConditionFromCreateOnlyZero() {
+        ServiceInstance instance = new ServiceInstance("search-1", "search", "node-1", "10.0.0.4",
+                9090, List.of(), Map.of(), ServiceHealth.PASSING);
+        assertEquals(CatalogCommand.register(instance), codec.deserialize(entry(registration())));
+        assertEquals(CatalogCommand.deregister(instance.identity()), codec.deserialize(entry(deregistration())));
+        assertEquals(CatalogCommand.deregister("search-1"), codec.deserialize(entry(deregistration().clearNodeId())));
+        assertEquals(CatalogCommand.register(instance, null, null, 0L),
+                codec.deserialize(entry(guardedRegistration().setExpectedModifyIndex(0))));
+        assertEquals(CatalogCommand.deregister(instance.identity(), null, 17L),
+                codec.deserialize(entry(guardedRemoval())));
+    }
+
+    private static Stream<Arguments> invalidWriteConditions() {
+        String inconsistent = "Invalid catalog write condition";
+        String invalidRemoval = "A guarded deregistration needs a node and a positive index";
+        return Stream.of(
+                Arguments.of("guarded registration without index",
+                        entry(guardedRegistration().clearExpectedModifyIndex()), inconsistent),
+                Arguments.of("guarded removal without index",
+                        entry(guardedRemoval().clearExpectedModifyIndex()), inconsistent),
+                Arguments.of("legacy registration with zero index",
+                        entry(registration().setExpectedModifyIndex(0)), inconsistent),
+                Arguments.of("legacy removal with index", entry(deregistration().setExpectedModifyIndex(17)),
+                        inconsistent),
+                Arguments.of("guarded removal without node", entry(guardedRemoval().clearNodeId()), inconsistent),
+                Arguments.of("guarded removal with blank node", entry(guardedRemoval().setNodeId(" ")), inconsistent),
+                Arguments.of("negative registration index", entry(guardedRegistration().setExpectedModifyIndex(-1)),
+                        "expectedModifyIndex must be non-negative"),
+                Arguments.of("zero removal index", entry(guardedRemoval().setExpectedModifyIndex(0)), invalidRemoval),
+                Arguments.of("negative removal index", entry(guardedRemoval().setExpectedModifyIndex(-1)),
+                        invalidRemoval));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("invalidWriteConditions")
+    void rejectsAnInconsistentWriteBeforeReplay(String scenario, byte[] bytes, String reason) {
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () -> codec.deserialize(bytes));
+        assertEquals(reason, failure.getMessage(), scenario);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = " ")
+    void aGuardedRemovalAlsoRequiresANodeWhenConstructedDirectly(String nodeId) {
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> new CatalogCommand.Deregister("search-1", nodeId, "default", "default", null, 17L));
+        assertEquals("A guarded deregistration needs a node and a positive index", failure.getMessage());
+    }
+
     @Test
     void roundTripsRegistrationAndDeregistration() {
         ServiceInstance instance = new ServiceInstance("search-1", "search", "node-1", "10.0.0.4",
                 9090, List.of("primary"), Map.of("zone", "a"), ServiceHealth.WARNING,
                 "tenant-a", "production", "dc-1", "eu-west", false);
 
-        assertEquals(CatalogCommand.register(instance), codec.deserialize(codec.serialize(CatalogCommand.register(instance))));
+        assertEquals(CatalogCommand.register(instance),
+                codec.deserialize(codec.serialize(CatalogCommand.register(instance))));
         var identity = instance.identity();
         assertEquals(CatalogCommand.deregister(identity),
                 codec.deserialize(codec.serialize(CatalogCommand.deregister(identity))));
@@ -111,7 +199,7 @@ class CatalogCommandCodecTest {
         assertEquals(observe, codec.deserialize(codec.serialize(observe)));
 
         // An entry written before the field existed carries no deregistration delay.
-        var olderEntry = dev.mars.qraft.raft.grpc.RaftCommandMessage.parseFrom(codec.serialize(observe))
+        var olderEntry = RaftCommandMessage.parseFrom(codec.serialize(observe))
                 .toBuilder();
         olderEntry.getCatalogCommandBuilder().getHealthObservationBuilder().clearDeregisterAfterMs();
         var decoded = (CatalogCommand.ObserveHealth) codec.deserialize(olderEntry.build().toByteArray());
@@ -155,11 +243,7 @@ class CatalogCommandCodecTest {
         assertEquals("Failed to deserialize Protobuf command", corrupt.getMessage());
         assertInstanceOf(com.google.protobuf.InvalidProtocolBufferException.class, corrupt.getCause());
 
-        var incomplete = dev.mars.qraft.raft.grpc.RaftCommandMessage.newBuilder()
-                .setCatalogCommand(dev.mars.qraft.raft.grpc.CatalogCommandProto.newBuilder()
-                        .setType(dev.mars.qraft.raft.grpc.CatalogCommandType.CATALOG_CMD_REGISTER))
-                .build()
-                .toByteArray();
+        var incomplete = entry(CatalogCommandProto.newBuilder().setType(CATALOG_CMD_REGISTER));
         assertThrows(IllegalArgumentException.class, () -> codec.deserialize(incomplete));
     }
 }

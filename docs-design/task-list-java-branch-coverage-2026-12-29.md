@@ -125,18 +125,36 @@ and then the HTTP write. The test holds both acknowledgements until it has seen 
 and verified that neither entry has been applied on the leader. This distinguishes a refusal at application
 time from an identical response during initial validation.
 
-Run each case three times on Jenkins. Check the commit and applied indexes, the HTTP response, a subsequent
-read and the exact domain events. Only the removal may produce events.
+[Build 121](http://192.168.137.32:8080/job/Qraft/121/) on `b43c220` passed 2,228 Java tests, 484 frontend tests,
+38 end-to-end tests and 102 Docker tests. All coverage gates passed. The audit covered 973 retained files,
+including 26 helper logs and 220 Docker logs, with no unexplained errors or stack traces.
 
-- [ ] Delete the tenant before a key write. Expect 404 `tenant_not_found` and no stored key.
-- [ ] Delete the namespace before a registration. Expect 404 `namespace_not_found` and an empty service list.
-- [ ] Destroy the session before a lock acquisition. Expect 400 `invalid_session` and the original key, value,
-  flags and indexes unchanged.
+| Scope | Build 120 | Build 121 |
+|---|---:|---:|
+| `HttpApiServer` | 651/754 (86.34%) | 658/754 (87.27%) |
+| `KvApiRoutes` | 122/143 (85.31%) | 126/143 (88.11%) |
+| All Java classes | 7,577/9,088 (83.37%) | 7,588/9,088 (83.49%) |
 
-## Remaining coverage work
+Each case passed three times. Both the commit and applied indexes advanced through the refused write.
+Only the removal produced domain events, all at the removal's index.
 
-7. [ ] Reject inconsistent conditional commands during replay. Keep legacy commands and guarded creation at index
-   zero working.
+- [x] Deleting the tenant before a key write returned 404 `tenant_not_found`. The key remained absent.
+- [x] Deleting the namespace before a registration returned 404 `namespace_not_found`. The service list stayed empty.
+- [x] Destroying the session before a lock acquisition returned 400 `invalid_session`. The original key, value,
+  flags and indexes remained unchanged.
+
+## 7. Conditional catalog commands during replay
+
+`CatalogCommandCodecTest` builds protobuf entries independently of the current encoder. The cases below
+await Jenkins verification.
+
+- [ ] Decode unconditional registrations and removals with no index, including the older removal by service ID
+  alone. Preserve zero as a create-only registration and a positive index as a guarded removal.
+- [ ] Reject nine malformed entries before application. Each changes one field of a valid entry and checks the
+  reason for rejection. These cover missing or unexpected indexes, missing or blank node names, a negative
+  registration index and non-positive removal indexes.
+- [ ] Construct guarded removals directly with null, empty and whitespace-only node names. All three must fail
+  even when the index is positive.
 
 For each defect, inspect the failing assertion on Jenkins before changing production code. Verify the fix with
 the repeated regression cases and audit the retained logs for all suites.
