@@ -18,6 +18,8 @@ package dev.mars.qraft.client.api;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.mars.qraft.testing.fault.IntentionalErrorFixture;
+import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.RepeatedTest;
 
@@ -32,6 +34,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -76,6 +79,10 @@ class LeaderElectionStaleReadTest {
     }
 
     private void start() throws InterruptedException {
+        start("s1");
+    }
+
+    private void start(String expectedSession) throws InterruptedException {
         // The read stays open until close returns, so the cleanup PUTs need their own threads.
         stub.setExecutor(handlers);
         stub.start();
@@ -94,7 +101,7 @@ class LeaderElectionStaleReadTest {
                 }).start();
         assertTrue(reading.await(15, TimeUnit.SECONDS), "the campaign did not reach the expected read");
         assertTrue(election.isLeader());
-        assertEquals("s1", election.session().orElseThrow());
+        assertEquals(expectedSession, election.session().orElseThrow());
     }
 
     private void holdRead(HttpExchange exchange) {
@@ -112,6 +119,53 @@ class LeaderElectionStaleReadTest {
         exchange.sendResponseHeaders(status, bytes.length);
         exchange.getResponseBody().write(bytes);
         exchange.close();
+    }
+
+    @RepeatedTest(3)
+    void aRefusedAcquisitionReplacesTheInvalidSessionWithoutReportingLoss() throws Exception {
+        holdSecondCampaign(false);
+        assertEquals(List.of("PUT /v1/session/create", "PUT /v1/kv/leader?acquire=s1",
+                "PUT /v1/session/create", "PUT /v1/kv/leader?acquire=s2", "elected",
+                "GET /v1/kv/leader?consistent"), heard);
+    }
+
+    @RepeatedTest(3)
+    void aFailedOwnershipCheckReportsLossAndEndsTheOldSessionBeforeCampaigningAgain() throws Exception {
+        IntentionalErrorsHelper.expect(IntentionalErrorFixture.ELECTION_OWNERSHIP_READ_REFUSED, 1);
+        holdSecondCampaign(true);
+        assertEquals(List.of("PUT /v1/session/create", "PUT /v1/kv/leader?acquire=s1", "elected",
+                "GET /v1/kv/leader?consistent", "lost", "PUT /v1/session/destroy/s1",
+                "PUT /v1/session/create", "PUT /v1/kv/leader?acquire=s2", "elected",
+                "GET /v1/kv/leader?consistent"), heard);
+    }
+
+    /** Record HTTP requests and listener calls together, stopping at the new leader's first ownership check. */
+    private void holdSecondCampaign(boolean firstAcquired) throws Exception {
+        AtomicInteger created = new AtomicInteger();
+        stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        stub.createContext("/v1/", exchange -> {
+            String request = exchange.getRequestMethod() + " " + exchange.getRequestURI();
+            heard.add(request);
+            exchange.getRequestBody().readAllBytes();
+            switch (request) {
+                case "PUT /v1/session/create" ->
+                        answer(exchange, 200, "{\"ID\":\"s" + created.incrementAndGet() + "\"}", 5);
+                case "PUT /v1/kv/leader?acquire=s1" -> {
+                    if (firstAcquired) answer(exchange, 200, "true", 6);
+                    else answer(exchange, 400, "{\"code\":\"invalid_session\",\"message\":\"Session ended\"}", 6);
+                }
+                case "GET /v1/kv/leader?consistent" -> {
+                    if (created.get() == 1) {
+                        answer(exchange, 503, "{\"code\":\"leader_unavailable\","
+                                + "\"message\":\"Ownership check unavailable\",\"retryable\":true}", 6);
+                    } else {
+                        holdRead(exchange);
+                    }
+                }
+                default -> answer(exchange, 200, "true", 7);
+            }
+        });
+        start("s2");
     }
 
     @RepeatedTest(3)

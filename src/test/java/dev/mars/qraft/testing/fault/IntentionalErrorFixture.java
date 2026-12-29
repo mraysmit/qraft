@@ -50,6 +50,9 @@ public enum IntentionalErrorFixture {
     /** Used only by the tests of this package, which test the labelling and checks themselves. */
     SELF_TEST_INJECTED_FAILURE,
 
+    /** The first ACL expiry proposal throws before the proposer can return a future. */
+    ACL_EXPIRY_SUBMISSION_FAILURE,
+
     /** A test transport's message handler fails while a delayed request is being delivered. */
     TRANSPORT_HANDLER_FAILURE,
 
@@ -102,6 +105,20 @@ public enum IntentionalErrorFixture {
     CLIENT_TLS_REFUSED("dev.mars.qraft.client.catalog.HttpCatalogClient", Level.WARN,
             "TLS with server https://localhost:\\d+ failed, so the client cannot use that server until it is fixed: "
                     + ".+\\. Check client\\.tls and the server's certificate"),
+
+    /** The election's HTTP peer refuses the first consistent ownership check after acquisition. */
+    ELECTION_OWNERSHIP_READ_REFUSED("dev.mars.qraft.client.api.LeaderElection", Level.WARN,
+            "The leader election on leader failed a call and will try again: Ownership check unavailable"),
+
+    /** Expiry logs just the submission failure's message, without its throwable. */
+    ACL_EXPIRY_SUBMISSION_WARNING("dev.mars.qraft.server.acl.AclTokenExpiry", Level.WARN,
+            "Expired ACL tokens could not be deleted, and are tried again at the next interval: "
+                    + "First ACL expiry submission unavailable"),
+
+    /** The pending batch is refused after the old leadership ends. */
+    ACL_EXPIRY_BATCH_REFUSED("dev.mars.qraft.server.acl.AclTokenExpiry", Level.WARN,
+            "Expired ACL tokens could not be deleted, and are tried again at the next interval: "
+                    + "Refused\\[code=not_leader, message=Old ACL expiry batch refused\\]"),
 
     /** A test takes the name of the client's temporary file, so a local API registration cannot be kept. */
     CLIENT_REGISTRATION_NOT_KEPT("dev.mars.qraft.client.service.LocalRegistrationRoutes", Level.ERROR,

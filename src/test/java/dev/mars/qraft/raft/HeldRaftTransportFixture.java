@@ -24,7 +24,9 @@ import dev.mars.qraft.raft.grpc.VoteRequest;
 import dev.mars.qraft.raft.grpc.VoteResponse;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
@@ -48,6 +50,7 @@ final class HeldRaftTransportFixture implements RaftTransport {
 
     final List<Held<VoteRequest, VoteResponse>> votes = new CopyOnWriteArrayList<>();
     final List<Held<AppendEntriesRequest, AppendEntriesResponse>> appends = new CopyOnWriteArrayList<>();
+    private final Map<String, AppendEntriesResponse> nextReplies = new ConcurrentHashMap<>();
     final List<Held<InstallSnapshotRequest, InstallSnapshotResponse>> snapshots = new CopyOnWriteArrayList<>();
     /** The peers the node told the transport it had heard from, in order. */
     final List<String> heardFrom = new CopyOnWriteArrayList<>();
@@ -55,6 +58,11 @@ final class HeldRaftTransportFixture implements RaftTransport {
     /** The first vote request sent to {@code target}. */
     CompletableFuture<VoteResponse> vote(String target) {
         return votes.stream().filter(held -> held.target().equals(target)).findFirst().orElseThrow().response();
+    }
+
+    /** Answer the next append during its send, so the caller queues the reply before its next transition. */
+    void answerNextAppend(String target, AppendEntriesResponse answer) {
+        nextReplies.put(target, answer);
     }
 
     /** The latest append to {@code target} carrying the entry at {@code index}, or null if none was sent. */
@@ -94,6 +102,8 @@ final class HeldRaftTransportFixture implements RaftTransport {
     public CompletableFuture<AppendEntriesResponse> sendAppendEntries(String targetId, AppendEntriesRequest request) {
         CompletableFuture<AppendEntriesResponse> response = new CompletableFuture<>();
         appends.add(new Held<>(targetId, request, response));
+        AppendEntriesResponse immediate = nextReplies.remove(targetId);
+        if (immediate != null) response.complete(immediate);
         return response;
     }
 

@@ -29,6 +29,7 @@ import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -41,6 +42,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -132,6 +134,46 @@ class RaftNodeHeartbeatLeaderTest {
         assertEquals(node.getCommitIndex(), readIndex, "the barrier is confirmed by the heartbeats it sent");
     }
 
+    @RepeatedTest(3)
+    void lateHeartbeatRepliesConfirmOnlyTheReadThatSentThem() throws Exception {
+        transport.appendsWait = true;
+        confirmOverlappingReads();
+    }
+
+    @RepeatedTest(3)
+    void lateAppendRepliesConfirmOnlyTheReadThatSentThem() throws Exception {
+        transport.answerHeartbeats(Answer.UNSUPPORTED);
+        confirmOverlappingReads();
+    }
+
+    private void confirmOverlappingReads() throws Exception {
+        long term = node.getCurrentTerm();
+        long index = node.getCommitIndex();
+        assertEquals(index, node.getLastApplied());
+        assertEquals(ManualRaftClusterFixture.configurationOf(MEMBERS), node.getConfiguration().orElseThrow());
+        transport.heartbeats.clear();
+        CompletableFuture<Void> earlier = transport.holdReplies();
+        CompletableFuture<Long> first = node.readBarrier();
+        settle();
+        assertEquals(2, transport.heartbeats.size());
+        CompletableFuture<Void> later = transport.holdReplies();
+        CompletableFuture<Long> second = node.readBarrier();
+        settle();
+        assertEquals(4, transport.heartbeats.size());
+        assertFalse(first.isDone());
+        assertFalse(second.isDone());
+
+        // Both voters answer the first round after the second read has started, in the same term at the same index.
+        earlier.complete(null);
+        assertEquals(index, first.get(10, TimeUnit.SECONDS));
+        settle();
+        assertFalse(second.isDone(), "a quorum from an earlier round cannot authorize the later read");
+        later.complete(null);
+        assertEquals(index, second.get(10, TimeUnit.SECONDS));
+        assertTrue(node.isLeader());
+        assertEquals(term, node.getCurrentTerm());
+    }
+
     @Test
     void refusedHeartbeatsCountNothing() throws Exception {
         transport.appendsWait = true;
@@ -203,6 +245,12 @@ class RaftNodeHeartbeatLeaderTest {
         final List<Sent> heartbeats = new CopyOnWriteArrayList<>();
         volatile boolean appendsWait;
         private final Map<String, Answer> answers = new ConcurrentHashMap<>();
+        private volatile CompletableFuture<Void> replies = CompletableFuture.completedFuture(null);
+
+        CompletableFuture<Void> holdReplies() {
+            replies = new CompletableFuture<>();
+            return replies;
+        }
 
         void answerHeartbeats(Answer answer) {
             answers.put("peer-2", answer);
@@ -225,7 +273,7 @@ class RaftNodeHeartbeatLeaderTest {
             long matchIndex = request.getEntriesCount() == 0
                     ? request.getPrevLogIndex()
                     : request.getEntries(request.getEntriesCount() - 1).getIndex();
-            return CompletableFuture.completedFuture(AppendEntriesResponse.newBuilder().setTerm(request.getTerm())
+            return replies.thenApply(ignored -> AppendEntriesResponse.newBuilder().setTerm(request.getTerm())
                     .setSuccess(true).setMatchIndex(matchIndex)
                     .setFollowerServerId(ManualRaftClusterFixture.serverIdOf(targetId)).build());
         }
@@ -236,7 +284,7 @@ class RaftNodeHeartbeatLeaderTest {
             HeartbeatResponse.Builder answer = HeartbeatResponse.newBuilder().setTerm(request.getTerm())
                     .setAccepted(true).setFollowerServerId(ManualRaftClusterFixture.serverIdOf(targetId));
             return switch (answers.getOrDefault(targetId, Answer.ACCEPT)) {
-                case ACCEPT -> CompletableFuture.completedFuture(answer.build());
+                case ACCEPT -> replies.thenApply(ignored -> answer.build());
                 case REFUSE -> CompletableFuture.completedFuture(answer.setAccepted(false).build());
                 case FROM_ANOTHER_SERVER -> CompletableFuture.completedFuture(
                         answer.setFollowerServerId("a-server-that-replaced-" + targetId).build());

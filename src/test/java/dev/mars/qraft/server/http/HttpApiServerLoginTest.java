@@ -115,18 +115,86 @@ class HttpApiServerLoginTest {
         if (code != null) assertEquals(code, JSON.readTree(response.body()).path("code").asText(), response.body());
     }
 
+    private static JsonNode ok(HttpResponse<String> response) throws Exception {
+        assertEquals(200, response.statusCode(), response.body());
+        return JSON.readTree(response.body());
+    }
+
+    private KeyPair workloads(String admin) throws Exception {
+        KeyPair keys = JwtValidatorFixture.ecKeys();
+        ok(send("PUT", "/v1/acl/auth-method", JSON.writeValueAsString(Map.of("name", "workloads",
+                "type", "jwt", "maxTokenTtl", "10m", "config", Map.of("jwtValidationPubKeys",
+                        List.of(JwtValidatorFixture.pem(keys)), "boundIssuer", "https://issuer.example",
+                        "boundAudiences", List.of("qraft"), "claimMappings", Map.of("sub", "name"),
+                        "listClaimMappings", Map.of("groups", "groups")))), "X-Qraft-Token", admin));
+        return keys;
+    }
+
+    @Test
+    void matchingRulesGrantOneRoleAndDeletingTheLastRuleStopsNewLogins() throws Exception {
+        start();
+        String admin = token("{\"acl\":\"write\",\"key_prefix\":{\"\":{\"policy\":\"write\"}}}");
+        assertTrue(ok(send("PUT", "/v1/kv/config", "original", "X-Qraft-Token", admin)).asBoolean());
+        submit(AclCommand.createPolicy(new AclPolicy(UUID.randomUUID().toString(), "kv-reader", "",
+                AclRulesJson.parse("{\"key_prefix\":{\"\":{\"policy\":\"read\"}}}"))));
+        JsonNode role = ok(send("PUT", "/v1/acl/role",
+                "{\"name\":\"readers\",\"policies\":[{\"name\":\"kv-reader\"}]}", "X-Qraft-Token", admin));
+        KeyPair keys = workloads(admin);
+        String first = readerRule(admin, "value.name == \"web\"");
+        String second = readerRule(admin, "\"dev\" in list.groups");
+        String bearer = JwtValidatorFixture.jwt(keys, Map.of("iss", "https://issuer.example", "aud", "qraft",
+                "sub", "web", "groups", List.of("dev"), "exp", Instant.now().plusSeconds(300).getEpochSecond()));
+        String login = JSON.writeValueAsString(Map.of("authMethod", "workloads", "bearerToken", bearer));
+        String issued = loginAsReader(login, role.required("id").asText());
+        refused(send("PUT", "/v1/kv/config", "changed", "X-Qraft-Token", issued), 403, "permission_denied");
+
+        String rules = "/v1/acl/binding-rules?authmethod=workloads";
+        assertTrue(ok(send("DELETE", "/v1/acl/binding-rule/" + first, null, "X-Qraft-Token", admin)).asBoolean());
+        refused(send("GET", "/v1/acl/binding-rule/" + first, null, "X-Qraft-Token", admin),
+                404, "binding_rule_not_found");
+        JsonNode remaining = ok(send("GET", rules, null, "X-Qraft-Token", admin));
+        assertEquals(1, remaining.size());
+        assertEquals(second, remaining.required(0).required("id").asText());
+        loginAsReader(login, role.required("id").asText());
+
+        assertTrue(ok(send("DELETE", "/v1/acl/binding-rule/" + second, null, "X-Qraft-Token", admin)).asBoolean());
+        assertEquals(JSON.createArrayNode(), ok(send("GET", rules, null, "X-Qraft-Token", admin)));
+        assertEquals("workloads", ok(send("GET", "/v1/acl/auth-method/workloads", null, "X-Qraft-Token", admin))
+                .required("name").asText());
+        refused(send("POST", "/v1/acl/login", login), 403, "permission_denied");
+        assertReaderAccess(issued);
+    }
+
+    private String readerRule(String admin, String selector) throws Exception {
+        String body = JSON.writeValueAsString(Map.of("authMethod", "workloads", "selector", selector,
+                "bindType", "role", "bindName", "readers"));
+        return ok(send("PUT", "/v1/acl/binding-rule", body, "X-Qraft-Token", admin)).required("id").asText();
+    }
+
+    private String loginAsReader(String login, String roleId) throws Exception {
+        JsonNode token = ok(send("POST", "/v1/acl/login", login));
+        assertEquals(0, token.required("policies").size());
+        JsonNode roles = token.required("roles");
+        assertEquals(1, roles.size());
+        assertEquals(roleId, roles.required(0).required("id").asText());
+        String secret = token.required("secretId").asText();
+        assertReaderAccess(secret);
+        return secret;
+    }
+
+    private void assertReaderAccess(String secret) throws Exception {
+        HttpResponse<String> read = send("GET", "/v1/kv/config?raw", null, "X-Qraft-Token", secret);
+        assertEquals(200, read.statusCode(), read.body());
+        assertEquals("original", read.body());
+    }
+
     @Test
     void aValidJwtIsExchangedForABoundTokenThatWorksAndLogoutDeletesIt() throws Exception {
         start();
         String admin = token("{\"acl\":\"write\"}");
         submit(AclCommand.createPolicy(new AclPolicy(UUID.randomUUID().toString(), "kv-reader", "",
                 AclRulesJson.parse("{\"key_prefix\":{\"\":{\"policy\":\"read\"}}}"))));
-        KeyPair keys = JwtValidatorFixture.ecKeys();
-        assertEquals(200, send("PUT", "/v1/acl/auth-method", JSON.writeValueAsString(Map.of("name", "workloads",
-                "type", "jwt", "maxTokenTtl", "10m", "config", Map.of("jwtValidationPubKeys",
-                        List.of(JwtValidatorFixture.pem(keys)), "boundIssuer", "https://issuer.example",
-                        "boundAudiences", List.of("qraft"), "claimMappings", Map.of("sub", "name"),
-                        "listClaimMappings", Map.of("groups", "groups")))), "X-Qraft-Token", admin).statusCode());
+        KeyPair keys = workloads(admin);
         assertEquals(200, send("PUT", "/v1/acl/binding-rule", "{\"authMethod\":\"workloads\",\"selector\":"
                 + "\"value.name == \\\"web\\\"\",\"bindType\":\"service\",\"bindName\":\"${value.name}\"}",
                 "X-Qraft-Token", admin).statusCode());

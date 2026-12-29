@@ -23,6 +23,7 @@ import dev.mars.qraft.raft.RaftCommand;
 import dev.mars.qraft.raft.RaftCommandResult;
 import dev.mars.qraft.raft.grpc.SessionCommandProto;
 import dev.mars.qraft.raft.grpc.SessionDestroyProto;
+import dev.mars.qraft.raft.grpc.SessionProto;
 import dev.mars.qraft.state.NodeCommand;
 import dev.mars.qraft.state.ProtobufRaftCommandCodec;
 import dev.mars.qraft.state.QraftStateStore;
@@ -203,6 +204,23 @@ class QraftStateStoreSessionTest {
         QraftStateStore fromOlder = new QraftStateStore();
         fromOlder.restoreSnapshot(new ObjectMapper().writeValueAsBytes(older));
         assertEquals(List.of(), fromOlder.getSessions().list());
+    }
+
+    @Test
+    void aLockDelayKeepsTheFractionOfAMillisecondThroughRaft() {
+        ProtobufRaftCommandCodec codec = new ProtobufRaftCommandCodec();
+        SessionCommand create = SessionCommand.create(session("s1", "host-a", SessionBehavior.RELEASE,
+                Duration.ofNanos(1_001_000)));
+        assertEquals(create, codec.deserialize(codec.serialize(create)));
+    }
+
+    @Test
+    void aSessionWrittenWithOnlyMillisecondsKeepsItsLockDelay() {
+        SessionCommandProto older = SessionCommandProto.newBuilder().setCreate(SessionProto.newBuilder()
+                .setId("s1").setNode("host-a").setName("lock-s1").setBehavior("release")
+                .setTtlMs(30_000).setLockDelayMs(15_000).setCreateTimeMs(T0.toEpochMilli())).build();
+        assertEquals(SessionCommand.create(session("s1", "host-a", SessionBehavior.RELEASE, Duration.ofSeconds(15))),
+                SessionCodec.fromProto(older));
     }
 
     @Test

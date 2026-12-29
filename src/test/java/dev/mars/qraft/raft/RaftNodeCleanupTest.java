@@ -28,6 +28,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 
 import java.util.Set;
@@ -186,6 +187,34 @@ class RaftNodeCleanupTest {
         assertEquals(leader.getLastLogIndex(), leader.getCommitIndex());
     }
 
+    @RepeatedTest(3)
+    void aVoterAnsweringAtSelectionIsRecheckedBeforeTheFirstRemoval() throws Exception {
+        Set<String> healthy = Set.of("b", "c");
+        RaftConfiguration initial = configurationOf(Set.of("a", "b", "c", "d"));
+        start(initial, policy(true, 1000, 200, 3), healthy);
+        rounds(4, healthy);
+        long term = leader.getCurrentTerm();
+        long committed = leader.getCommitIndex();
+        assertEquals(committed, leader.getLastLogIndex());
+
+        // Round five sends before selecting d. The reply is queued on the same state loop, so d is still
+        // eligible at selection but its contact is recorded before the queued removal can be prepared.
+        transport.answerNextAppend("d", AppendEntriesResponse.newBuilder().setTerm(term).setSuccess(true)
+                .setFollowerServerId(serverIdOf("d")).setMatchIndex(committed).build());
+        round(healthy);
+        assertEquals(initial, leader.getConfiguration().orElseThrow());
+        assertEquals(committed, leader.getLastLogIndex(), "no removal was even appended");
+        rounds(4, healthy);
+        assertEquals(initial, leader.getConfiguration().orElseThrow(), "the reply restarted the five-round grace");
+
+        round(healthy);
+        assertEquals(term, leader.getCurrentTerm());
+        assertTrue(leader.isLeader());
+        assertEquals(configurationOf(Set.of("a", "b", "c")), leader.getConfiguration().orElseThrow());
+        assertEquals(committed + 1, leader.getCommitIndex());
+        assertEquals(leader.getCommitIndex(), leader.getLastLogIndex());
+    }
+
     @Test
     void aRecoveredCandidateIsSkippedBeforeTheNextRemoval() throws Exception {
         Set<String> healthy = Set.of("b", "c");
@@ -321,7 +350,7 @@ class RaftNodeCleanupTest {
         assertTrue(member("c"), "a periodic pass still respects a minimum above the current voter count");
     }
 
-    @Test
+    @RepeatedTest(3)
     void anUnrelatedConfigurationChangeAbandonsTheRemainderOfThePass() throws Exception {
         Set<String> healthy = Set.of("b", "c");
         start(configurationOf(Set.of("a", "b", "c", "d", "e")), policy(true, 1000, 2000, 3), healthy);
@@ -355,6 +384,9 @@ class RaftNodeCleanupTest {
         barrier();
         answer(healthy);
         await(changed);
+        assertEquals(unrelated, leader.getConfiguration().orElseThrow());
+        assertEquals(removalIndex + 1, leader.getCommitIndex());
+        assertEquals(leader.getCommitIndex(), leader.getLastLogIndex(), "the old pass made no further proposal");
         assertTrue(member(stillFailed), "the old pass must not continue after the unrelated configuration");
         rounds(9, healthy);
         assertTrue(member(stillFailed));

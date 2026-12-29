@@ -41,6 +41,8 @@ import dev.mars.qraft.state.kv.KvScope;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -183,6 +185,35 @@ class HttpApiServerSessionTest {
 
         assertEquals("true", text(send("PUT", "/v1/session/destroy/" + id, null)));
         assertEquals(List.of(plain), ids(ok(send("GET", "/v1/session/list", null))));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0,          0s,          0",
+            "1,          1s,          1000000000",
+            "999,        999s,        60000000000",
+            "1000,       PT0.000001S, 1000",
+            "1000000000, 1s,          1000000000"
+    })
+    void numericLockDelaySwitchesFromSecondsToNanosecondsAtOneThousand(long number, String duration, long nanos)
+            throws Exception {
+        start(false, Set.of("session-node"));
+        for (Object delay : List.of(number, duration)) {
+            String id = create(JSON.writeValueAsString(Map.of("Node", "host-a", "LockDelay", delay)));
+            JsonNode session = ok(send("GET", "/v1/session/info/" + id, null)).required(0);
+            assertEquals(id, session.required("ID").asText());
+            JsonNode stored = session.required("LockDelay");
+            assertTrue(stored.isIntegralNumber(), stored.toString());
+            assertEquals(nanos, stored.longValue(), "LockDelay " + delay);
+        }
+    }
+
+    @Test
+    void aNegativeNumericLockDelayCreatesNoSession() throws Exception {
+        start(false, Set.of("session-node"));
+        assertRefused(send("PUT", "/v1/session/create", "{\"Node\":\"host-a\",\"LockDelay\":-1}"),
+                400, "invalid_session");
+        assertEquals(JSON.createArrayNode(), ok(send("GET", "/v1/session/list", null)));
     }
 
     @Test
