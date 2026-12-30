@@ -126,14 +126,20 @@ public final class ClientTokens {
      * Replaces the token of {@code kind}, kept across a restart only with persistence enabled.
      *
      * @throws IllegalArgumentException if {@code secret} is blank or holds a character a header cannot carry
-     * @throws IOException if persistence is enabled and the token cannot be kept; nothing has changed
+     * @throws IOException if persistence fails, including uncertain durability after publication
      */
     public synchronized void set(TokenKind kind, String secret) throws IOException {
         String token = requireSendable(secret, "the " + kind.apiName() + " token");
         if (persistedFile != null) {
             Map<TokenKind, String> next = new EnumMap<>(setThroughApi);
             next.put(kind, token);
-            writePersisted(persistedFile, next);
+            try {
+                writePersisted(persistedFile, next);
+            } catch (DurableFile.PublishedFileException published) {
+                setThroughApi.put(kind, token);
+                tokens.put(kind, token);
+                throw published;
+            }
             setThroughApi.put(kind, token);
         }
         tokens.put(kind, token);

@@ -128,7 +128,7 @@ public final class RegistrationStore {
         }
     }
 
-    /** Replaces what is kept. When this fails, what was kept is untouched. */
+    /** Replaces what is kept. A directory sync failure is reported after publication. */
     public void write(Kept kept) throws IOException {
         ObjectNode root = JSON.createObjectNode();
         root.put("version", VERSION);

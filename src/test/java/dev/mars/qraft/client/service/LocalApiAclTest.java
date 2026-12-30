@@ -33,6 +33,8 @@ import dev.mars.qraft.client.health.TtlCheck;
 import dev.mars.qraft.common.ServiceDefinition;
 import dev.mars.qraft.common.acl.AclDefaultPolicy;
 import org.junit.jupiter.api.AfterEach;
+import dev.mars.qraft.testing.fault.IntentionalErrorFixture;
+import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -329,8 +331,35 @@ class LocalApiAclTest {
 
     // ---- Helpers ----
 
+    @Test
+    void publishedChangesWithUncertainDurabilityAreNotReportedAsSafeToRetry() throws Exception {
+        try (var fs = java.nio.file.FileSystems.newFileSystem(directory.resolve("published.zip"), Map.of("create", "true"))) {
+            start(DownPolicy.EXTEND_CACHE, Files.createDirectory(fs.getPath("/data")), true);
+            IntentionalErrorsHelper.expect(IntentionalErrorFixture.CLIENT_TOKEN_SYNC_FAILURE, 1);
+            IntentionalErrorsHelper.expect(IntentionalErrorFixture.CLIENT_REGISTRATION_SYNC_FAILURE, 1);
+            var change = send("PUT", "/v1/client/token/default", "{\"token\":\"replacement\"}", "agent");
+            var register = send("PUT", "/v1/client/service/register",
+                    "{\"id\":\"web-1\",\"name\":\"web\",\"port\":80}", "web-writer");
+            assertEquals(Optional.of("replacement"), tokens.defaultToken());
+            assertTrue(definitions.services().stream().anyMatch(service -> service.id().equals("web-1")));
+            org.junit.jupiter.api.Assertions.assertAll(() -> uncertain(change), () -> uncertain(register));
+        }
+    }
+
+    private static void uncertain(HttpResponse<String> response) throws Exception {
+        assertEquals(500, response.statusCode());
+        JsonNode body = JSON.readTree(response.body());
+        assertEquals("durability_uncertain", body.path("code").asText());
+        assertEquals("false", body.path("retryable").asText());
+        assertFalse(response.body().contains("replacement"));
+        assertFalse(response.body().contains("web-writer"));
+    }
+
     private void start(DownPolicy downPolicy) throws Exception {
-        Path data = Files.createDirectories(directory.resolve(downPolicy.setting()));
+        start(downPolicy, Files.createDirectories(directory.resolve(downPolicy.setting())), false);
+    }
+
+    private void start(DownPolicy downPolicy, Path data, boolean persist) throws Exception {
         answers.put("nobody", answer("11111111-1111-4111-8111-111111111111", "{}"));
         answers.put("agent", answer("22222222-2222-4222-8222-222222222222",
                 "{\"client\":{\"client-1\":{\"policy\":\"write\"}},\"node\":{\"client-1\":{\"policy\":\"write\"}}}"));
@@ -341,7 +370,7 @@ class LocalApiAclTest {
         answers.put("reader", answer("55555555-5555-4555-8555-555555555555",
                 "{\"service_prefix\":{\"\":{\"policy\":\"read\"}}}"));
         ClientAclSettings settings = new ClientAclSettings(true, AclDefaultPolicy.DENY, downPolicy,
-                ClientAclSettings.DEFAULT_TTL, ClientAclSettings.DEFAULT_TTL, ClientAclSettings.DEFAULT_TTL, false,
+                ClientAclSettings.DEFAULT_TTL, ClientAclSettings.DEFAULT_TTL, ClientAclSettings.DEFAULT_TTL, persist,
                 Map.of(TokenKind.DEFAULT, Files.writeString(data.resolve("default"), "default-secret"),
                         TokenKind.RECOVERY, Files.writeString(data.resolve("recovery"), "recovery-secret")));
         tokens = ClientTokens.load(settings, data);

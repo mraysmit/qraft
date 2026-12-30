@@ -29,6 +29,14 @@ import dev.mars.qraft.raft.api.ReplicatedStateMachine;
 public interface RaftLogApplicator extends ReplicatedStateMachine<RaftCommand, RaftCommandResult<?>> {
 
     /**
+     * Prepares installation without changing the live replica. Implementations with a structured snapshot
+     * validate it here, before Raft publishes it. The returned operation runs only after persistence succeeds.
+     */
+    default Runnable prepareSnapshot(byte[] snapshot) {
+        return () -> restoreSnapshot(snapshot);
+    }
+
+    /**
      * Reset the state machine to initial state.
      */
     void reset();

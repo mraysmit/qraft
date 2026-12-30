@@ -114,7 +114,7 @@ class DockerStartCommandsTest {
     @Test
     @Order(1)
     void startClusterRunsOneReadyServerWithAReadyClientAndStopRemovesBoth() throws Exception {
-        script("start", "cluster");
+        assertPublishedServers(script("start", "cluster"), 1);
         awaitReady("qraft-server-dev");
         await().atMost(Duration.ofSeconds(120)).pollInterval(Duration.ofSeconds(1)).ignoreExceptions()
                 .until(() -> exitCode("docker", "exec", "qraft-client-dev", "curl", "-fsS",
@@ -131,7 +131,7 @@ class DockerStartCommandsTest {
     @Test
     @Order(2)
     void startMultinodeRunsThreeReadyServersAndStopKeepsTheirData() throws Exception {
-        script("start", "multinode");
+        assertPublishedServers(script("start", "multinode"), 3);
         awaitServersReady(3);
 
         String status = script("start", "status");
@@ -146,7 +146,7 @@ class DockerStartCommandsTest {
     @Test
     @Order(3)
     void startQuickRunsThreeServersOnTheDataOfTheClusterBeforeAndCleanRemovesIt() throws Exception {
-        script("start-quick", "cluster", "3node");
+        assertPublishedServers(script("start-quick", "cluster", "3node"), 3);
         awaitServersReady(3);
 
         String status = script("start-quick", "status");
@@ -164,7 +164,7 @@ class DockerStartCommandsTest {
     @Test
     @Order(4)
     void startQuickRunsFiveReadyServers() throws Exception {
-        script("start-quick", "cluster", "5node");
+        assertPublishedServers(script("start-quick", "cluster", "5node"), 5);
         awaitServersReady(5);
 
         captureProjectLogs("start-quick-5node");
@@ -176,7 +176,7 @@ class DockerStartCommandsTest {
     @Test
     @Order(5)
     void startQuickRunsTheFiveServersOfTheNetworkTestCluster() throws Exception {
-        script("start-quick", "cluster", "network-test");
+        assertPublishedServers(script("start-quick", "cluster", "network-test"), 5);
         awaitServersReady(5);
 
         captureProjectLogs("start-quick-network-test");
@@ -273,6 +273,14 @@ class DockerStartCommandsTest {
     private static HttpResponse<String> get(String url) throws Exception {
         return http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5)).build(),
                 HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static void assertPublishedServers(String output, int count) throws Exception {
+        for (int i = 1; i <= count; i++) {
+            String container = count == 1 ? "qraft-server-dev" : "qraft-server" + i;
+            String url = "http://localhost:" + publishedPort(container, 8080);
+            assertTrue(output.contains(url), () -> container + " should report " + url + " in " + output);
+        }
     }
 
     /** The host port that Docker chose for a container's port. */

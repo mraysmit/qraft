@@ -242,7 +242,7 @@ public final class LocalDefinitions {
      * Registers a service and the checks it carries. The service's other checks stay unless
      * {@code replaceExistingChecks} asks otherwise, as with Consul's {@code replace-existing-checks}.
      *
-     * @throws IOException if the change cannot be kept; nothing has changed
+     * @throws IOException if persistence fails, including uncertain durability after publication
      */
     public synchronized void register(Registration registration, boolean replaceExistingChecks) throws IOException {
         register(registration, replaceExistingChecks, null);
@@ -281,7 +281,7 @@ public final class LocalDefinitions {
      * Removes a service and its checks.
      *
      * @return whether it was registered: removing one that is not changes nothing and is not a failure
-     * @throws IOException if the change cannot be kept; nothing has changed
+     * @throws IOException if persistence fails, including uncertain durability after publication
      */
     public synchronized boolean deregisterService(String serviceId) throws IOException {
         if (state.enabledService(serviceId).isEmpty()) return false;
@@ -299,7 +299,7 @@ public final class LocalDefinitions {
      * Registers a check for its service, replacing any check with its ID on this client.
      *
      * @return whether the check's service is registered; if not, nothing has changed
-     * @throws IOException if the change cannot be kept; nothing has changed
+     * @throws IOException if persistence fails, including uncertain durability after publication
      */
     public synchronized boolean registerCheck(HealthCheckDefinition check) throws IOException {
         if (state.enabledService(check.serviceId()).isEmpty()) return false;
@@ -313,7 +313,7 @@ public final class LocalDefinitions {
      * Removes a check.
      *
      * @return whether it was registered: removing one that is not changes nothing and is not a failure
-     * @throws IOException if the change cannot be kept; nothing has changed
+     * @throws IOException if persistence fails, including uncertain durability after publication
      */
     public synchronized boolean deregisterCheck(String checkId) throws IOException {
         if (!state.checks().containsKey(checkId)) return false;
@@ -328,7 +328,7 @@ public final class LocalDefinitions {
      * Puts a service in maintenance or takes it out. Enabling it again keeps the first reason, as Consul's agent does.
      *
      * @return whether the service is registered; if not, nothing has changed
-     * @throws IOException if the change cannot be kept; nothing has changed
+     * @throws IOException if persistence fails, including uncertain durability after publication
      */
     public synchronized boolean setServiceMaintenance(String serviceId, boolean enable, String reason)
             throws IOException {
@@ -345,7 +345,7 @@ public final class LocalDefinitions {
      * Puts the node in maintenance, which covers each of its services for as long as they are registered, or takes it
      * out. Enabling it again keeps the first reason, as Consul's agent does.
      *
-     * @throws IOException if the change cannot be kept; nothing has changed
+     * @throws IOException if persistence fails, including uncertain durability after publication
      */
     public synchronized void setNodeMaintenance(boolean enable, String reason) throws IOException {
         if (enable == (state.nodeMaintenance() != null)) return;
@@ -357,7 +357,18 @@ public final class LocalDefinitions {
     private void commit(Change change) throws IOException {
         State previous = state;
         State next = State.of(change);
-        if (!next.kept().equals(previous.kept())) store.write(next.kept());
+        if (!next.kept().equals(previous.kept())) {
+            try {
+                store.write(next.kept());
+            } catch (dev.mars.qraft.common.storage.DurableFile.PublishedFileException published) {
+                publish(previous, next);
+                throw published;
+            }
+        }
+        publish(previous, next);
+    }
+
+    private void publish(State previous, State next) {
         state = next;
         previous.running().forEach((id, check) -> {
             if (!check.equals(next.running().get(id))) listener.checkRemoved(check);

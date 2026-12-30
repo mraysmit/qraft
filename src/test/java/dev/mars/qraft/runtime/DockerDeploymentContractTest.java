@@ -58,6 +58,15 @@ class DockerDeploymentContractTest {
             "src/test/resources/docker-compose-3node-client-restart-prebuilt.yml",
             "src/test/resources/docker-compose-3node-client-long-ttl-prebuilt.yml");
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"start.sh", "start.ps1", "start-quick.sh", "start-quick.ps1"})
+    void serverLaunchersReportTheAssignedPortsInsteadOfAssumingComposeDefaults(String launcher) throws IOException {
+        String script = Files.readString(Path.of("docker", launcher));
+        assertFalse(script.contains("http://localhost:808"), launcher + " prints hard-coded ports");
+        assertTrue(script.contains("docker port ") || script.contains("docker compose ") && script.contains(" port "),
+                launcher + " must look up published ports");
+    }
+
     @Test
     void serverDeploymentsBuildTheUnifiedRuntimeInServerMode() throws IOException {
         Path root = Path.of("").toAbsolutePath();

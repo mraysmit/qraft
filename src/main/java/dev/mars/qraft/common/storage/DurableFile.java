@@ -35,12 +35,22 @@ import java.util.Locale;
  * @version 1.0
  */
 public final class DurableFile {
+    /** The new file is visible, but its survival across a crash is uncertain. */
+    public static final class PublishedFileException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        private PublishedFileException(IOException cause) {
+            super("File replaced, but directory sync failed and durability is uncertain", cause);
+        }
+    }
+
     private DurableFile() {
     }
 
     /**
      * Writes {@code content} through a temporary file beside {@code file}, forces it, moves it into place with
-     * {@code moveOptions}, and forces the directory. When this fails, what {@code file} held is untouched.
+     * {@code moveOptions}, and forces the directory. A failure before the move leaves the original file intact.
+     * A {@link PublishedFileException} means the new contents are already visible.
      */
     public static void write(Path file, byte[] content, CopyOption... moveOptions) throws IOException {
         Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
@@ -51,10 +61,9 @@ public final class DurableFile {
             channel.force(true);
         }
         Files.move(temporary, file, moveOptions);
-        forceDirectory(file.getParent());
+        syncAfterMove(file.getParent());
     }
 
-    /** Forces {@code directory}'s entries to disk, where the platform allows a directory to be opened for it. */
     /**
      * As {@link #write}, for a file that holds a secret: on a file system with POSIX permissions it is readable and
      * writable by its owner alone, {@code rw-------}, from the moment it is created (ACL list, proposal 3). Elsewhere,
@@ -78,9 +87,18 @@ public final class DurableFile {
             channel.force(true);
         }
         Files.move(temporary, file, moveOptions);
-        forceDirectory(file.getParent());
+        syncAfterMove(file.getParent());
     }
 
+    private static void syncAfterMove(Path directory) throws IOException {
+        try {
+            forceDirectory(directory);
+        } catch (IOException failure) {
+            throw new PublishedFileException(failure);
+        }
+    }
+
+    /** Forces the directory's entries to disk where the platform allows it. */
     public static void forceDirectory(Path directory) throws IOException {
         try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
             channel.force(true);

@@ -836,12 +836,17 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
 
     @Override
     public void restoreSnapshot(byte[] snapshotBytes) {
+        prepareSnapshot(snapshotBytes).run();
+    }
+
+    @Override
+    public Runnable prepareSnapshot(byte[] snapshotBytes) {
         try {
             Snapshot snapshot = objectMapper.readValue(snapshotBytes, Snapshot.class);
             // Exercise every table's restore before clearing any live state. This also checks nested
             // records that Jackson can decode but that a table cannot install.
             new QraftStateStore().install(snapshot);
-            install(snapshot);
+            return () -> install(snapshot);
         } catch (IOException | RuntimeException e) {
             throw new IllegalStateException("Failed to restore server snapshot", e);
         }

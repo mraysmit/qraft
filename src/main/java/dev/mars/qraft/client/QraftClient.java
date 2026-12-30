@@ -385,8 +385,7 @@ public final class QraftClient implements AutoCloseable {
             finishShutdown();
             return succeeded;
         }).thenCompose(succeeded -> awaitQuiescence().thenApply(quiet -> succeeded && quiet))
-                // Nothing of the client runs any more, so the directory can belong to the next one.
-                .whenComplete((succeeded, failure) -> dataDirectory.close());
+                .whenComplete((succeeded, failure) -> releaseDirectoryAfterTermination());
         return shutdownFuture;
     }
 
@@ -462,6 +461,22 @@ public final class QraftClient implements AutoCloseable {
                     }
                     return quiet;
                 });
+    }
+
+    private void releaseDirectoryAfterTermination() {
+        if (isTerminated()) {
+            dataDirectory.close();
+            return;
+        }
+        // A missed deadline is reported to the caller immediately. An interrupted task may still
+        // have access to persisted state, so the next writer must wait for actual termination.
+        Thread.ofVirtual().name("qraft-client-directory-release").start(() -> {
+            scheduler.close();
+            checkScheduler.close();
+            checkHttpClient.close();
+            serverHttpClient.close();
+            dataDirectory.close();
+        });
     }
 
     private void finishShutdown() {

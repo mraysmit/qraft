@@ -4330,15 +4330,25 @@ public class RaftNode {
     }
 
     private CompletableFuture<InstalledSnapshotPlan> persistInstalledSnapshot(InstalledSnapshotPlan plan) {
-        RaftTransitionSequencer.Ownership ownership = transitionSequencer.currentOwnership();
         if (plan.snapshot() == null) return CompletableFuture.completedFuture(plan);
+        SnapshotEnvelope envelope;
         try {
-            // Refused before it is saved, so a damaged snapshot never replaces this node's state.
-            SnapshotEnvelope.unwrap(plan.snapshot().data());
+            envelope = SnapshotEnvelope.unwrap(plan.snapshot().data());
         } catch (IllegalStateException unreadable) {
             logger.error("Refusing an installed snapshot: {}", unreadable.getMessage());
             return CompletableFuture.completedFuture(plan.publicationFailed(unreadable));
         }
+        Runnable install;
+        try {
+            install = stateMachine.prepareSnapshot(envelope.stateMachineSnapshot());
+        } catch (IllegalStateException unreadable) {
+            return CompletableFuture.completedFuture(plan.publicationFailed(unreadable));
+        }
+        return publishInstalledSnapshot(plan.prepared(install));
+    }
+
+    private CompletableFuture<InstalledSnapshotPlan> publishInstalledSnapshot(InstalledSnapshotPlan plan) {
+        RaftTransitionSequencer.Ownership ownership = transitionSequencer.currentOwnership();
         // Read loop-owned log state here, on the state loop: the continuations below run on the
         // snapshot store's thread once publication completes.
         long boundary = plan.snapshot().lastIncludedIndex();
@@ -4422,7 +4432,7 @@ public class RaftNode {
         }
 
         SnapshotEnvelope envelope = SnapshotEnvelope.unwrap(snapshot.data());
-        stateMachine.restoreSnapshot(envelope.stateMachineSnapshot());
+        plan.installation().run();
         stateMachine.setLastAppliedIndex(lastIncludedIndex);
         log.clear();
         log.add(new LogEntry(lastIncludedTerm, lastIncludedIndex, null));
@@ -4471,13 +4481,19 @@ public class RaftNode {
             boolean success,
             int nextChunkIndex,
             InstallSnapshotResponse.RejectionReason rejectionReason,
-            Throwable failure) {
+            Throwable failure,
+            Runnable installation) {
+
+        private InstalledSnapshotPlan prepared(Runnable install) {
+            return new InstalledSnapshotPlan(request, termAccepted, higherTerm, clearAssemblers, removeAssembler,
+                    assemblerToStore, snapshot, retainSuffix, success, nextChunkIndex, rejectionReason, failure, install);
+        }
 
         private static InstalledSnapshotPlan rejectedWithoutStateChange(
                 InstallSnapshotRequest request) {
             return new InstalledSnapshotPlan(request, false, false, false, false,
                     null, null, false, false, 0,
-                    InstallSnapshotResponse.RejectionReason.UNSPECIFIED, null);
+                    InstallSnapshotResponse.RejectionReason.UNSPECIFIED, null, null);
         }
 
         private static InstalledSnapshotPlan rejected(
@@ -4485,14 +4501,14 @@ public class RaftNode {
                 boolean clearAssemblers, boolean removeAssembler, int nextChunkIndex) {
             return new InstalledSnapshotPlan(request, true, higherTerm, clearAssemblers,
                     removeAssembler, null, null, false, false, nextChunkIndex,
-                    InstallSnapshotResponse.RejectionReason.UNSPECIFIED, null);
+                    InstallSnapshotResponse.RejectionReason.UNSPECIFIED, null, null);
         }
 
         private static InstalledSnapshotPlan assemblerStateLost(
                 InstallSnapshotRequest request, boolean higherTerm, boolean clearAssemblers) {
             return new InstalledSnapshotPlan(request, true, higherTerm, clearAssemblers,
                     true, null, null, false, false, 0,
-                    InstallSnapshotResponse.RejectionReason.ASSEMBLER_STATE_LOST, null);
+                    InstallSnapshotResponse.RejectionReason.ASSEMBLER_STATE_LOST, null, null);
         }
 
         private static InstalledSnapshotPlan duplicate(
@@ -4500,7 +4516,7 @@ public class RaftNode {
                 boolean clearAssemblers, int nextChunkIndex) {
             return new InstalledSnapshotPlan(request, true, higherTerm, clearAssemblers,
                     true, null, null, false, true, nextChunkIndex,
-                    InstallSnapshotResponse.RejectionReason.UNSPECIFIED, null);
+                    InstallSnapshotResponse.RejectionReason.UNSPECIFIED, null, null);
         }
 
         private static InstalledSnapshotPlan acceptedChunk(
@@ -4508,7 +4524,7 @@ public class RaftNode {
                 boolean clearAssemblers, SnapshotChunkAssembler assembler) {
             return new InstalledSnapshotPlan(request, true, higherTerm, clearAssemblers,
                     false, assembler, null, false, true, assembler.getNextExpectedChunk(),
-                    InstallSnapshotResponse.RejectionReason.UNSPECIFIED, null);
+                    InstallSnapshotResponse.RejectionReason.UNSPECIFIED, null, null);
         }
 
         private static InstalledSnapshotPlan completed(
@@ -4516,13 +4532,13 @@ public class RaftNode {
                 boolean clearAssemblers, SnapshotData snapshot, boolean retainSuffix) {
             return new InstalledSnapshotPlan(request, true, higherTerm, clearAssemblers,
                     true, null, snapshot, retainSuffix, true, request.getTotalChunks(),
-                    InstallSnapshotResponse.RejectionReason.UNSPECIFIED, null);
+                    InstallSnapshotResponse.RejectionReason.UNSPECIFIED, null, null);
         }
 
         private InstalledSnapshotPlan publicationFailed(Throwable error) {
             return new InstalledSnapshotPlan(request, termAccepted, higherTerm, clearAssemblers,
                     true, null, snapshot, retainSuffix, false, 0,
-                    InstallSnapshotResponse.RejectionReason.PERSISTENCE_REJECTED, error);
+                    InstallSnapshotResponse.RejectionReason.PERSISTENCE_REJECTED, error, null);
         }
     }
 
