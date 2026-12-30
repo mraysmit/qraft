@@ -144,7 +144,7 @@ still sets one is refused like any unknown setting:
 | Key | Type | Default | Rules | Meaning |
 |---|---|---|---|---|
 | `port` | integer | `9080` | 0 to 65535. 0 only when this server is the cluster's sole member: `server.raft.port may be 0 only on a cluster's sole member: peers dial the configured Raft address`. Must differ from the other listeners' ports (2.1). | Port of the Raft listener, which peers dial. |
-| `nodes` | object of name to `"host:port"` | this server alone: `{ "<server.id>": "localhost:<server.raft.port>" }` | An object. Each name and address is a non-blank string: `server.raft.nodes must map non-blank IDs to addresses`. Names and addresses are trimmed. Must include `server.id`. | The servers this server contacts to form or join a cluster, in the document's order. See 5.1. |
+| `nodes` | object of name to `"host:port"` | this server alone: `{ "<server.id>": "localhost:<server.raft.port>" }` | An object. Each name and address is a non-blank string: `server.raft.nodes must map non-blank IDs to addresses`. Names must be unique after trimming, exclude `=` and include `server.id`. Use brackets around IPv6 literals. A peer port must be 1 to 65535. | Raft sorts the bootstrap members by name and contacts peers concurrently. An advertised port can differ from the listening port. See 5.1. |
 | `electionTimeoutMs` | integer | `5000` | At least 1: `Raft timing intervals must be positive`. | The shortest election timeout. Each wait is chosen at random from `electionTimeoutMs` up to twice that. |
 | `heartbeatIntervalMs` | integer | `1000` | At least 1, and less than `electionTimeoutMs`: `server.raft.heartbeatIntervalMs (<n>) must be less than server.raft.electionTimeoutMs (<n>)`. | How often the leader sends heartbeats. Membership timings are counted in heartbeat rounds. |
 | `logHardLimit` | integer | `100000` | At least 1: `server.raft.logHardLimit must be positive, got: <n>`. | When the leader's log holds this many entries it refuses new commands with `Raft log at capacity (<n>/<limit>). Wait for snapshot.` A snapshot compacts the log. |
@@ -330,9 +330,9 @@ optional.
 | `dataDirectory` | string | | Required. A non-blank path. | The client's own directory. It is created if missing and locked (`client.lock`) so only one client uses it. It holds the node ID (`node-id`), the registrations the client keeps, and `acl-tokens.json` when token persistence is on. |
 | `address` | string | the local host's IP address, or `127.0.0.1` if it cannot be read | Non-blank. | The address the node is registered with. It is also the address of a service registered through the local API without one. |
 | `bindAddress` | string | the loopback address | An IP address. A host name is refused: `client.bindAddress must be an IP address, such as 127.0.0.1 or 0.0.0.0`. | Address the local API listens on, as Consul's `client_addr`. |
-| `httpPort` | integer | `8080` | 0 to 65535; 0 takes any free port, and the client registers the port it bound. | Port of the local API. |
+| `httpPort` | integer | `8080` | 0 to 65535; 0 takes any free port, and the client registers the port it bound. | Port of the local API. HTTP and DNS cannot use the same nonzero TCP port on overlapping addresses. |
 | `heartbeatIntervalMs` | integer | `30000` | At least 1. | How often the client sends its node's heartbeat and reconciles its services with the catalog. Keep it well below the servers' `server.health.nodeTtlMs`. |
-| `shutdownTimeoutMs` | integer | `30000` | At least 1. | Time limit for stopping the client's work. |
+| `shutdownTimeoutMs` | integer | `30000` | At least 1. | One deadline covers departure and termination. The client reserves the last tenth for stopping workers. |
 | `datacenter` | string | `"default"` | Non-blank. | The node's datacenter. |
 | `region` | string | `"default"` | Non-blank. | The node's region. |
 | `acl` | object | absent: ACLs disabled | | See 3.5. |
@@ -344,7 +344,7 @@ optional.
 | Key | Type | Default | Rules | Meaning |
 |---|---|---|---|---|
 | `urls` | array of strings | | Required, non-empty. Each entry is a non-blank `http` or `https` URL with a host, and nothing after it but an optional `/`: no path, query, fragment or user information. Scheme and host are lowercased, and duplicates are dropped. | The servers' HTTP API addresses. |
-| `requestTimeoutMs` | integer | `5000` | At least 1. | Time limit for each request to a server. |
+| `requestTimeoutMs` | integer | `5000` | At least 1. | Time limit per server request. A client DNS read shares this budget across all server attempts. |
 
 ### 3.3 `catalog`
 
@@ -352,7 +352,7 @@ optional.
 |---|---|---|---|---|
 | `tenant` | string | `"default"` | Non-blank. | Tenant of the node's services. |
 | `namespace` | string | `"default"` | Non-blank. | Namespace of the node's services. |
-| `registrationRetryMinMs` | integer | `250` | At least 1, and not more than `registrationRetryMaxMs`. | Shortest delay before a failed call to the servers is retried. |
+| `registrationRetryMinMs` | integer | `250` | At least 1, and not more than `registrationRetryMaxMs`. | Minimum registration retry delay after jitter. A success resets the backoff. |
 | `registrationRetryMaxMs` | integer | `30000` | At least 1. | Longest retry delay. Delays grow exponentially between the two, with jitter. |
 | `contactFreshnessMs` | integer | `90000` | At least 1. | The client is ready only if it reached a server within this time. |
 | `services` | array of objects | `[]` | | See 3.4. |

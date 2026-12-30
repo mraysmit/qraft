@@ -97,6 +97,22 @@ class LocalDefinitionsTest {
     }
 
     @Test
+    void aDirectorySyncFailureAfterRenameKeepsLiveDefinitionsAndListenersConsistent() throws Exception {
+        try (var fs = java.nio.file.FileSystems.newFileSystem(directory.resolve("services.zip"), Map.of("create", "true"))) {
+            RegistrationStore files = new RegistrationStore(Files.createDirectory(fs.getPath("/data")));
+            LocalDefinitions definitions = LocalDefinitions.load(List.of(), List.of(), files);
+            definitions.listen(listener);
+            var failure = assertThrows(IOException.class, () ->
+                    definitions.register(new Registration(FILE_WEB, List.of()), false));
+            var restarted = LocalDefinitions.load(List.of(), List.of(), files);
+            assertEquals(List.of(FILE_WEB), restarted.services(), "rename completed before directory sync");
+            assertEquals(restarted.services(), definitions.services(), "live state follows the published file");
+            assertEquals(List.of("changed"), events);
+            assertTrue(failure.getMessage().contains("durability"), failure::getMessage);
+        }
+    }
+
+    @Test
     void restartRefusesConflictingPersistedRegistrationsWithoutRewritingTheFile() throws Exception {
         Path file = directory.resolve(RegistrationStore.FILE_NAME);
         // A second record has the same ID and a different destination. Neither record has priority.

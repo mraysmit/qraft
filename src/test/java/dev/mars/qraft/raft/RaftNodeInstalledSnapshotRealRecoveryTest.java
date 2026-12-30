@@ -84,6 +84,43 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
     }
 
     @Test
+    void invalidApplicationStateCannotReplaceTheWalOrPreventRestart() throws Exception {
+        seedWal();
+        node = follower(new QraftStateStore());
+        await(node.start());
+        dev.mars.qraft.testing.fault.IntentionalErrorsHelper.expect(
+                dev.mars.qraft.testing.fault.IntentionalErrorFixture.INVALID_INSTALLED_STATE, 1);
+        byte[] invalid = ManualRaftClusterFixture.snapshotOf(MEMBERS,
+                "{\"nodes\":{},\"declaredChecks\":[null]}".getBytes(StandardCharsets.UTF_8));
+        InstallSnapshotResponse answer = await(node.handleInstallSnapshot(InstallSnapshotRequest.newBuilder()
+                .setTerm(3).setLeaderId("leader-1").setLastIncludedIndex(4).setLastIncludedTerm(2)
+                .setChunkIndex(0).setTotalChunks(1).setDone(true).setData(ByteString.copyFrom(invalid)).build()));
+        assertFalse(answer.getSuccess());
+        boolean fenced = node.isFenced();
+        await(node.stop());
+        node = null;
+        runtime.shutdown().get(10, TimeUnit.SECONDS);
+        runtime = null;
+        try (FileRaftStorage wal = wal()) {
+            wal.open(directory).get(10, TimeUnit.SECONDS);
+            var indexes = wal.replayLog().get(10, TimeUnit.SECONDS).stream()
+                    .map(RaftStorage.LogEntryData::index).toList();
+            org.junit.jupiter.api.Assertions.assertAll(
+                    () -> assertFalse(Files.exists(directory.resolve("snapshot.dat")), "published damaged state"),
+                    () -> assertEquals(List.of(1L, 2L, 3L, 4L, 5L), indexes, "the original log must survive"),
+                    () -> assertFalse(fenced, "the follower can still accept a valid snapshot"));
+        }
+
+        QraftStateStore recovered = new QraftStateStore();
+        node = follower(recovered);
+        await(node.start());
+        assertTrue(await(node.handleAppendEntriesRequest(commitRecoveredEntry())).getSuccess());
+        awaitApplied(5);
+        assertEquals("one", RaftTestCommandsHelper.valueOf(recovered, "key-1"));
+        assertEquals("four", RaftTestCommandsHelper.valueOf(recovered, "key-4"));
+    }
+
+    @Test
     void restartDuringInstalledSnapshotPublicationUsesSnapshotAndUntrimmedWal() throws Exception {
         verifyRecovery(InstalledSnapshotCrashWriterFixture.AFTER_INSTALLED_SNAPSHOT_PUBLICATION,
                 List.of(1L, 2L, 3L, 4L, 5L), 2, true);

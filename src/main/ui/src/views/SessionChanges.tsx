@@ -64,10 +64,10 @@ function problemsOf(draft: SessionBody): string[] {
 }
 
 /** What a behaviour does to the keys a session holds when it ends, with its lock delay. */
-function endText(behaviour: SessionBody['Behavior'], lockDelayMillis: number, holding: string): string {
+function endText(behaviour: SessionBody['Behavior'], lockDelayNanos: number, holding: string): string {
   if (behaviour === 'delete') return `${holding} deleted.`;
-  return lockDelayMillis === 0 ? `${holding} released, keeping their values.`
-    : `${holding} released, keeping their values, and none can be acquired again for ${secondsText(lockDelayMillis)}.`;
+  return lockDelayNanos === 0 ? `${holding} released, keeping their values.`
+    : `${holding} released, keeping their values, and none can be acquired again for ${lockDelayText(lockDelayNanos)}.`;
 }
 
 type CreatePanel = { kind: 'none' } | { kind: 'form' | 'review'; draft: SessionBody; problems: string[] };
@@ -98,7 +98,7 @@ export function CreateSession({ api }: { api: QraftApi }) {
         review={<>
           <p>{ttl === 0 ? 'It has no TTL: it lasts until it is destroyed, or its node fails or leaves.'
             : `It lapses unless renewed within twice its TTL, ${secondsText(2 * ttl)}; the interface does not renew it.`}</p>
-          <p>{endText(draft.Behavior, delay, 'When it ends, the keys it holds are')}</p>
+          <p>{endText(draft.Behavior, Math.round(delay * 1_000_000), 'When it ends, the keys it holds are')}</p>
           <p>It is created once: an unknown outcome is settled by reading the sessions, never by sending it again.</p>
         </>}
         action="Create"
@@ -242,7 +242,7 @@ function DestroyReview({ api, session }: { api: QraftApi; session: SessionEntry 
   return (
     <>
       <p>{holding}</p>
-      <p>{endText(session.Behavior, session.LockDelay / 1_000_000, 'They are')}</p>
+      <p>{endText(session.Behavior, session.LockDelay, 'They are')}</p>
       <p>{`A process that held them through this session loses them at once; its lock delay is ${lockDelayText(session.LockDelay)}.`}</p>
     </>
   );

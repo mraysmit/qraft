@@ -70,6 +70,22 @@ class ClientTokensTest {
     }
 
     @Test
+    void aDirectorySyncFailureAfterRenameKeepsRuntimeAndReopenedTokensConsistent() throws Exception {
+        // The JDK ZIP provider can force and move files, but cannot open a directory as a file channel.
+        try (var fs = java.nio.file.FileSystems.newFileSystem(directory.resolve("tokens.zip"), Map.of("create", "true"))) {
+            Path data = Files.createDirectory(fs.getPath("/data"));
+            ClientAclSettings acl = settings(true, Map.of());
+            ClientTokens tokens = ClientTokens.load(acl, data);
+            var failure = assertThrows(java.io.IOException.class, () -> tokens.set(TokenKind.DEFAULT, "rotated"));
+            ClientTokens restarted = ClientTokens.load(acl, data);
+            assertEquals(Optional.of("rotated"), restarted.defaultToken(), "rename completed before directory sync");
+            assertFalse(failure.getMessage().contains("rotated"));
+            assertEquals(restarted.defaultToken(), tokens.defaultToken(), "live requests must use the published token");
+            assertTrue(failure.getMessage().contains("durability"), failure::getMessage);
+        }
+    }
+
+    @Test
     void corruptPersistedTokensAreNeverReplacedOrQuotedInAnError() throws Exception {
         Path file = directory.resolve(ClientTokens.PERSISTED_FILE);
         for (String content : java.util.List.of("{\"version\":2,\"tokens\":{\"default\":\"private-value\"}}",

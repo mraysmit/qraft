@@ -17,6 +17,17 @@ summary. The audit covered 632 files and 224,041 lines including 13 helper logs 
 of test reports. The unflagged traces were accounted for by the failed assertions. UI, end-to-end,
 Docker and coverage reporting did not complete on this revision.
 
+[Build 128](http://192.168.137.32:8080/job/Qraft/128/) on `11d755f` reproduced S1.1–4, S2.2–4,
+S3.1–2, S4.2–4 and S5.1 alongside the earlier lock regressions. Maven reported 2,423 tests,
+62 failures, one error and no skips. The XML contained 2,425 executions including all three
+shutdown repetitions. The error was the bracketed peer vote. The audit read 232,376 lines in
+635 files including 13 helper logs and 298 pairs of reports. The failed assertions, directory
+lock conflict, bad snapshot and vote parsing exception account for the unflagged traces.
+
+[Build 129](http://192.168.137.32:8080/job/Qraft/129/) on `7e4ddf7` passed all 2,427 Java tests
+including the original lock command bytes, precision checks, malformed entries and teardown.
+Six UI formatting cases and the destruction review reproduced S4.1 in the browser layer.
+
 **Reproduced** means a regression failed for the intended reason. **Pending** means a test is
 written and awaits its first run. **Investigate** means a risk requires more evidence before
 classifying it as a defect. Prioritise lost state, incorrect lock ownership and resource leaks.
@@ -30,10 +41,10 @@ parsers, effective settings, consumers, CLI defaults, UI, logging and deployment
 
 | ID | Status | Risk and regression |
 | --- | --- | --- |
-| S1.1 | Pending | Two trimmed member names can become one entry. A name containing `=` changes during bootstrap. `AppConfigNodeIdentityTest` checks both before opening storage. |
-| S1.2 | Pending | Peer parsing assumes one colon. Check malformed endpoints, numeric bounds and bracketed addresses in `AppConfigNodeIdentityTest` and a real vote in `GrpcRaftTransportTest`. |
-| S1.3 | Pending | Local HTTP and DNS may bind the same TCP socket. `ClientConfigurationTest` covers wildcard overlap, literal aliases, distinct addresses and free ports. |
-| S1.4 | Pending | A second JSON root or unread suffix can be ignored after a valid document. `JsonSettingsTest` checks the shared reader. |
+| S1.1 | Java passed, 129 | Two trimmed member names can become one entry. A name containing `=` changes during bootstrap. `AppConfigNodeIdentityTest` checks both before opening storage. |
+| S1.2 | Java passed, 129 | Peer parsing assumes one colon. Check malformed endpoints, numeric bounds and bracketed addresses in `AppConfigNodeIdentityTest` and a real vote in `GrpcRaftTransportTest`. |
+| S1.3 | Java passed, 129 | Local HTTP and DNS may bind the same TCP socket. `ClientConfigurationTest` covers wildcard overlap, literal aliases, distinct addresses and free ports. |
+| S1.4 | Java passed, 129 | A second JSON root or unread suffix can be ignored after a valid document. `JsonSettingsTest` checks the shared reader. |
 | S1.5 | Investigate | Compare file, builder, effective API and bound listener values for non-default settings. Include client port zero, separately advertised Raft ports, custom UI paths, and the actual ports reported by both Docker launchers when Compose assigns them. |
 
 ## 2. Transaction integrity and message durability
@@ -48,9 +59,9 @@ counts failed writes. Neither provides a durable acknowledgement of a Raft comma
 | ID | Status | Risk and regression |
 | --- | --- | --- |
 | S2.1 | Reproduced, 127 | All five invalidation paths allowed early acquisition. An acquisition exactly at another deadline was refused. `QraftStateStoreSessionTest` exercises the command codec and snapshot path. Preserve the membership comparison precision and verify replay of old entries before changing the format. |
-| S2.2 | Pending | `QraftStateStore.restoreSnapshot` clears tables before processing later records. `ReplicaDeterminismTest` supplies a bad check declaration and compares both the previous index and all snapshot bytes after rejection. |
-| S2.3 | Pending | `LocalDefinitions.load` can discard one of two conflicting persisted service IDs and rewrite the file. `LocalDefinitionsTest` requires rejection and byte-for-byte preservation of both records. |
-| S2.4 | Pending | Registration and token readers coerce the version with `asInt()`. Token values pass through `asText()`. `RegistrationStoreTest` and `ClientTokensTest` check ambiguous documents, duplicate fields, invalid versions, non-text values, file preservation and withheld token values. |
+| S2.2 | Java passed, 129 | `QraftStateStore.restoreSnapshot` clears tables before processing later records. `ReplicaDeterminismTest` supplies a bad check declaration and compares both the previous index and all snapshot bytes after rejection. |
+| S2.3 | Java passed, 129 | `LocalDefinitions.load` can discard one of two conflicting persisted service IDs and rewrite the file. `LocalDefinitionsTest` requires rejection and byte-for-byte preservation of both records. |
+| S2.4 | Java passed, 129 | Registration and token readers coerce the version with `asInt()`. Token values pass through `asText()`. `RegistrationStoreTest` and `ClientTokensTest` check ambiguous documents, duplicate fields, invalid versions, non-text values, file preservation and withheld token values. |
 | S2.5 | Investigate | `RaftNode.persistInstalledSnapshot` unwraps the envelope before saving. Full restoration follows publication and compaction. Exercise valid framing with invalid application content and inspect the next restart. A fenced node alone does not prove recoverability. |
 | S2.6 | Investigate | `DurableFile.write` and `writePrivate` rename before forcing the directory. Inject a directory-force failure after rename. Compare the returned outcome, live registrations or tokens and the reopened file. A pre-rename failure test cannot establish this case. |
 
@@ -58,23 +69,23 @@ counts failed writes. Neither provides a durable acknowledgement of a Raft comma
 
 | ID | Status | Risk and regression |
 | --- | --- | --- |
-| S3.1 | Pending | `QraftClient` acquires its data directory and creates an HTTP client before loading TLS. A constructor failure occurs before the launcher's cleanup block. `QraftClientTest` uses a missing CA file, checks both owned schedulers and attempts to reopen the directory immediately. Verify HTTP client cleanup too when remediating. |
-| S3.2 | Pending | Departure and termination each get the full shutdown timeout. `QraftClientTest` advances the injected clock during deregistration and checks the budget offered to the scheduler. Retain a monotonic deadline for live elapsed time. |
+| S3.1 | Java passed, 129 | `QraftClient` acquires its data directory and creates an HTTP client before loading TLS. A constructor failure occurs before the launcher's cleanup block. `QraftClientTest` uses a missing CA file, checks both owned schedulers and attempts to reopen the directory immediately. Verify HTTP client cleanup too when remediating. |
+| S3.2 | Java passed, 129 | Departure and termination each get the full shutdown timeout. `QraftClientTest` advances the injected clock during deregistration and checks the budget offered to the scheduler. Retain a monotonic deadline for live elapsed time. |
 | S3.3 | Investigate | Check directory ownership with work still running after termination reports false. A second process must not gain write access while the first can still change persisted state. Test cleanup when HTTP starts but DNS binding or subsequent startup fails. |
 
 ## 4. API and runtime behaviour
 
 | ID | Status | Risk and regression |
 | --- | --- | --- |
-| S4.1 | Reproduced, 127 | Six Java client lock delays lost precision before reaching the server. `QraftApiSessionsTest` compares the original request with readback. UI tests are written but have yet to run. See the [lock-delay evidence](task-list-lock-delay-precision-2026-12-30.md). |
-| S4.2 | Pending | Prefix routing can turn a misspelled probe into a healthy response. `LocalApiServerTest` and `HttpApiServerReadinessTest` check four invalid paths against 404 and `not_found`, plus valid probes with a query. |
-| S4.3 | Pending | The existing zero-jitter expectation contradicted the documented retry floor. `ServerRetryPolicyTest` checks fixed and narrow windows. `QraftClientTest` checks the first attempt and reset after success. |
-| S4.4 | Pending | The five-second client DNS deadline can expire before the second server is tried. `QraftClientDnsTest` holds the first HTTP read and requires one DNS request to get the second server's answer. |
+| S4.1 | Reproduced, 127 | Six Java client lock delays lost precision before reaching the server. `QraftApiSessionsTest` compares the original request with readback. The UI also lost precision in build 129. See the [lock-delay evidence](task-list-lock-delay-precision-2026-12-30.md). |
+| S4.2 | Java passed, 129 | Prefix routing can turn a misspelled probe into a healthy response. `LocalApiServerTest` and `HttpApiServerReadinessTest` check four invalid paths against 404 and `not_found`, plus valid probes with a query. |
+| S4.3 | Java passed, 129 | The existing zero-jitter expectation contradicted the documented retry floor. `ServerRetryPolicyTest` checks fixed and narrow windows. `QraftClientTest` checks the first attempt and reset after success. |
+| S4.4 | Java passed, 129 | The five-second client DNS deadline can expire before the second server is tried. `QraftClientDnsTest` holds the first HTTP read and requires one DNS request to get the second server's answer. |
 | S4.5 | Investigate | Compare direct and forwarded write outcomes across leader changes, especially `outcome_unknown`. Verify the final committed value after restart before treating a timed-out write as absent or safe to replay. |
 
 ## 5. Test effectiveness
 
-**S5.1 — Pending.** Three runtime test classes catch and discard every exception from
+**S5.1 — Java passed, 129.** Three runtime test classes catch and discard every exception from
 `closeAsync().get(...)`. `RuntimeCleanupTest` exercises their actual teardown methods with a
 failed client close and a successful server close. It requires the original failure to reach the
 caller and checks reverse-order cleanup. The subprocess output audit must still run after a
@@ -101,7 +112,7 @@ The retained console includes attributed WAL transition, metadata persistence, s
 application, recovery storage and shutdown hook failures. Log counts can include repeated copies
 of one failure. Use test reports to count executions.
 
-- [ ] Run the pending regression tests on the pushed revision. Separate product failures,
+- [x] Run the pending regression tests on the pushed revision. Separate product failures,
   test setup mistakes and unexpected logged failures. Record the first failing assertions by ID.
 - [ ] Reproduce remaining risks with controlled failures. Give each deliberate logged failure
   its specific definition and test owner before running it. Keep messages and traces intact.

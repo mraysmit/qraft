@@ -45,7 +45,9 @@ export function durationMillis(text: string): number | null {
 /** A lock delay, which the server answers in nanoseconds, in words: `15 s`, `0.5 s`, or none. */
 export function lockDelayText(nanos: number): string {
   if (nanos === 0) return 'None';
-  return `${Number((nanos / 1_000_000_000).toFixed(3))} s`;
+  if (nanos < 1_000) return `${nanos} ns`;
+  if (nanos < 1_000_000) return `${nanos / 1_000} µs`;
+  return `${nanos / 1_000_000_000} s`;
 }
 
 /** How long a session has left before it lapses, in whole seconds: `9 s`, `1 min 5 s`; due once none is left. */

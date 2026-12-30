@@ -191,6 +191,11 @@ public enum IntentionalErrorFixture {
                     + " a published snapshot is missing or older than the log\\. Preserve the storage directory"
                     + " for diagnosis and restore this node from its peers"),
 
+    /** Valid snapshot framing around an unreadable application payload. */
+    INVALID_INSTALLED_STATE("dev.mars.qraft.raft.RaftNode", Level.ERROR,
+            "InstallSnapshot durable transition failed: Failed to restore server snapshot",
+            null, "java\\.lang\\.IllegalStateException: Failed to restore server snapshot"),
+
     /** Recovery and startup each report the published snapshot whose payload the test damaged. */
     RAFT_RECOVERY_SNAPSHOT_CRC_MISMATCH("dev.mars.qraft.raft.RaftNode", Level.ERROR,
             "(?:Recovery failed|Failed to recover Raft state from storage): Corrupt snapshot\\.dat: CRC mismatch",

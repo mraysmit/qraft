@@ -716,6 +716,46 @@ class QraftClientTest {
     }
 
     @Test
+    void aTimedOutWorkerRetainsTheDirectoryUntilItActuallyStops() throws Exception {
+        var worker = Executors.newSingleThreadScheduledExecutor();
+        ClientConfiguration config = ClientConfiguration.builder().nodeName("held")
+                .dataDirectory(dataDirectory).clientPort(0).serverUrl("http://localhost").shutdownTimeoutMs(100).build();
+        QraftClient client = new QraftClient(config, new ServerRetryPolicy(10, 100, () -> 0.0),
+                Clock.systemUTC(), worker, scheduler);
+        CountDownLatch entered = new CountDownLatch(1);
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        worker.execute(() -> {
+            entered.countDown();
+            release.join();
+        });
+        try {
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
+            assertFalse(client.shutdown().get(10, TimeUnit.SECONDS));
+            assertFalse(worker.isTerminated());
+            IllegalStateException busy = assertThrows(IllegalStateException.class, () -> {
+                try (var ignored = ClientDataDirectory.open(dataDirectory)) {
+                    // Any successful acquisition while the worker is alive violates exclusive ownership.
+                }
+            });
+            assertTrue(busy.getMessage().contains("in use by another client"));
+        } finally {
+            release.complete(null);
+            client.shutdown().get(10, TimeUnit.SECONDS);
+            assertTrue(worker.awaitTermination(10, TimeUnit.SECONDS));
+        }
+        awaitTrue(() -> {
+            try (var reopened = ClientDataDirectory.open(dataDirectory)) {
+                return client.nodeId().equals(reopened.nodeId());
+            } catch (IllegalStateException busy) {
+                if (!(busy.getCause() instanceof java.nio.channels.OverlappingFileLockException)) throw busy;
+                return false;
+            } catch (java.io.IOException failure) {
+                throw new java.io.UncheckedIOException(failure);
+            }
+        }, "the directory must be released after the last worker stops");
+    }
+
+    @Test
     void unreachableServerCannotExtendShutdownPastDeadlineAndLogsOnce() throws Exception {
         CountDownLatch releaseDeregistration = new CountDownLatch(1);
         server = HttpServer.create(new InetSocketAddress(0), 0);
