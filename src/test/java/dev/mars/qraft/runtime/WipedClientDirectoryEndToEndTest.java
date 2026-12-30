@@ -60,7 +60,7 @@ class WipedClientDirectoryEndToEndTest {
     @TempDir
     Path temporaryDirectory;
 
-    private final List<RuntimeLifecycle> lifecycles = new ArrayList<>();
+    final List<RuntimeLifecycle> lifecycles = new ArrayList<>();
     private final List<Process> clients = new ArrayList<>();
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 

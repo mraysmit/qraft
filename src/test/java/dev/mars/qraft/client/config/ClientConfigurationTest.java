@@ -23,6 +23,8 @@ import dev.mars.qraft.client.health.TtlCheck;
 import dev.mars.qraft.common.ServiceDefinition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.net.URI;
 import java.nio.file.Files;
@@ -45,6 +47,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class ClientConfigurationTest {
+    @ParameterizedTest
+    @CsvSource({"127.0.0.1,", "127.0.0.1,127.0.0.1", "0.0.0.0,127.0.0.1", "127.0.0.1,0.0.0.0",
+            "::1,0:0:0:0:0:0:0:1", "::,::1"})
+    void dnsCannotBindTheSameTcpSocketAsTheLocalApi(String bind, String dnsHost) {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> listeners(bind, 8181, dnsHost, 8181));
+        assertTrue(error.getMessage().contains("client.httpPort"), error::getMessage);
+        assertTrue(error.getMessage().contains("client.dns.port"), error::getMessage);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"127.0.0.1,0,127.0.0.1,0", "127.0.0.1,8181,127.0.0.2,8181", "0.0.0.0,8181,127.0.0.1,8182"})
+    void distinctOrUnassignedSocketsRemainValid(String bind, int httpPort, String dnsHost, int dnsPort) {
+        ClientConfiguration config = listeners(bind, httpPort, dnsHost, dnsPort);
+        assertEquals(httpPort, config.getClientPort());
+        assertEquals(dnsPort, config.getDns().orElseThrow().port());
+    }
+
+    private static ClientConfiguration listeners(String bind, int httpPort, String dnsHost, int dnsPort) {
+        String host = dnsHost == null ? "" : "\"host\":\"" + dnsHost + "\",";
+        return ClientConfiguration.fromJson("""
+                {"version":1,"client":{"nodeName":"client","dataDirectory":"data",
+                  "bindAddress":"%s","httpPort":%d,"dns":{%s"port":%d}},
+                 "servers":{"urls":["http://server:8080"]}}
+                """.formatted(bind, httpPort, host, dnsPort));
+    }
+
     @Test
     void invalidServerLocationsAreRejectedBeforeStartingTheClient() {
         for (String urls : List.of("{}", "[null]", "[\" \"]", "[\"http:/\"]", "[\"http://user@host/\"]")) {

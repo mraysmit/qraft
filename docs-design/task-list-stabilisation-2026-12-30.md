@@ -1,0 +1,115 @@
+# Stabilisation review, 2026-12-30
+
+Feature work is paused. The review starts from `1ea0754`. A finding moves to remediation only
+after a regression test has failed on Jenkins for the identified reason. Record the failing test,
+build and revision, the fix, the passing build and the log audit for each finding. Keep test failures
+visible. A high coverage percentage cannot establish correctness.
+
+## Evidence and priorities
+
+[Build 126](http://192.168.137.32:8080/job/Qraft/126/) on `dc97d8a` was the last fully audited success.
+It passed 2,279 Java tests, 484 UI tests, 38 end-to-end tests and 102 Docker tests. The Java branch
+counter was 7,625 of 9,095. This is historical evidence.
+
+[Build 127](http://192.168.137.32:8080/job/Qraft/127/) on `1ea0754` ran 2,364 Java tests. Twelve
+assertions failed. All were lock-delay regressions. There were no errors or skips in the test
+summary. The audit covered 632 files and 224,041 lines including 13 helper logs and 297 pairs
+of test reports. The unflagged traces were accounted for by the failed assertions. UI, end-to-end,
+Docker and coverage reporting did not complete on this revision.
+
+**Reproduced** means a regression failed for the intended reason. **Pending** means a test is
+written and awaits its first run. **Investigate** means a risk requires more evidence before
+classifying it as a defect. Prioritise lost state, incorrect lock ownership and resource leaks.
+Establish reliable failure reporting before accepting a green run.
+
+## 1. Configuration consistency
+
+The [configuration review](configuration-review-2026-12-30.md) traces the resolver, both JSON
+parsers, effective settings, consumers, CLI defaults, UI, logging and deployment. The
+[D1 and D2 list](task-list-configuration-d-2026-12-30.md) records proposed timing semantics.
+
+| ID | Status | Risk and regression |
+| --- | --- | --- |
+| S1.1 | Pending | Two trimmed member names can become one entry. A name containing `=` changes during bootstrap. `AppConfigNodeIdentityTest` checks both before opening storage. |
+| S1.2 | Pending | Peer parsing assumes one colon. Check malformed endpoints, numeric bounds and bracketed addresses in `AppConfigNodeIdentityTest` and a real vote in `GrpcRaftTransportTest`. |
+| S1.3 | Pending | Local HTTP and DNS may bind the same TCP socket. `ClientConfigurationTest` covers wildcard overlap, literal aliases, distinct addresses and free ports. |
+| S1.4 | Pending | A second JSON root or unread suffix can be ignored after a valid document. `JsonSettingsTest` checks the shared reader. |
+| S1.5 | Investigate | Compare file, builder, effective API and bound listener values for non-default settings. Include client port zero, separately advertised Raft ports, custom UI paths, and the actual ports reported by both Docker launchers when Compose assigns them. |
+
+## 2. Transaction integrity and message durability
+
+Trace a request through encoding, durable append and sync, majority commit, state application and
+the caller's completion. On the follower, `RaftNode` bounds commit by the index verified by the
+request. In `applyLog` it applies the command and sets the applied index before completing the
+pending command. A failed apply fences the node. Verify these boundaries on restart as well as
+in memory. The process-local event journal has bounded retention and a boot ID. The audit sink
+counts failed writes. Neither provides a durable acknowledgement of a Raft command.
+
+| ID | Status | Risk and regression |
+| --- | --- | --- |
+| S2.1 | Reproduced, 127 | All five invalidation paths allowed early acquisition. An acquisition exactly at another deadline was refused. `QraftStateStoreSessionTest` exercises the command codec and snapshot path. Preserve the membership comparison precision and verify replay of old entries before changing the format. |
+| S2.2 | Pending | `QraftStateStore.restoreSnapshot` clears tables before processing later records. `ReplicaDeterminismTest` supplies a bad check declaration and compares both the previous index and all snapshot bytes after rejection. |
+| S2.3 | Pending | `LocalDefinitions.load` can discard one of two conflicting persisted service IDs and rewrite the file. `LocalDefinitionsTest` requires rejection and byte-for-byte preservation of both records. |
+| S2.4 | Pending | Registration and token readers coerce the version with `asInt()`. Token values pass through `asText()`. `RegistrationStoreTest` and `ClientTokensTest` check ambiguous documents, duplicate fields, invalid versions, non-text values, file preservation and withheld token values. |
+| S2.5 | Investigate | `RaftNode.persistInstalledSnapshot` unwraps the envelope before saving. Full restoration follows publication and compaction. Exercise valid framing with invalid application content and inspect the next restart. A fenced node alone does not prove recoverability. |
+| S2.6 | Investigate | `DurableFile.write` and `writePrivate` rename before forcing the directory. Inject a directory-force failure after rename. Compare the returned outcome, live registrations or tokens and the reopened file. A pre-rename failure test cannot establish this case. |
+
+## 3. Resource ownership and recovery
+
+| ID | Status | Risk and regression |
+| --- | --- | --- |
+| S3.1 | Pending | `QraftClient` acquires its data directory and creates an HTTP client before loading TLS. A constructor failure occurs before the launcher's cleanup block. `QraftClientTest` uses a missing CA file, checks both owned schedulers and attempts to reopen the directory immediately. Verify HTTP client cleanup too when remediating. |
+| S3.2 | Pending | Departure and termination each get the full shutdown timeout. `QraftClientTest` advances the injected clock during deregistration and checks the budget offered to the scheduler. Retain a monotonic deadline for live elapsed time. |
+| S3.3 | Investigate | Check directory ownership with work still running after termination reports false. A second process must not gain write access while the first can still change persisted state. Test cleanup when HTTP starts but DNS binding or subsequent startup fails. |
+
+## 4. API and runtime behaviour
+
+| ID | Status | Risk and regression |
+| --- | --- | --- |
+| S4.1 | Reproduced, 127 | Six Java client lock delays lost precision before reaching the server. `QraftApiSessionsTest` compares the original request with readback. UI tests are written but have yet to run. See the [lock-delay evidence](task-list-lock-delay-precision-2026-12-30.md). |
+| S4.2 | Pending | Prefix routing can turn a misspelled probe into a healthy response. `LocalApiServerTest` and `HttpApiServerReadinessTest` check four invalid paths against 404 and `not_found`, plus valid probes with a query. |
+| S4.3 | Pending | The existing zero-jitter expectation contradicted the documented retry floor. `ServerRetryPolicyTest` checks fixed and narrow windows. `QraftClientTest` checks the first attempt and reset after success. |
+| S4.4 | Pending | The five-second client DNS deadline can expire before the second server is tried. `QraftClientDnsTest` holds the first HTTP read and requires one DNS request to get the second server's answer. |
+| S4.5 | Investigate | Compare direct and forwarded write outcomes across leader changes, especially `outcome_unknown`. Verify the final committed value after restart before treating a timed-out write as absent or safe to replay. |
+
+## 5. Test effectiveness
+
+**S5.1 — Pending.** Three runtime test classes catch and discard every exception from
+`closeAsync().get(...)`. `RuntimeCleanupTest` exercises their actual teardown methods with a
+failed client close and a successful server close. It requires the original failure to reach the
+caller and checks reverse-order cleanup. The subprocess output audit must still run after a
+cleanup failure.
+
+Check existing broad exception assertions individually. For example, the launcher failure test
+in `QraftRuntimeApplicationTest` also checks the identity of the failure and that the other mode
+never started. A broad type alone does not establish a false positive. For time-sensitive tests
+use manual clocks, gates and controlled completions. Keep bounded waits for hang diagnosis.
+Verify concurrency tests repeatedly without retrying failed assertions away.
+
+## 6. Regression and failure injection
+
+Build 127's archived XML records these passing checks with zero skips. Counts are per class.
+
+| Boundary | Evidence from build 127 |
+| --- | --- |
+| Append, sync, suffix replacement and fencing | `RaftNodeLogSequencingTest` 15, `RaftNodeFollowerLogTest` 5, `RaftNodeApplyFailureTest` 2 |
+| Crash and restart with the real log | `RaftNodeRealStorageRecoveryTest` 7, `RaftLogStorageIntegrationTest` 5 |
+| Snapshot publication, transfer and recovery | `FileSnapshotStoreTest` 19, `RaftNodeInstalledSnapshotSequencingTest` 24, `RaftNodeInstalledSnapshotRealRecoveryTest` 8 |
+| Shutdown and event delivery | `RaftNodeShutdownSequencingTest` 11, `EventJournalTest` 6, `AuditFileSinkTest` 4 |
+
+The retained console includes attributed WAL transition, metadata persistence, snapshot operation,
+application, recovery storage and shutdown hook failures. Log counts can include repeated copies
+of one failure. Use test reports to count executions.
+
+- [ ] Run the pending regression tests on the pushed revision. Separate product failures,
+  test setup mistakes and unexpected logged failures. Record the first failing assertions by ID.
+- [ ] Reproduce remaining risks with controlled failures. Give each deliberate logged failure
+  its specific definition and test owner before running it. Keep messages and traces intact.
+- [ ] Remediate only reproduced defects. Verify unchanged state after refusal, exact outcomes
+  after restart and cleanup on every exit path.
+- [ ] Run the full Jenkins pipeline on the fixed revision, including Java, UI, end-to-end and
+  Docker suites. Verify crash recovery, quorum loss, interrupted snapshots, TLS and ACL cases.
+  Check the expected tests actually ran and investigate missing reports and unexpected skips.
+- [ ] Audit retained console, Maven, application, helper and Docker logs plus test reports.
+  Resolve every unattributed error and trace. Record suite counts, coverage, revision and any
+  unresolved risks before considering feature work again.

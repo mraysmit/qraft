@@ -55,7 +55,7 @@ class UnifiedRuntimeEndToEndTest {
     @TempDir
     Path temporaryDirectory;
 
-    private final List<RuntimeLifecycle> lifecycles = new ArrayList<>();
+    final List<RuntimeLifecycle> lifecycles = new ArrayList<>();
     private final String previousLogDirectory = System.getProperty("qraft.log.dir");
     private final String previousLogMode = System.getProperty("qraft.log.mode");
     private final HttpClient http = HttpClient.newBuilder()

@@ -17,11 +17,14 @@
 package dev.mars.qraft.server.config;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests that {@link AppConfig} takes an explicit node ID only from the document and allows a
@@ -32,6 +35,56 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * @version 1.0
  */
 class AppConfigNodeIdentityTest {
+    @Test
+    void trimmingMemberNamesCannotSilentlyTurnTwoServersIntoOne() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> AppConfig.fromJson("""
+                {"version":1,"server":{"id":"east","raft":{"nodes":{"east":"a:9080"," east ":"b:9080"}}}}
+                """));
+        assertTrue(error.getMessage().contains("server.raft.nodes"), error::getMessage);
+        assertTrue(error.getMessage().contains("east"), error::getMessage);
+    }
+
+    @Test
+    void aMemberNameCannotContainTheBootstrapSeparator() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> AppConfig.fromJson("""
+                {"version":1,"server":{"id":"a","raft":{"nodes":{"a":"a:9080","b=west":"b:9080"}}}}
+                """));
+        assertTrue(error.getMessage().contains("server.raft.nodes"), error::getMessage);
+        assertTrue(error.getMessage().contains("b=west"), error::getMessage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"peer", ":9080", "peer:", "peer:no", "peer:-1", "peer:65536",
+            "peer:9080:extra", "peer:9080:", "bad host:9080", "::1:9080", "[::1:9080", "[invalid]:9080"})
+    void aMalformedPeerAddressIsRefusedBeforeAnyConnectionIsAttempted(String address) {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> peer(address));
+        assertTrue(error.getMessage().contains("server.raft.nodes"), error::getMessage);
+        assertTrue(error.getMessage().contains("west"), error::getMessage);
+    }
+
+    @Test
+    void aRemotePeerNeedsAnAssignedPort() {
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> peer("west:0").validate());
+        assertTrue(error.getMessage().contains("server.raft.nodes"), error::getMessage);
+        assertTrue(error.getMessage().contains("west"), error::getMessage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"peer.example:1", "10.2.3.4:65535", "[2001:db8::42]:9080"})
+    void advertisedAddressesArePreservedWithoutResolvingOrBindingThem(String address) {
+        AppConfig config = peer(" " + address + " ");
+        config.validate();
+        assertEquals(address, config.getClusterMembers().get("west"));
+        assertEquals("east:19080", config.getClusterMembers().get("east"));
+        assertEquals(9080, config.getRaftPort());
+    }
+
+    private static AppConfig peer(String address) {
+        return AppConfig.fromJson("""
+                {"version":1,"server":{"id":"east","raft":{"nodes":{"east":"east:19080","west":"%s"}}}}
+                """.formatted(address));
+    }
+
     @Test
     void explicitNodeIdentityComesOnlyFromTheDocument() {
         System.setProperty("qraft.node.id", "must-not-win");

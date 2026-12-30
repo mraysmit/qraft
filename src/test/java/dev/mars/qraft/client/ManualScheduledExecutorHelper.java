@@ -46,6 +46,7 @@ final class ManualScheduledExecutorHelper extends AbstractExecutorService implem
     private long nowNanos;
     private long sequence;
     private boolean shutdown;
+    private Duration terminationBudget;
 
     /** Runs every task due within {@code duration} of the current time, then sets time to the end. */
     void advance(Duration duration) {
@@ -141,7 +142,12 @@ final class ManualScheduledExecutorHelper extends AbstractExecutorService implem
 
     @Override
     public synchronized boolean awaitTermination(long timeout, TimeUnit unit) {
+        terminationBudget = Duration.ofNanos(unit.toNanos(timeout));
         return shutdown;
+    }
+
+    synchronized Duration terminationBudget() {
+        return terminationBudget;
     }
 
     private synchronized <V> TaskHelper<V> enqueue(Callable<V> action, long delay, long period, TimeUnit unit) {

@@ -36,7 +36,7 @@ class ServerRetryPolicyTest {
     @Test
     void growsExponentiallyCapsAndUsesInjectedJitter() {
         ServerRetryPolicy minimumJitter = new ServerRetryPolicy(100, 1_000, () -> 0.0);
-        assertEquals(50, minimumJitter.delayMillis(0));
+        assertEquals(100, minimumJitter.delayMillis(0));
         assertEquals(100, minimumJitter.delayMillis(1));
         assertEquals(400, minimumJitter.delayMillis(3));
         assertEquals(500, minimumJitter.delayMillis(20));
@@ -44,6 +44,19 @@ class ServerRetryPolicyTest {
         ServerRetryPolicy maximumJitter = new ServerRetryPolicy(100, 1_000, () -> 0.999999);
         assertEquals(100, maximumJitter.delayMillis(0));
         assertEquals(1_000, maximumJitter.delayMillis(20));
+    }
+
+    @Test
+    void jitterStaysWithinBothConfiguredBoundsEvenWhenTheWindowIsNarrow() {
+        for (double sample : new double[] {0.0, 0.5, Math.nextDown(1.0)}) {
+            ServerRetryPolicy fixed = new ServerRetryPolicy(250, 250, () -> sample);
+            ServerRetryPolicy narrow = new ServerRetryPolicy(251, 300, () -> sample);
+            for (int retry : new int[] {0, 1, 2, Integer.MAX_VALUE}) {
+                assertEquals(250, fixed.delayMillis(retry));
+                long delay = narrow.delayMillis(retry);
+                assertTrue(delay >= 251 && delay <= 300, "retry " + retry + " gave " + delay + " ms");
+            }
+        }
     }
 
     @Test

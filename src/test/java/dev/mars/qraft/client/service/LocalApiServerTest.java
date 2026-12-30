@@ -20,9 +20,12 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.mars.qraft.client.config.ClientConfiguration;
 import dev.mars.qraft.testing.LogCapturesHelper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import java.net.InetAddress;
@@ -89,6 +92,26 @@ class LocalApiServerTest {
         assertTrue(health.isHealthy());
         health.shutdown();
         assertFalse(health.isHealthy());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/health/liveness", "/health/live/extra", "/health/readyz", "/health/ready/extra"})
+    void healthEndpointsReturnNotFoundForOtherPaths(String path) throws Exception {
+        ClientConfiguration config = ClientConfiguration.builder().nodeName("probe").dataDirectory(Path.of("data"))
+                .serverUrl("http://localhost").clientPort(0).build();
+        LocalApiServer api = new LocalApiServer(config, () -> true);
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            api.start();
+            assertEquals(200, get(client, api.port(), "/health/live?probe=1"));
+            assertEquals(200, get(client, api.port(), "/health/ready"));
+            HttpResponse<String> response = client.send(HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + api.port() + path)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(404, response.statusCode(), path);
+            assertEquals("not_found", new ObjectMapper().readTree(response.body()).path("code").asText());
+        } finally {
+            api.shutdown();
+        }
     }
 
     @Test

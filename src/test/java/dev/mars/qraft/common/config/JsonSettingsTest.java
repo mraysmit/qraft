@@ -18,6 +18,8 @@ package dev.mars.qraft.common.config;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -33,6 +35,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.1
  */
 class JsonSettingsTest{
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "null", "unparsed text"})
+    void aSecondDocumentOrTrailingGarbageCannotBeSilentlyIgnored(String suffix) {
+        String first = "{\"version\":1,\"server\":{\"id\":\"a\"}}";
+        assertEquals("Server configuration is not valid JSON",
+                refusal(() -> JsonSettings.readDocument(first + "\n" + suffix, "Server")));
+    }
 
     @Test
     void aDocumentIsReadIntoItsRootObject() {

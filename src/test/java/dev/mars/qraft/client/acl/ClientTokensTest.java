@@ -19,6 +19,8 @@ package dev.mars.qraft.client.acl;
 import dev.mars.qraft.common.acl.AclDefaultPolicy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +43,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class ClientTokensTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "false", "123", "\"first\",\"default\":\"second\""})
+    void ambiguousOrNonTextPersistedTokensAreRefusedWithoutChangingTheFile(String value) throws Exception {
+        Path file = directory.resolve(ClientTokens.PERSISTED_FILE);
+        String content = "{\"version\":1,\"tokens\":{\"default\":" + value + "}}";
+        Files.writeString(file, content);
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> ClientTokens.load(settings(true, Map.of()), directory));
+        assertTrue(failure.getMessage().contains(file.toString()));
+        assertFalse(failure.getMessage().contains("first"));
+        assertFalse(failure.getMessage().contains("second"));
+        assertEquals(content, Files.readString(file));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"version\":\"1\",\"tokens\":{}}",
+            "{\"version\":1.5,\"tokens\":{}}", "{\"version\":1,\"tokens\":{}} {}"})
+    void aTokenFileHasOneObjectWithAnIntegralVersion(String content) throws Exception {
+        Path file = directory.resolve(ClientTokens.PERSISTED_FILE);
+        Files.writeString(file, content);
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> ClientTokens.load(settings(true, Map.of()), directory));
+        assertTrue(failure.getMessage().contains(file.toString()));
+        assertEquals(content, Files.readString(file));
+    }
+
     @Test
     void corruptPersistedTokensAreNeverReplacedOrQuotedInAnError() throws Exception {
         Path file = directory.resolve(ClientTokens.PERSISTED_FILE);

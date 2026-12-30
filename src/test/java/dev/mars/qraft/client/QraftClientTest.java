@@ -28,8 +28,10 @@ import dev.mars.qraft.client.service.RegistrationClient;
 import dev.mars.qraft.common.Node;
 import dev.mars.qraft.common.QraftVersion;
 import dev.mars.qraft.common.ServiceDefinition;
+import dev.mars.qraft.common.tls.TlsSettings;
 import dev.mars.qraft.testing.LogCapturesHelper;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
@@ -44,6 +46,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -54,6 +57,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -80,6 +84,32 @@ class QraftClientTest {
     void stopServer() {
         if (server != null) {
             server.stop(0);
+        }
+    }
+
+    @Test
+    void aMissingTlsAuthorityReleasesTheDirectoryAndBothOwnedSchedulers() throws Exception {
+        TlsSettings tls = new TlsSettings("client.tls", dataDirectory.resolve("missing-ca.pem"),
+                Optional.empty(), Optional.empty(), List.of("TLSv1.3"));
+        ClientConfiguration config = ClientConfiguration.builder().nodeName("tls-client")
+                .dataDirectory(dataDirectory).clientPort(0).serverUrl("https://localhost").tls(tls).build();
+        ManualScheduledExecutorHelper checks = new ManualScheduledExecutorHelper();
+        try {
+            IllegalStateException failure = assertThrows(IllegalStateException.class,
+                    () -> new QraftClient(config, new ServerRetryPolicy(10, 100, () -> 0.0),
+                            Clock.systemUTC(), scheduler, checks));
+            assertTrue(failure.getMessage().contains("client.tls.caFile"), failure::getMessage);
+            assertAll(
+                    () -> assertTrue(scheduler.isTerminated(), "registration scheduler"),
+                    () -> assertTrue(checks.isTerminated(), "check scheduler"),
+                    () -> {
+                        try (ClientDataDirectory reopened = ClientDataDirectory.open(dataDirectory)) {
+                            assertFalse(reopened.nodeId().isBlank());
+                        }
+                    });
+        } finally {
+            scheduler.shutdownNow();
+            checks.shutdownNow();
         }
     }
 
@@ -340,12 +370,12 @@ class QraftClientTest {
 
         try {
             assertFalse(client.start().get(10, TimeUnit.SECONDS));
-            // With a zero jitter sample, retry n waits half of min(10 ms * 2^n, 100 ms).
-            assertEquals(Duration.ofMillis(5), scheduler.nextDelay());
+            // A zero jitter sample reaches the floor, including on the first attempt after a reset.
+            assertEquals(Duration.ofMillis(10), scheduler.nextDelay());
             advanceToRegistration(2, registrations);
-            assertEquals(Duration.ofMillis(10), scheduler.nextDelay(), "the second retry waits longer");
+            assertEquals(Duration.ofMillis(10), scheduler.nextDelay());
             advanceToRegistration(3, registrations);
-            assertEquals(Duration.ofMillis(20), scheduler.nextDelay(), "the third retry waits longer again");
+            assertEquals(Duration.ofMillis(20), scheduler.nextDelay(), "the third retry waits longer");
 
             scheduler.advance(scheduler.nextDelay());
             awaitTrue(() -> registrations.get() == 4 && scheduler.pendingCount() == 2,
@@ -354,7 +384,7 @@ class QraftClientTest {
 
             scheduler.advance(Duration.ofMillis(config.getHeartbeatInterval()));
             awaitTrue(() -> scheduler.pendingCount() == 3, "the rejected heartbeat schedules a retry");
-            assertEquals(Duration.ofMillis(5), scheduler.nextDelay(),
+            assertEquals(Duration.ofMillis(10), scheduler.nextDelay(),
                     "a successful registration restarts the backoff");
         } finally {
             client.shutdown().get(10, TimeUnit.SECONDS);
@@ -656,6 +686,33 @@ class QraftClientTest {
         assertEquals("node", events.get(2));
         assertFalse(client.localApi().isHealthy());
         assertTrue(client.isTerminated());
+    }
+
+    @RepeatedTest(3)
+    void theTerminationWaitOnlyGetsTheBudgetLeftAfterDeregistration() throws Exception {
+        MutableClockHelper clock = new MutableClockHelper(Instant.parse("2026-12-30T00:00:00Z"));
+        Duration spent = Duration.ofSeconds(20);
+        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext(NodeAnswerHelper.REGISTER, NodeAnswerHelper::accept);
+        server.createContext(NodeAnswerHelper.DEREGISTER, exchange -> {
+            clock.advance(spent);
+            NodeAnswerHelper.accept(exchange);
+        });
+        server.start();
+        ClientConfiguration config = clientConfigWithoutServices();
+        Duration total = Duration.ofMillis(config.getShutdownTimeoutMs());
+        QraftClient client = new QraftClient(config, new ServerRetryPolicy(10, 100, () -> 0.0),
+                clock, scheduler, new ManualScheduledExecutorHelper());
+        try {
+            assertTrue(client.start().get(10, TimeUnit.SECONDS));
+            assertTrue(client.shutdown().get(10, TimeUnit.SECONDS));
+            assertTrue(client.isTerminated());
+            Duration budget = scheduler.terminationBudget();
+            assertTrue(budget.isPositive() && budget.compareTo(total.minus(spent)) <= 0,
+                    "after deregistration the executor was offered " + budget + " of " + total);
+        } finally {
+            client.shutdown().get(10, TimeUnit.SECONDS);
+        }
     }
 
     @Test
@@ -1036,7 +1093,7 @@ class QraftClientTest {
 
     /** Test clock helper that lets the enclosing tests advance time explicitly. */
     private static final class MutableClockHelper extends Clock {
-        private Instant instant;
+        private volatile Instant instant;
 
         private MutableClockHelper(Instant instant) { this.instant = instant; }
         private void advance(Duration duration) { instant = instant.plus(duration); }

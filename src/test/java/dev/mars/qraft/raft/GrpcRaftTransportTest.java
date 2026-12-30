@@ -189,6 +189,15 @@ class GrpcRaftTransportTest {
     // ========== BASIC CONNECTIVITY TESTS ==========
 
     @Test
+    void aBracketedAddressKeepsTheEntireHostWhenDiallingThePeer() throws Exception {
+        // An IPv4-mapped literal also reaches the fixture on hosts without a native IPv6 loopback.
+        GrpcRaftTransport transport = startedTransport(Map.of("target", "[::ffff:127.0.0.1]:" + targetPort));
+        VoteResponse response = decided(transport.sendVoteRequest("target", vote(1, "client")));
+        assertTrue(response.getVoteGranted());
+        assertEquals(1, targetNode.getCurrentTerm());
+    }
+
+    @Test
     @DisplayName("A vote request reaches the peer, and the peer's decision comes back")
     void aVoteRequestReachesThePeerAndItsDecisionComesBack() throws Exception {
         GrpcRaftTransport transport = startedTransport(Map.of("target", "localhost:" + targetPort));

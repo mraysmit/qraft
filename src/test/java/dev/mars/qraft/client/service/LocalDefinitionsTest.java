@@ -33,6 +33,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -92,6 +94,23 @@ class LocalDefinitionsTest {
 
     private static ServiceDefinition named(LocalDefinitions definitions, String id) {
         return definitions.services().stream().filter(service -> service.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void restartRefusesConflictingPersistedRegistrationsWithoutRewritingTheFile() throws Exception {
+        Path file = directory.resolve(RegistrationStore.FILE_NAME);
+        // A second record has the same ID and a different destination. Neither record has priority.
+        String conflicting = """
+                {"version":1,"services":[
+                    {"id":"api","name":"api","address":"10.0.0.5","port":8080},
+                    {"id":"api","name":"api","address":"10.0.0.5","port":9090}
+                ],"checks":[]}
+                """;
+        Files.writeString(file, conflicting);
+        byte[] before = Files.readAllBytes(file);
+        assertAll(
+                () -> assertThrows(IllegalStateException.class, () -> open(List.of(), List.of())),
+                () -> assertArrayEquals(before, Files.readAllBytes(file), "keep both records for recovery"));
     }
 
     @Test

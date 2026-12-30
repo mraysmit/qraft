@@ -17,6 +17,7 @@
 package dev.mars.qraft.client;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import dev.mars.qraft.client.config.ClientConfiguration;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.server.QraftServerService;
@@ -39,7 +40,9 @@ import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -75,10 +78,14 @@ class QraftClientDnsTest {
     }
 
     private static Set<String> lookup(int port, String name, String type) {
+        return lookup(port, name, type, 2000);
+    }
+
+    private static Set<String> lookup(int port, String name, String type, int timeoutMs) {
         Hashtable<String, String> env = new Hashtable<>();
         env.put("java.naming.factory.initial", "com.sun.jndi.dns.DnsContextFactory");
         env.put("java.naming.provider.url", "dns://127.0.0.1:" + port);
-        env.put("com.sun.jndi.dns.timeout.initial", "2000");
+        env.put("com.sun.jndi.dns.timeout.initial", Integer.toString(timeoutMs));
         env.put("com.sun.jndi.dns.timeout.retries", "1");
         try {
             DirContext context = new InitialDirContext(env);
@@ -105,6 +112,59 @@ class QraftClientDnsTest {
             found = lookup(port, name, type);
         }
         return found;
+    }
+
+    @Test
+    void aSilentFirstServerLeavesTimeForTheNextServerToAnswerTheSameDnsQuery() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger firstReads = new AtomicInteger();
+        AtomicInteger secondReads = new AtomicInteger();
+        HttpServer first = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        HttpServer second = HttpServer.create();
+        try {
+            second.bind(new InetSocketAddress("127.0.0.1", 0), 0);
+            for (HttpServer seed : List.of(first, second)) {
+                seed.createContext(NodeAnswerHelper.REGISTER, NodeAnswerHelper::accept);
+                seed.createContext(NodeAnswerHelper.DEREGISTER, NodeAnswerHelper::accept);
+                seed.createContext("/v1/catalog/", exchange -> NodeAnswerHelper.send(exchange, 200, "[]"));
+            }
+            first.createContext("/v1/health/service/web", exchange -> {
+                firstReads.incrementAndGet();
+                try (exchange) {
+                    release.await(60, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            second.createContext("/v1/health/service/web", exchange -> {
+                secondReads.incrementAndGet();
+                NodeAnswerHelper.send(exchange, 200, """
+                        [{"service":{"address":"10.0.0.21","port":8080,"health":"passing"}}]""");
+            });
+            first.start();
+            second.start();
+            ClientConfiguration config = ClientConfiguration.fromJson(JSON.writeValueAsString(Map.of(
+                    "version", 1, "client", Map.of("nodeName", "dns-client", "dataDirectory", directory.toString(),
+                            "httpPort", 0, "bindAddress", "127.0.0.1", "dns", Map.of("port", 0)),
+                    "servers", Map.of("requestTimeoutMs", 12_000, "urls", List.of(
+                            "http://127.0.0.1:" + first.getAddress().getPort(),
+                            "http://127.0.0.1:" + second.getAddress().getPort())))));
+            client = new QraftClient(config);
+            assertTrue(client.start().get(10, TimeUnit.SECONDS));
+            // Hold the first read until the result is known. The DNS client sends a single query.
+            Set<String> answer = lookup(client.dnsPort().orElseThrow(), "web.service.qraft", "A", 30_000);
+            assertEquals(1, firstReads.get());
+            assertEquals(Set.of("10.0.0.21"), answer);
+            assertEquals(1, secondReads.get());
+        } finally {
+            release.countDown();
+            try {
+                if (client != null) client.shutdown().get(30, TimeUnit.SECONDS);
+            } finally {
+                second.stop(0);
+                first.stop(0);
+            }
+        }
     }
 
     @Test

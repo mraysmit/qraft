@@ -29,6 +29,8 @@ import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -77,6 +79,18 @@ class HttpApiServerReadinessTest {
             InMemoryTransportSimulatorFixture.clearAllTransports();
             http.close();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/health/liveness", "/health/live/extra", "/health/readyz", "/health/ready/extra"})
+    void healthEndpointsReturnNotFoundForOtherPaths(String path) throws Exception {
+        HttpApiServer server = serve(startCluster(Set.of("a"), Set.of("a")).get("a"));
+        cluster.elect(nodes.get("a"));
+        assertEquals(200, get(server, "/health/live?probe=1").statusCode());
+        assertEquals(200, get(server, "/health/ready").statusCode());
+        HttpResponse<String> response = get(server, path);
+        assertEquals(404, response.statusCode(), path);
+        assertEquals("not_found", JSON.readTree(response.body()).path("code").asText());
     }
 
     @Test

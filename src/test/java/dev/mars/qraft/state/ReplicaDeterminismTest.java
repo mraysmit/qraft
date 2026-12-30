@@ -49,6 +49,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -115,6 +117,22 @@ class ReplicaDeterminismTest {
 
         assertEquals(first, second, "replaying an entry must not read the replaying node's clock");
         assertEquals(Instant.EPOCH, first.timestamp());
+    }
+
+    @Test
+    void anUnreadableCheckDeclarationCannotPartiallyReplaceTheLiveReplica() {
+        QraftStateStore store = new QraftStateStore();
+        store.apply(NodeCommand.register(Node.of("kept", "10.0.0.1", null, null, Map.of()), NANOS));
+        store.setLastAppliedIndex(17);
+        byte[] before = store.takeSnapshot();
+        byte[] invalid = """
+                {"nodes":{},"heartbeatSequences":{},"services":[],"declaredChecks":[null],"lastAppliedIndex":24}
+                """.getBytes(StandardCharsets.UTF_8);
+
+        assertAll(
+                () -> assertThrows(IllegalStateException.class, () -> store.restoreSnapshot(invalid)),
+                () -> assertEquals(17, store.getLastAppliedIndex()),
+                () -> assertArrayEquals(before, store.takeSnapshot(), "the rejected restore must leave all tables intact"));
     }
 
     @Test

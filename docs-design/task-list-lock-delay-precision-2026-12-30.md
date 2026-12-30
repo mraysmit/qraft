@@ -10,6 +10,18 @@ All coverage checks passed, with 7,625 of 9,095 Java branches covered (83.84%). 
 353,242 lines in 968 files, including 26 helper logs and 220 Docker logs. It found no unexplained
 errors or stack traces.
 
+[Build 127](http://192.168.137.32:8080/job/Qraft/127/) on `1ea0754` reproduced C1 and C2. Of
+2,364 Java tests, 12 failed, with no errors or skips. The audit read 224,041 lines across 632
+files including 13 helper logs and 297 pairs of test reports. The 12 failures account for all
+unflagged stack traces. The build stopped before C3, the coverage report and later suites.
+
+- C1 reproduced early acquisition for all five invalidation paths and late acquisition at the exact
+  deadline. Session destruction and KV acquisition encode epoch milliseconds. Node commands also
+  truncate their timestamps before encoding. Preserve millisecond membership comparisons separately
+  from the precise instant used for session invalidation.
+- C2 reproduced six truncated delays. The Java client formats the requested duration through
+  `Duration.toMillis()` before sending the create request.
+
 ## C1. Enforce the full delay
 
 [Consul sessions](https://developer.hashicorp.com/consul/docs/automate/session) protect a released key for
