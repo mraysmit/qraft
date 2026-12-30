@@ -15,26 +15,36 @@ branches is the ceiling of 0.90 times the current total.
 
 At this size, 8,186 covered branches are required, another 561.
 
+## Audited progress
+
+[Build 132](http://192.168.137.32:8080/job/Qraft/132/) on `d832c50` covered 8,160 of
+9,180 branches (88.89%), 16,739 of 17,790 lines (94.09%) and 3,663 of 3,812 methods
+(96.09%). At this size, 8,262 covered branches reach 90%, leaving 102. The next candidates
+are Raft transitions and recovery (`RaftNode`, 173 missed), HTTP responses (`HttpApiServer`,
+96), catalog failover (`HttpCatalogClient`, 29), startup (`QraftRuntimeApplication`, 22) and
+transport failures (`GrpcRaftTransport`, 21). Select cases with observable effects on callers,
+persisted state or resource ownership.
+
 ## First batch
 
-The tests below are written and await their first Jenkins run. The separate
-[lock delay regressions](task-list-lock-delay-precision-2026-12-30.md) also await their first run.
+The first batch and [lock delay regressions](task-list-lock-delay-precision-2026-12-30.md)
+ran in the [stabilisation review](task-list-stabilisation-2026-12-30.md).
 
-- [ ] Check replicated writes and snapshots, invalid session and tenancy inputs, and preservation
+- [x] Check replicated writes and snapshots, invalid session and tenancy inputs, and preservation
   of existing roles, methods and binding rules after rejected changes.
-- [ ] Check malformed catalog and observation replies, client configuration and persisted data,
+- [x] Check malformed catalog and observation replies, client configuration and persisted data,
   missing records, and command-line handling of conditional writes and access decisions.
-- [ ] Check HTTP input validation and stored state after refused writes, DNS responses, event
+- [x] Check HTTP input validation and stored state after refused writes, DNS responses, event
   queries, JWT validation and administrative interface paths.
-- [ ] Check Raft construction, transport shutdown, snapshot storage and session expiry. Account
+- [x] Check Raft construction, transport shutdown, snapshot storage and session expiry. Account
   for each refused or failed lapse submission in the intentional error audit.
 
 ## Verification and follow-up
 
-- [ ] Run Jenkins on the pushed revision. Inspect the first failure of each regression before
+- [x] Run Jenkins on the pushed revision. Inspect the first failure of each regression before
   changing production code. Audit the console, retained Maven and application output, helper
   logs, Docker archives and test reports for each run.
-- [ ] Record the new counts and gap from the report for that revision. Rank remaining missed
+- [x] Record the new counts and gap from the report for that revision. Rank remaining missed
   branches by observable behaviour and use the results to select each subsequent batch.
 - [ ] Verify at least 90% branch coverage on a successful, fully audited build, record the
   revision and results, and archive this list.
