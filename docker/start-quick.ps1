@@ -32,6 +32,15 @@ function Show-Help {
     Write-Host "Each cluster type keeps its own data volumes, qraft-<type>_server<n>-data. clean removes them." -ForegroundColor Yellow
 }
 
+function Write-QraftServerUrl {
+    param([string]$ComposeFile, [string]$Server)
+    $mapping = docker compose -f $ComposeFile port $Server 8080
+    if ($LASTEXITCODE -ne 0 -or "$mapping" -notmatch ':(\d+)$') {
+        throw "No published HTTP port for $Server"
+    }
+    Write-Host "  ${Server}: http://localhost:$($Matches[1])" -ForegroundColor White
+}
+
 function Start-Cluster {
     param([string]$Type)
 
@@ -50,15 +59,8 @@ function Start-Cluster {
     if ($LASTEXITCODE -eq 0) {
         Write-Host "Cluster started successfully!" -ForegroundColor Green
         Write-Host ""
-        Write-Host "Services available at:" -ForegroundColor Yellow
-        Write-Host "  - Server 1: http://localhost:8081" -ForegroundColor White
-        Write-Host "  - Server 2: http://localhost:8082" -ForegroundColor White
-        Write-Host "  - Server 3: http://localhost:8083" -ForegroundColor White
-        
-        if ($Type -eq "5node" -or $Type -eq "network-test") {
-            Write-Host "  - Server 4: http://localhost:8084" -ForegroundColor White
-            Write-Host "  - Server 5: http://localhost:8085" -ForegroundColor White
-        }
+        $count = if ($Type -eq "3node") { 3 } else { 5 }
+        foreach ($number in 1..$count) { Write-QraftServerUrl $composeFile "server$number" }
     } else {
         Write-Host "Failed to start cluster!" -ForegroundColor Red
     }

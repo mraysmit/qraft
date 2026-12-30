@@ -617,7 +617,9 @@ its configuration (90 seconds by default). `GET /v1/client/self` reports each co
 | GET | `/v1/client/metrics` | `format=prometheus` only | `client:read` | The client's metrics as JSON, or in Prometheus text format |
 
 A replaced token is kept across a restart only with `client.acl.enableTokenPersistence`, and is never logged or
-answered. When it cannot be kept, the route answers 500 `token_not_kept` and nothing changes.
+answered. Failure before replacing the file returns 500 `token_not_kept` and leaves the token unchanged.
+If the replacement succeeds but syncing the directory fails, the new token is in use. The route returns
+500 `durability_uncertain` with `retryable` false because the change may be lost in a crash.
 
 The metrics are `qraft.client.ready`, `qraft.client.last_contact_age_seconds` (-1 before any server has answered),
 `qraft.client.server` (1, labelled with the `endpoint` the client tries first) and `qraft.client.reconciliations` by
@@ -628,9 +630,11 @@ format they are `qraft_client_ready`, `qraft_client_last_contact_age_seconds`, `
 ### 5.3 Services, checks and maintenance
 
 These routes change the client's own definitions. A write answers once the change is kept in the data directory and
-has taken effect locally; the client then reconciles with the servers. A change that cannot be kept answers 500
-`registration_not_kept` and nothing changes. Service and check bodies use the same JSON form as the client's
-configuration file.
+has taken effect locally. The client then reconciles with the servers. Failure before replacing the file
+returns 500 `registration_not_kept` and leaves the definitions unchanged. If a directory sync fails after
+replacement, the definitions change locally and reconciliation proceeds. The route returns 500
+`durability_uncertain` with `retryable` false. Read back the current state before deciding on another
+write. Service and check bodies use the same JSON form as the client's configuration file.
 
 | Method | Path | Parameters | ACL | Purpose |
 |---|---|---|---|---|

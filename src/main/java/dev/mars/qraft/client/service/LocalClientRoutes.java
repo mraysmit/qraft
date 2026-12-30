@@ -143,6 +143,12 @@ public final class LocalClientRoutes {
         } catch (IllegalArgumentException unusable) {
             api.error(exchange, 400, "invalid_request", unusable.getMessage(), false, Map.of());
             return;
+        } catch (dev.mars.qraft.common.storage.DurableFile.PublishedFileException published) {
+            LOGGER.error("The {} token was replaced but directory sync failed: {}", kind.get().apiName(),
+                    published.toString(), published);
+            api.error(exchange, 500, "durability_uncertain",
+                    "The new token is in use, but it may not survive a crash", false, Map.of());
+            return;
         } catch (IOException failure) {
             LOGGER.error("The {} token could not be kept in the data directory: {}", kind.get().apiName(),
                     failure.toString(), failure);

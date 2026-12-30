@@ -436,7 +436,7 @@ public final class ClientConfiguration {
             requireNonBlank("catalog.namespace", namespace);
             requireNonBlank("logging.directory", loggingDirectory);
             if (serverUrls.isEmpty()) throw new IllegalArgumentException("servers.urls is required");
-            // Port 0 asks the system for any free port; the client registers the port it actually bound.
+            // Port 0 asks the system for any free port. LocalApiServer.port() reports the bound port.
             if (clientPort < 0 || clientPort > 65_535) throw new IllegalArgumentException("client.httpPort is invalid");
             if (overlapsDns()) {
                 throw new IllegalArgumentException("client.httpPort and client.dns.port share a listening address");

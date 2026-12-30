@@ -77,6 +77,30 @@ class QraftClientDnsTest {
         }
     }
 
+    @Test
+    void dnsBindFailureAfterHttpStartupReleasesTheListenerAndDirectory() throws Exception {
+        String logDirectory = System.getProperty("qraft.log.dir");
+        Path data = directory.resolve("data");
+        try (var occupied = new java.net.ServerSocket(0, 1, java.net.InetAddress.ofLiteral("127.0.0.1"))) {
+            Path file = directory.resolve("client.json");
+            JSON.writeValue(file.toFile(), Map.of("version", 1,
+                    "client", Map.of("nodeName", "dns-conflict", "dataDirectory", data.toString(), "httpPort", 0,
+                            "bindAddress", "127.0.0.1", "dns", Map.of("host", "127.0.0.1", "port", occupied.getLocalPort())),
+                    "servers", Map.of("urls", java.util.List.of("http://127.0.0.1"))));
+            var refused = org.junit.jupiter.api.Assertions.assertThrows(java.io.UncheckedIOException.class,
+                    () -> QraftClient.launch(file, config -> client = new QraftClient(config), QraftClient::start,
+                            QraftClient::shutdown));
+            assertTrue(refused.getCause() instanceof java.net.BindException, refused::getMessage);
+            assertTrue(client.isTerminated());
+            try (var reopened = ClientDataDirectory.open(data)) {
+                assertEquals(client.nodeId(), reopened.nodeId());
+            }
+        } finally {
+            if (logDirectory == null) System.clearProperty("qraft.log.dir");
+            else System.setProperty("qraft.log.dir", logDirectory);
+        }
+    }
+
     private static Set<String> lookup(int port, String name, String type) {
         return lookup(port, name, type, 2000);
     }

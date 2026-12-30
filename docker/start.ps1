@@ -3,21 +3,31 @@ param(
     [string]$Service = "help"
 )
 
+function Write-QraftServerUrl {
+    param([string]$ComposeFile, [string]$Server)
+    $mapping = docker compose -f $ComposeFile port $Server 8080
+    if ($LASTEXITCODE -ne 0 -or "$mapping" -notmatch ':(\d+)$') {
+        throw "No published HTTP port for $Server"
+    }
+    Write-Host "  ${Server}: http://localhost:$($Matches[1])" -ForegroundColor White
+}
+
 switch ($Service) {
     "cluster" {
         & (Join-Path $PSScriptRoot "build-runtime.ps1")
         Write-Host "Starting Qraft single-server development environment..." -ForegroundColor Green
-        docker compose -f "$PSScriptRoot/compose/docker-compose-single-server.yml" up -d --build
-        Write-Host "Server with embedded HTTP API available at http://localhost:8080" -ForegroundColor Cyan
+        $file = "$PSScriptRoot/compose/docker-compose-single-server.yml"
+        docker compose -f $file up -d --build
+        if ($LASTEXITCODE -ne 0) { throw "Failed to start server" }
+        Write-QraftServerUrl $file "server"
     }
     "multinode" {
         & (Join-Path $PSScriptRoot "build-runtime.ps1")
         Write-Host "Starting Qraft multi-node cluster..." -ForegroundColor Green
-        docker compose -f "$PSScriptRoot/compose/docker-compose-cluster.yml" up -d --build
-        Write-Host "Multi-node cluster available at:" -ForegroundColor Cyan
-        Write-Host "  - API Node 1: http://localhost:8081" -ForegroundColor White
-        Write-Host "  - API Node 2: http://localhost:8082" -ForegroundColor White
-        Write-Host "  - API Node 3: http://localhost:8083" -ForegroundColor White
+        $file = "$PSScriptRoot/compose/docker-compose-cluster.yml"
+        docker compose -f $file up -d --build
+        if ($LASTEXITCODE -ne 0) { throw "Failed to start cluster" }
+        foreach ($number in 1..3) { Write-QraftServerUrl $file "server$number" }
     }
     "stop" {
         Write-Host "Stopping services..." -ForegroundColor Yellow

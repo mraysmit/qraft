@@ -4,19 +4,30 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$SCRIPT_DIR"
 
+show_server() {
+  mapping=$(docker compose -f "$file" port "$1" 8080)
+  port=${mapping##*:}
+  case "$port" in
+    ''|*[!0-9]*) echo "No published HTTP port for $1" >&2; exit 1 ;;
+  esac
+  printf '%s: http://localhost:%s\n' "$1" "$port"
+}
+
 service=${1:-help}
 case "$service" in
   cluster)
     sh "$SCRIPT_DIR/build-runtime.sh"
     echo "Starting Qraft single-server development environment..."
-    docker compose -f compose/docker-compose-single-server.yml up -d --build
-    echo "Server with embedded HTTP API available at http://localhost:8080"
+    file=compose/docker-compose-single-server.yml
+    docker compose -f "$file" up -d --build
+    show_server server
     ;;
   multinode)
     sh "$SCRIPT_DIR/build-runtime.sh"
     echo "Starting Qraft multi-node cluster..."
-    docker compose -f compose/docker-compose-cluster.yml up -d --build
-    echo "Servers available at http://localhost:8081, :8082, and :8083"
+    file=compose/docker-compose-cluster.yml
+    docker compose -f "$file" up -d --build
+    for server in server1 server2 server3; do show_server "$server"; done
     ;;
   stop)
     for file in docker-compose-single-server.yml docker-compose-cluster.yml docker-compose-5node.yml docker-compose-network-test.yml; do

@@ -396,11 +396,16 @@ public final class LocalRegistrationRoutes {
         return reason == null || reason.isBlank() ? defaultReason : reason;
     }
 
-    /** Runs {@code change}; when it cannot be kept, answers so and says false. Nothing has changed then. */
+    /** Reports whether a change completed durably. A failed directory sync follows publication. */
     private boolean keep(HttpExchange exchange, Change change) throws IOException {
         try {
             change.run();
             return true;
+        } catch (dev.mars.qraft.common.storage.DurableFile.PublishedFileException published) {
+            LOGGER.error("A registration changed but directory sync failed: {}", published.toString(), published);
+            api.error(exchange, 500, "durability_uncertain",
+                    "The change is in effect, but it may not survive a crash", false, Map.of());
+            return false;
         } catch (IOException failure) {
             LOGGER.error("A registration could not be kept in the data directory: {}", failure.toString(), failure);
             api.error(exchange, 500, "registration_not_kept", "The registration could not be kept in the data "

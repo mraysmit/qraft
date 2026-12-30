@@ -330,7 +330,7 @@ optional.
 | `dataDirectory` | string | | Required. A non-blank path. | The client's own directory. It is created if missing and locked (`client.lock`) so only one client uses it. It holds the node ID (`node-id`), the registrations the client keeps, and `acl-tokens.json` when token persistence is on. |
 | `address` | string | the local host's IP address, or `127.0.0.1` if it cannot be read | Non-blank. | The address the node is registered with. It is also the address of a service registered through the local API without one. |
 | `bindAddress` | string | the loopback address | An IP address. A host name is refused: `client.bindAddress must be an IP address, such as 127.0.0.1 or 0.0.0.0`. | Address the local API listens on, as Consul's `client_addr`. |
-| `httpPort` | integer | `8080` | 0 to 65535; 0 takes any free port, and the client registers the port it bound. | Port of the local API. HTTP and DNS cannot use the same nonzero TCP port on overlapping addresses. |
+| `httpPort` | integer | `8080` | 0 to 65535; 0 takes any free port. The node registration carries the address and no API port. | Port of the local API. HTTP and DNS cannot use the same nonzero TCP port on overlapping addresses. |
 | `heartbeatIntervalMs` | integer | `30000` | At least 1. | How often the client sends its node's heartbeat and reconciles its services with the catalog. Keep it well below the servers' `server.health.nodeTtlMs`. |
 | `shutdownTimeoutMs` | integer | `30000` | At least 1. | One deadline covers departure and termination. The client reserves the last tenth for stopping workers. |
 | `datacenter` | string | `"default"` | Non-blank. | The node's datacenter. |

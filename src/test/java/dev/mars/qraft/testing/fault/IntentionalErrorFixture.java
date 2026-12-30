@@ -136,13 +136,13 @@ public enum IntentionalErrorFixture {
 
     /** The token file was replaced, but the test directory cannot be synced. */
     CLIENT_TOKEN_SYNC_FAILURE("dev.mars.qraft.client.service.LocalClientRoutes", Level.ERROR,
-            "The default token could not be kept in the data directory: "
+            "The default token was replaced but directory sync failed: "
                     + "dev\\.mars\\.qraft\\.common\\.storage\\.DurableFile\\$PublishedFileException: "
                     + "File replaced, but directory sync failed and durability is uncertain"),
 
     /** The service file was replaced, but the test directory cannot be synced. */
     CLIENT_REGISTRATION_SYNC_FAILURE("dev.mars.qraft.client.service.LocalRegistrationRoutes", Level.ERROR,
-            "A registration could not be kept in the data directory: "
+            "A registration changed but directory sync failed: "
                     + "dev\\.mars\\.qraft\\.common\\.storage\\.DurableFile\\$PublishedFileException: "
                     + "File replaced, but directory sync failed and durability is uncertain"),
 

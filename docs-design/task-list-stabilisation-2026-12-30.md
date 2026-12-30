@@ -27,6 +27,22 @@ lock conflict, bad snapshot and vote parsing exception account for the unflagged
 [Build 129](http://192.168.137.32:8080/job/Qraft/129/) on `7e4ddf7` passed all 2,427 Java tests
 including the original lock command bytes, precision checks, malformed entries and teardown.
 Six UI formatting cases and the destruction review reproduced S4.1 in the browser layer.
+The other 485 UI tests passed. The audit covered 635 files and 225,138 lines including 13
+helper logs. Only the UI tests and consequent build failure needed investigation.
+
+[Build 130](http://192.168.137.32:8080/job/Qraft/130/) on `8addd16` included the display fix.
+Four of 2,431 Java tests failed. The audit read 224,587 lines in 635 files, including 13 helper
+logs. The unflagged fencing error was a real consequence of publishing bad snapshot data.
+A valid envelope with a null declaration replaced the snapshot and removed WAL indexes 1–4.
+The fix prepares the restore on isolated state before saving anything or compacting the WAL.
+The JDK ZIP filesystem allowed replacement but refused a directory channel. Both the token and
+the service were visible after reopening while the running client retained the old state.
+A blocked worker also outlived the directory lock.
+
+[Build 131](http://192.168.137.32:8080/job/Qraft/131/) on `0bd44f4` passed all four regressions,
+including a real WAL restart. The API test then showed that callers were still told the two
+published changes had no effect. `LocalApiAclTest` checks both responses, the retry flag and
+secret handling.
 
 **Reproduced** means a regression failed for the intended reason. **Pending** means a test is
 written and awaits its first run. **Investigate** means a risk requires more evidence before
@@ -62,8 +78,8 @@ counts failed writes. Neither provides a durable acknowledgement of a Raft comma
 | S2.2 | Java passed, 129 | `QraftStateStore.restoreSnapshot` clears tables before processing later records. `ReplicaDeterminismTest` supplies a bad check declaration and compares both the previous index and all snapshot bytes after rejection. |
 | S2.3 | Java passed, 129 | `LocalDefinitions.load` can discard one of two conflicting persisted service IDs and rewrite the file. `LocalDefinitionsTest` requires rejection and byte-for-byte preservation of both records. |
 | S2.4 | Java passed, 129 | Registration and token readers coerce the version with `asInt()`. Token values pass through `asText()`. `RegistrationStoreTest` and `ClientTokensTest` check ambiguous documents, duplicate fields, invalid versions, non-text values, file preservation and withheld token values. |
-| S2.5 | Investigate | `RaftNode.persistInstalledSnapshot` unwraps the envelope before saving. Full restoration follows publication and compaction. Exercise valid framing with invalid application content and inspect the next restart. A fenced node alone does not prove recoverability. |
-| S2.6 | Investigate | `DurableFile.write` and `writePrivate` rename before forcing the directory. Inject a directory-force failure after rename. Compare the returned outcome, live registrations or tokens and the reopened file. A pre-rename failure test cannot establish this case. |
+| S2.5 | Passed, 131 | `RaftNode.persistInstalledSnapshot` unwraps the envelope before saving. Full restoration follows publication and compaction. Exercise valid framing with invalid application content and inspect the next restart. A fenced node alone does not prove recoverability. |
+| S2.6 | Storage passed, API reproduced, 131 | `DurableFile.write` and `writePrivate` rename before forcing the directory. Inject a directory-force failure after rename. Compare the returned outcome, live registrations or tokens and the reopened file. A pre-rename failure test cannot establish this case. |
 
 ## 3. Resource ownership and recovery
 
@@ -71,7 +87,7 @@ counts failed writes. Neither provides a durable acknowledgement of a Raft comma
 | --- | --- | --- |
 | S3.1 | Java passed, 129 | `QraftClient` acquires its data directory and creates an HTTP client before loading TLS. A constructor failure occurs before the launcher's cleanup block. `QraftClientTest` uses a missing CA file, checks both owned schedulers and attempts to reopen the directory immediately. Verify HTTP client cleanup too when remediating. |
 | S3.2 | Java passed, 129 | Departure and termination each get the full shutdown timeout. `QraftClientTest` advances the injected clock during deregistration and checks the budget offered to the scheduler. Retain a monotonic deadline for live elapsed time. |
-| S3.3 | Investigate | Check directory ownership with work still running after termination reports false. A second process must not gain write access while the first can still change persisted state. Test cleanup when HTTP starts but DNS binding or subsequent startup fails. |
+| S3.3 | Ownership passed, 131 | Check directory ownership with work still running after termination reports false. A second process must not gain write access while the first can still change persisted state. Test cleanup when HTTP starts but DNS binding or subsequent startup fails. |
 
 ## 4. API and runtime behaviour
 

@@ -339,6 +339,45 @@ class QraftServerWriteForwardingTest {
         assertTrue(!call.markSent(), "the write was withdrawn, and is never sent");
     }
 
+    @Test
+    void aCommittedWriteWhoseForwardedReplyWasLostSurvivesAFullClusterRestart() throws Exception {
+        int leader = startClusterWithKnownLeader();
+        int follower = (leader + 1) % 3;
+        String key = "/v1/kv/app/lost-reply";
+        assertEquals(200, send(leader, "PUT", key, "before").statusCode());
+        var forward = servers.get(follower).forwardingTransport();
+        var committed = new CompletableFuture<Integer>();
+        servers.get(follower).httpApi().orElseThrow().useWriteForwarding((to, request) ->
+                forward.apply(to, request).thenCompose(reply -> {
+                    committed.complete(reply.getStatus());
+                    return CompletableFuture.failedFuture(new java.io.IOException("reply lost after commit"));
+                }));
+        HttpResponse<String> lost = send(follower, "PUT", key, "after");
+        assertEquals(200, committed.get(10, TimeUnit.SECONDS));
+        assertEquals(503, lost.statusCode());
+        assertEquals("outcome_unknown", JSON.readTree(lost.body()).required("code").asText());
+        assertFalse(JSON.readTree(lost.body()).required("retryable").asBoolean(true));
+        assertEquals("after", send(leader, "GET", key + "?raw", null).body());
+
+        // Stop the original leader first. Reopen every server from its own configuration and real WAL.
+        for (int offset = 0; offset < 3; offset++) {
+            int index = (leader + offset) % 3;
+            IntentionalErrorsHelper.expectPeerShutdownDuringCleanup("server" + (index + 1));
+            servers.get(index).stop().get(30, TimeUnit.SECONDS);
+            servers.set(index, null);
+        }
+        for (RaftExecutorsFixture executor : executors) executor.close().get(30, TimeUnit.SECONDS);
+        executors.clear();
+        servers.clear();
+        for (String id : List.of("server1", "server2", "server3")) {
+            configureServer(root.resolve(id + ".json"));
+        }
+        int recovered = startConfiguredServers();
+        HttpResponse<String> read = send(recovered, "GET", key + "?raw", null);
+        assertEquals(200, read.statusCode());
+        assertEquals("after", read.body(), "the client did not retry the ambiguous write");
+    }
+
     private int startClusterWithKnownLeader() throws Exception {
         Map<String, Integer> raftPorts = new LinkedHashMap<>();
         Map<String, String> nodes = new LinkedHashMap<>();
@@ -356,12 +395,20 @@ class QraftServerWriteForwardingTest {
                     "raft", Map.of("port", raftPorts.get(id), "nodes", nodes, "electionTimeoutMs", 600,
                             "heartbeatIntervalMs", 150, "storage", Map.of("path", root.resolve(id).toString())),
                     "telemetry", Map.of("enabled", false))));
-            AppConfig config = AppConfig.fromFile(configuration);
-            config.validate();
-            RaftExecutorsFixture executor = RaftExecutorsFixture.create();
-            executors.add(executor);
-            servers.add(new QraftServerService(executor.stateLoop(), executor.blockingTasks(), config));
+            configureServer(configuration);
         }
+        return startConfiguredServers();
+    }
+
+    private void configureServer(Path configuration) throws Exception {
+        AppConfig config = AppConfig.fromFile(configuration);
+        config.validate();
+        RaftExecutorsFixture executor = RaftExecutorsFixture.create();
+        executors.add(executor);
+        servers.add(new QraftServerService(executor.stateLoop(), executor.blockingTasks(), config));
+    }
+
+    private int startConfiguredServers() throws Exception {
         for (QraftServerService server : servers) server.start().get(30, TimeUnit.SECONDS);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         do {
