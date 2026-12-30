@@ -53,6 +53,9 @@ public enum IntentionalErrorFixture {
     /** The first ACL expiry proposal throws before the proposer can return a future. */
     ACL_EXPIRY_SUBMISSION_FAILURE,
 
+    /** The first session lapse fails synchronously, before a future is returned. */
+    SESSION_LAPSE_SUBMISSION_FAILURE,
+
     /** A test transport's message handler fails while a delayed request is being delivered. */
     TRANSPORT_HANDLER_FAILURE,
 
@@ -109,6 +112,17 @@ public enum IntentionalErrorFixture {
     /** The election's HTTP peer refuses the first consistent ownership check after acquisition. */
     ELECTION_OWNERSHIP_READ_REFUSED("dev.mars.qraft.client.api.LeaderElection", Level.WARN,
             "The leader election on leader failed a call and will try again: Ownership check unavailable"),
+
+    /** The leader keeps the session and retries the failed submission at the next scan. */
+    SESSION_LAPSE_SUBMISSION_WARNING("dev.mars.qraft.server.session.SessionTtlExpiry", Level.WARN,
+            "Lapsed session retry could not be destroyed, and is tried again at the next interval: "
+                    + "First session lapse submission unavailable"),
+
+    /** The proposal completes with a refusal instead of applying the lapse. */
+    SESSION_LAPSE_REFUSED("dev.mars.qraft.server.session.SessionTtlExpiry", Level.WARN,
+            "Lapsed session retry could not be destroyed, and is tried again at the next interval: "
+                    + "Refused\\[code=not_leader, message=Session lapse refused\\]"),
+
 
     /** Expiry logs just the submission failure's message, without its throwable. */
     ACL_EXPIRY_SUBMISSION_WARNING("dev.mars.qraft.server.acl.AclTokenExpiry", Level.WARN,

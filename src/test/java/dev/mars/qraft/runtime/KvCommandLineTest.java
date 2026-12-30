@@ -51,6 +51,52 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class KvCommandLineTest {
+    @Test
+    void invalidOptionsAreRejectedBeforeOpeningAConnection() {
+        for (String line : new String[] {"", "rename", "get", "put k", "delete k extra", "get k --token",
+                "get k --recurse --keys", "get k --separator /", "delete k --recurse --cas 4",
+                "get k --token a --token-file b"}) {
+            String[] arguments = line.isEmpty() ? new String[0] : line.split(" ");
+            ByteArrayOutputStream errors = new ByteArrayOutputStream();
+            try (PrintStream stream = new PrintStream(errors, true, StandardCharsets.UTF_8)) {
+                assertEquals(2, KvCommandLine.run(arguments, stream, stream), line);
+                assertTrue(errors.toString(StandardCharsets.UTF_8).contains("Usage: qraft kv"), line);
+            }
+        }
+    }
+
+    @Test
+    void rootListingsAndConditionalDeletionPreserveTheNewerValue() throws Exception {
+        Path token = Files.writeString(directory.resolve("token"), "caller\n");
+        assertEquals(0, kv("get", "--keys"), err());
+        assertEquals("", out());
+        assertEquals(0, kv("get", "empty/", "--recurse"), err());
+        assertEquals("", out());
+        assertEquals(0, kv("put", "a b/k", "v", "--token-file", token.toString()), err());
+        long first = store.getKv().get(KvScope.DEFAULT, "a b/k").orElseThrow().modifyIndex();
+        assertEquals(0, kv("put", "a b/k", "new"), err());
+        assertEquals(0, kv("get", "--keys", "--token", "caller"), err());
+        assertEquals("a b/k", out().strip());
+        assertEquals(1, kv("delete", "a b/k", "--cas", Long.toString(first)));
+        assertTrue(err().contains("CAS failed"), err());
+        assertEquals(0, kv("get", "a b/k"), err());
+        assertEquals("new", out().strip());
+        long current = store.getKv().get(KvScope.DEFAULT, "a b/k").orElseThrow().modifyIndex();
+        assertEquals(0, kv("delete", "a b/k", "--cas", Long.toString(current)), err());
+        assertTrue(store.getKv().get(KvScope.DEFAULT, "a b/k").isEmpty());
+    }
+
+    @Test
+    void invalidNumbersReturnTheServerRefusalAndLeaveTheKeyUntouched() {
+        assertEquals(0, kv("put", "key", "before"), err());
+        assertEquals(1, kv("put", "key", "after", "--flags", "invalid"));
+        assertTrue(err().contains("400"), err());
+        assertEquals(1, kv("delete", "key", "--cas", "-1"));
+        assertTrue(err().contains("400"), err());
+        assertEquals(0, kv("get", "key"), err());
+        assertEquals("before", out().strip());
+    }
+
     @TempDir
     Path directory;
 

@@ -34,6 +34,23 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  */
 class ServiceDefinitionTest {
     @Test
+    void optionalCollectionsDefaultToEmptyAndTheHighestPortIsValid() {
+        ServiceDefinition service = new ServiceDefinition("web", "web", "localhost", 65_535,
+                null, null, true, null);
+        assertEquals(List.of(), service.tags());
+        assertEquals(Map.of(), service.metadata());
+        assertEquals(List.of(), service.checkIds());
+        assertThrows(IllegalArgumentException.class,
+                () -> new ServiceDefinition("web", "web", "localhost", 65_536, null, null, true));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ServiceDefinition("web", "web", "localhost", 80, List.of("ok", " "), null, true));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ServiceDefinition("web", "web", "localhost", 80, null, Map.of(" ", "a"), true));
+        assertThrows(IllegalArgumentException.class, () -> new ServiceDefinition("web", "web", "localhost",
+                80, null, null, true, java.util.Collections.singletonList(null)));
+    }
+
+    @Test
     void isAnImmutableClientOwnedDefinition() {
         List<String> tags = new java.util.ArrayList<>(List.of("primary"));
         Map<String, String> metadata = new java.util.HashMap<>(Map.of("zone", "a"));

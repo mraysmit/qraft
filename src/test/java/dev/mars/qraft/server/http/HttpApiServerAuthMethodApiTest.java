@@ -18,6 +18,7 @@ package dev.mars.qraft.server.http;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.mars.qraft.common.acl.AclDefaultPolicy;
 import dev.mars.qraft.common.acl.AclRulesJson;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
@@ -66,6 +67,45 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  * @version 1.0
  */
 class HttpApiServerAuthMethodApiTest {
+    @Test
+    void malformedMethodAndRuleRequestsDoNotCreateOrReplaceAnything() throws Exception {
+        startWriting();
+        String path = "/v1/acl/auth-method";
+        for (String suffix : List.of("/", "/a/b")) {
+            refused(send("GET", path + suffix, null), 404, "not_found");
+        }
+        refused(send("POST", path + "/a", "{}"), 405, "method_not_allowed");
+        refused(send("DELETE", path + "s", null), 405, "method_not_allowed");
+        refused(send("GET", "/v1/acl/binding-rule/gone", null), 404, "binding_rule_not_found");
+        refused(send("DELETE", "/v1/acl/binding-rule/gone", null), 404, "binding_rule_not_found");
+        refused(send("PUT", "/v1/acl/binding-rule", "{\"bindName\":\"  \"}"), 400, "invalid_binding_rule");
+        for (String body : List.of("", "null", "[]", "{\"name\":null}", "{\"name\":2}",
+                "{\"name\":\"x\",\"type\":\"jwt\"}",
+                "{\"name\":\"x\",\"type\":\"jwt\",\"config\":{\"jwtValidationPubKeys\":null}}",
+                "{\"name\":\"x\",\"type\":\"jwt\",\"config\":{\"jwtValidationPubKeys\":5}}")) {
+            refused(send("PUT", path, body), 400, "invalid_auth_method");
+        }
+        assertEquals(0, ok(send("GET", path + "s", null)).size());
+        String key = publicKeyPem();
+        String original = methodBody("web", key);
+        JsonNode created = ok(send("PUT", path, original));
+        String update = path + "/web";
+        for (String field : List.of("claimMappings", "listClaimMappings", "boundAudiences")) {
+            var body = (ObjectNode) JSON.readTree(original);
+            body.withObject("/config").put(field, "wrong shape");
+            refused(send("PUT", update, body.toString()), 400, "invalid_auth_method");
+        }
+        var body = (ObjectNode) JSON.readTree(original);
+        body.put("maxTokenTtl", "59s");
+        refused(send("PUT", update, body.toString()), 400, "invalid_auth_method");
+        assertEquals(created, ok(send("GET", update, null)));
+        body.put("maxTokenTtl", "1h").put("description", "updated");
+        body.withObject("/config").putNull("boundAudiences").putNull("claimMappings").put("expirationLeeway", "0");
+        JsonNode updated = ok(send("PUT", update, body.toString()));
+        assertEquals("updated", updated.path("description").asText());
+        assertEquals("web", updated.path("name").asText());
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @TempDir

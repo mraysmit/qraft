@@ -51,6 +51,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class FileSnapshotStoreTest {
+    @Test
+    void reopeningAnOpenStoreIsHarmlessAndEveryCloseWaitsForTheSameShutdown() throws Exception {
+        FileSnapshotStore store = new FileSnapshotStore();
+        try {
+            ExecutionException unopened = assertThrows(ExecutionException.class,
+                    () -> store.loadLatest().get(10, TimeUnit.SECONDS));
+            assertInstanceOf(IllegalStateException.class, unopened.getCause());
+            store.open(directory).get(10, TimeUnit.SECONDS);
+            store.open(directory).get(10, TimeUnit.SECONDS);
+            assertTrue(store.loadLatest().get(10, TimeUnit.SECONDS).isEmpty());
+        } finally {
+            var shutdown = store.closeAsync();
+            assertEquals(shutdown, store.closeAsync());
+            shutdown.get(10, TimeUnit.SECONDS);
+        }
+    }
+
     private static final int VERSION_OFFSET = Integer.BYTES;
     private static final int INDEX_OFFSET = VERSION_OFFSET + Short.BYTES;
     private static final int TERM_OFFSET = INDEX_OFFSET + Long.BYTES;

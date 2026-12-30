@@ -36,6 +36,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LogEntryTest {
 
     @Test
+    void equalEntriesUseTheDecodedCommandTermAndIndexAndKeepTheirOwnPayloads() {
+        RaftCommand command = RaftTestCommandsHelper.put("key", "value");
+        LogEntry first = new LogEntry(2, 9, command, new byte[] {1});
+        LogEntry second = new LogEntry(2, 9, command, new byte[] {2});
+        assertTrue(first.equals(first));
+        assertEquals(first, second);
+        assertEquals(first.hashCode(), second.hashCode());
+        assertFalse(first.equals(null));
+        assertFalse(first.equals(command));
+        assertFalse(first.equals(new LogEntry(3, 9, command)));
+        assertFalse(first.equals(new LogEntry(2, 10, command)));
+        assertFalse(first.equals(new LogEntry(2, 9, null)));
+        assertFalse(first.equals(new LogEntry(2, 9, RaftTestCommandsHelper.put("key", "other"))));
+        second.getPayload()[0] = 3;
+        assertArrayEquals(new byte[] {2}, second.getPayload());
+    }
+
+    @Test
     void anEntryKeepsItsFieldsCopiesItsPayloadAndIsANoOpOnlyWithoutACommand() {
         RaftCommand command = RaftTestCommandsHelper.put("test", "value");
         LogEntry entry = new LogEntry(1, 5, command);

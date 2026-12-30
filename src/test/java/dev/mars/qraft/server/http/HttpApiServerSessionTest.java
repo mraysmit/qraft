@@ -79,6 +79,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class HttpApiServerSessionTest {
+    @Test
+    void incompleteRoutesQueriesAndInvalidBodiesCannotCreateSessions() throws Exception {
+        start(false, Set.of("session-node"));
+        for (String path : List.of("", "/create/extra", "/list/extra", "/info", "/node/", "/info/a/b")) {
+            assertRefused(send("GET", "/v1/session" + path, null), 404, "not_found");
+        }
+        assertRefused(send("PUT", "/v1/session/create?unused=x", "{\"Node\":\"host-a\"}"), 400, "invalid_query");
+        assertRefused(send("GET", "/v1/session/list?unused=x", null), 400, "invalid_query");
+        assertRefused(send("PUT", "/v1/session/create", null), 400, "node_required");
+        for (String body : List.of("[]", "null", "{\"Node\":2}", "{\"Node\":\"host-a\",\"Checks\":false}",
+                "{\"Node\":\"host-a\",\"NodeChecks\":[\"node\"]}",
+                "{\"Node\":\"host-a\",\"ServiceChecks\":[{}]}",
+                "{\"Node\":\"host-a\",\"LockDelay\":true}", "{\"Node\":\"host-a\",\"LockDelay\":1.5}")) {
+            assertRefused(send("PUT", "/v1/session/create", body), 400, "invalid_session");
+        }
+        assertEquals(0, ok(send("GET", "/v1/session/list", null)).size());
+    }
+
+    @Test
+    void anEmptyOrNullDelayUsesTheDefaultAndTextualZeroDisablesIt() throws Exception {
+        start(false, Set.of("session-node"));
+        for (String delay : List.of("null", "\"\"", "\"0\"", "\"0s\"")) {
+            String id = create("""
+                    {"Node":"host-a","Name":null,"NodeChecks":null,"Checks":[],"ServiceChecks":[],"LockDelay":%s}
+                    """.formatted(delay));
+            JsonNode result = ok(send("GET", "/v1/session/info/" + id, null)).get(0);
+            assertEquals(delay.contains("0") ? 0L : 15_000_000_000L, result.required("LockDelay").asLong());
+        }
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @TempDir

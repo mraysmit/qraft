@@ -42,6 +42,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class AdminUiConfigTest {
+    @Test
+    void gzipNegotiationAcceptsAliasesAndWildcardsAndRejectsInvalidWeights() {
+        assertTrue(AdminUiHandler.acceptsGzip(List.of("br, x-gzip; q=0.25")));
+        assertTrue(AdminUiHandler.acceptsGzip(List.of("deflate", "*;q=1")));
+        assertTrue(AdminUiHandler.acceptsGzip(List.of("GZIP; extension=test; q=0.5")));
+        assertFalse(AdminUiHandler.acceptsGzip(List.of("br, gzip; q=wrong")));
+        assertFalse(AdminUiHandler.acceptsGzip(List.of("x-gzip; q=0, *;q=0")));
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @TempDir

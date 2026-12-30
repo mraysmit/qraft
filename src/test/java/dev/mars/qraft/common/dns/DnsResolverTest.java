@@ -40,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -51,6 +52,64 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class DnsResolverTest {
+    @Test
+    void invalidTtlsAndPortsAreRejectedBeforeBindingSockets() {
+        for (long value : new long[] {-1, 2_147_483_648L}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> new DnsResolver(reads, "qraft", value, false, Duration.ofSeconds(1), new SplittableRandom(7)));
+        }
+        for (int port : new int[] {-1, 65_536}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> DnsServer.start("127.0.0.1", port, resolver(false)));
+        }
+    }
+
+    @Test
+    void namesWithIncompleteScopesOrMixedServiceSyntaxNeverReachTheCatalog() throws Exception {
+        for (String name : List.of("acme.ap.qraft", "dev.ns.qraft", "host.node.acme.ap.qraft",
+                "addr.qraft", "0a000001.addr.dev.ns.qraft", "_.private.service.qraft",
+                "_web.tcp.service.qraft", "blue._web.service.qraft", "_._tcp.service.qraft",
+                "_web._.service.qraft")) {
+            assertNegative(resolve(name, DnsCodec.TYPE_A), DnsCodec.NXDOMAIN);
+        }
+        DnsResolver nested = new DnsResolver(reads, "svc.qraft", 30, false, Duration.ofMillis(500),
+                new SplittableRandom(7));
+        assertEquals(DnsCodec.REFUSED, resolve(nested, "qraft", DnsCodec.TYPE_A).rcode());
+        DnsQuery apex = new DnsQuery(1, true, List.of("qraft"), DnsCodec.TYPE_ANY, DnsCodec.CLASS_ANY, 0);
+        DnsAnswer answer = resolver(false).resolve(apex).get(5, TimeUnit.SECONDS);
+        assertInstanceOf(DnsRecord.Soa.class, answer.answers().getFirst().data());
+        assertTrue(asked.isEmpty());
+    }
+
+    @Test
+    void malformedAndMissingCatalogResponsesAreDistinctFromAccessRefusals() throws Exception {
+        String path = "/v1/health/service/web";
+        String name = "web.service.qraft";
+        answers.put(path, new DnsReads.Read(401, "{}"));
+        assertEquals(DnsCodec.REFUSED, resolve(name, DnsCodec.TYPE_A).rcode());
+        answers.put(path, new DnsReads.Read(404, "{}"));
+        assertNegative(resolve(name, DnsCodec.TYPE_A), DnsCodec.NXDOMAIN);
+        for (String invalid : List.of("{}", "null", "no array")) {
+            answers.put(path, new DnsReads.Read(200, invalid));
+            assertEquals(DnsCodec.SERVFAIL, resolve(name, DnsCodec.TYPE_A).rcode());
+        }
+    }
+
+    @Test
+    void srvAnswersDiscardInvalidPortsAndCollapseDuplicateTargets() throws Exception {
+        health("web", instance("a", "service.example.", 8443, "PASSING", "healthy"),
+                instance("b", "service.example.", 8443, "PASSING", "healthy"),
+                instance("empty", "", 80, "PASSING", "healthy"),
+                instance("low", "10.0.0.1", -1, "PASSING", "healthy"),
+                instance("high", "10.0.0.2", 65_536, "PASSING", "healthy"));
+        DnsAnswer answer = resolve("web.service.qraft", DnsCodec.TYPE_SRV);
+        assertEquals(1, answer.answers().size());
+        DnsRecord.Srv record = assertInstanceOf(DnsRecord.Srv.class, answer.answers().getFirst().data());
+        assertEquals("service.example", record.target());
+        assertEquals(8443, record.port());
+        assertTrue(answer.additional().isEmpty());
+    }
+
     private final Map<String, DnsReads.Read> answers = new HashMap<>();
     private final List<String> asked = new ArrayList<>();
     private final List<Map<String, String>> scopes = new ArrayList<>();

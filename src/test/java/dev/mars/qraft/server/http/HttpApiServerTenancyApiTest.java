@@ -65,6 +65,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class HttpApiServerTenancyApiTest {
+    @Test
+    void malformedScopeChangesDoNotAlterExistingTenantsOrNamespaces() throws Exception {
+        start(false);
+        ok(send("PUT", "/v1/tenant", "{\"Name\":\"acme\",\"Description\":\"original\"}"));
+        for (String path : List.of("/v1/tenant/", "/v1/tenant/a/b", "/v1/namespace/a/b")) {
+            refused(send("GET", path, null), 404, "not_found");
+        }
+        refused(send("PUT", "/v1/tenant/acme?index=1", "{}"), 400, "invalid_query");
+        refused(send("PUT", "/v1/tenant/acme", "{\"Description\":3}"), 400, "invalid_request");
+        refused(send("PUT", "/v1/tenant", null), 400, "invalid_name");
+        refused(send("PUT", "/v1/namespace", "{\"Name\":null}"), 400, "invalid_name");
+        refused(send("GET", "/v1/namespace/prod", null, "X-Qraft-Tenant", "unknown"),
+                404, "tenant_not_found");
+        refused(send("PUT", "/v1/namespace/prod", "{}", "X-Qraft-Tenant", "acme"),
+                404, "namespace_not_found");
+        assertEquals("original", ok(send("GET", "/v1/tenant/acme", null)).path("Description").asText());
+        assertEquals(List.of("default"), names(ok(send("GET", "/v1/namespaces", null, "X-Qraft-Tenant", "acme"))));
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @TempDir

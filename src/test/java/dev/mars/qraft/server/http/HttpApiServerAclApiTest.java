@@ -630,6 +630,59 @@ class HttpApiServerAclApiTest {
 
     // ---- Helpers ----
 
+    @Test
+    void suppliedIdsMustMatchTheTargetAndUpdatesMayOmitTheName() throws Exception {
+        serveDenying();
+        for (String type : List.of("policy", "role")) {
+            String collection = "/v1/acl/" + type;
+            String id = UUID.randomUUID().toString();
+            String path = collection + "/" + id;
+            assertEquals(404, send("PUT", path, "{}", management).statusCode());
+            HttpResponse<String> created = send("PUT", collection,
+                    JSON.writeValueAsString(Map.of("name", "ops", "id", id)), management);
+            assertEquals(200, created.statusCode(), created.body());
+            assertEquals(id, JSON.readTree(created.body()).required("id").asText());
+            String mismatch = JSON.writeValueAsString(Map.of("id", UUID.randomUUID().toString(), "name", "other"));
+            assertEquals(400, send("PUT", path, mismatch, management).statusCode());
+            HttpResponse<String> updated = send("PUT", path,
+                    JSON.writeValueAsString(Map.of("id", id, "description", "new")), management);
+            assertEquals(200, updated.statusCode(), updated.body());
+            assertEquals("ops", JSON.readTree(updated.body()).required("name").asText());
+            assertEquals("new", JSON.readTree(updated.body()).required("description").asText());
+        }
+    }
+
+    @Test
+    void emptyChecksReturnNoDecisionsAndMalformedChecksDoNotAuthorize() throws Exception {
+        serveDenying();
+        String path = "/v1/internal/acl/authorize";
+        HttpResponse<String> empty = send("POST", path, "", management);
+        assertEquals(200, empty.statusCode(), empty.body());
+        assertEquals(JSON.createArrayNode(), JSON.readTree(empty.body()));
+        for (String body : List.of("null", "[{}]", "[{\"resource\":\"node\"}]",
+                "[{\"resource\":\"node\",\"access\":\"unknown\"}]")) {
+            assertEquals(400, send("POST", path, body, management).statusCode(), body);
+        }
+        assertEquals(400, send("POST", "/v1/acl/explain", "{}", management).statusCode());
+    }
+
+    @Test
+    void tokenUpdatesMayRepeatTheOriginalIdentityAndExpiryButCannotResetItsLifetime() throws Exception {
+        serveDenying();
+        JsonNode token = createToken("{\"expirationTtl\":\"PT2H\"}");
+        String path = "/v1/acl/token/" + token.required("accessorId").asText();
+        String unchanged = JSON.writeValueAsString(Map.of("accessorId", token.required("accessorId"),
+                "secretId", token.required("secretId"), "expirationTime", token.required("expirationTime")));
+        HttpResponse<String> answer = send("PUT", path, unchanged, management);
+        assertEquals(200, answer.statusCode(), answer.body());
+        assertEquals(token.get("expirationTime"), JSON.readTree(answer.body()).get("expirationTime"));
+        assertEquals("expiry_immutable", code(send("PUT", path, "{\"expirationTtl\":\"1h\"}", management)));
+        for (String links : List.of("[null]", "[{}]", "[{\"name\":\"ops\",\"id\":\"id\"}]")) {
+            assertEquals(400, send("PUT", path, "{\"policies\":" + links + "}", management).statusCode());
+        }
+    }
+
+
     private void serveDenying() throws Exception {
         serve(new AclHttpSettings(true, dataDirectory, AclDefaultPolicy.DENY));
     }

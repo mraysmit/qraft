@@ -49,6 +49,34 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class LocalApiServerTest {
     @Test
+    void aRepeatedStartKeepsTheListenerAndShutdownLeavesNoReadiness() throws Exception {
+        ClientConfiguration config = ClientConfiguration.builder().nodeName("local")
+                .dataDirectory(Path.of("data")).serverUrl("http://localhost").clientPort(0).build();
+        LocalApiServer api = new LocalApiServer(config, () -> true);
+        assertFalse(api.isReady());
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            api.start();
+            int bound = api.port();
+            api.start();
+            assertEquals(bound, api.port());
+            assertEquals(405, send(client, api, "PUT", "/health/ready"));
+            api.route("/late", exchange -> {
+                try (exchange) {
+                    exchange.sendResponseHeaders(204, -1);
+                }
+            });
+            assertEquals(204, get(client, bound, "/late"));
+            api.beginShutdown();
+            assertEquals(204, send(client, api, "HEAD", "/late"));
+            assertEquals(503, send(client, api, "PUT", "/late"));
+        } finally {
+            api.shutdown();
+            api.shutdown();
+        }
+        assertFalse(api.isReady());
+    }
+
+    @Test
     void tracksLocalClientHealth() {
         ClientConfiguration config = ClientConfiguration.builder()
                 .nodeName("client-1").dataDirectory(Path.of("data"))
@@ -205,7 +233,7 @@ class LocalApiServerTest {
 
     private static int send(HttpClient client, LocalApiServer api, String method, String path) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + api.port() + path))
-                .method(method, method.equals("GET") ? HttpRequest.BodyPublishers.noBody()
+                .method(method, method.equals("GET") || method.equals("HEAD") ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString("{}")).build();
         return client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
     }

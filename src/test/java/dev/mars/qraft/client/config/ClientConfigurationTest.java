@@ -46,6 +46,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ClientConfigurationTest {
     @Test
+    void invalidServerLocationsAreRejectedBeforeStartingTheClient() {
+        for (String urls : List.of("{}", "[null]", "[\" \"]", "[\"http:/\"]", "[\"http://user@host/\"]")) {
+            assertThrows(IllegalArgumentException.class, () -> ClientConfiguration.fromJson(minimalJson(urls, "")),
+                    urls);
+        }
+        assertThrows(IllegalArgumentException.class, () -> ClientConfiguration.builder().serverUrls(null));
+        assertThrows(IllegalArgumentException.class, () -> ClientConfiguration.builder()
+                .serverUrls(java.util.Collections.singletonList(null)));
+        assertThrows(IllegalArgumentException.class, () -> ClientConfiguration.fromJson(
+                minimalJson("[\"http://localhost\"]", "\"services\":[1]")));
+    }
+
+    @Test
+    void invalidIntervalsBlankScopeAndDuplicateIdentitiesCannotStartReconciliation() {
+        assertThrows(IllegalArgumentException.class, () -> validClient().heartbeatInterval(0).build());
+        assertThrows(IllegalArgumentException.class, () -> validClient().registrationRetryMinMs(0).build());
+        assertThrows(IllegalArgumentException.class, () -> validClient().registrationRetryMaxMs(-1).build());
+        assertThrows(IllegalArgumentException.class, () -> validClient().tenant(" ").build());
+        assertThrows(IllegalArgumentException.class, () -> validClient().namespace(null).build());
+        ServiceDefinition web = new ServiceDefinition("web", "web", "localhost", 8080, List.of(), Map.of(), true);
+        assertEquals(List.of(web), validClient().services(List.of(web)).build().getServices());
+        assertThrows(IllegalArgumentException.class, () -> validClient().services(List.of(web, web)).build());
+    }
+
+    private static ClientConfiguration.Builder validClient() {
+        return ClientConfiguration.builder().nodeName("worker").dataDirectory(Path.of("data"))
+                .address("127.0.0.1").serverUrl("http://localhost:9000");
+    }
+
+    @Test
     void buildsDiscoveryConfiguration() {
         ClientConfiguration config = ClientConfiguration.builder()
                 .nodeName("client-1").dataDirectory(Path.of("data")).address("127.0.0.1")

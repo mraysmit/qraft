@@ -53,6 +53,25 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
  * @version 1.0
  */
 class HttpCatalogClientTokenTest {
+    @Test
+    void onlyAnExplicitMissingTokenRefusalCanBeCachedAsAbsent() {
+        resolveStatus = 200;
+        for (String body : List.of("null", "{}", "{\"token\":[]}", "not-json")) {
+            resolveBody = body;
+            assertInstanceOf(AclLookup.Unavailable.class, client.resolveAcl("token").join());
+        }
+        resolveStatus = 403;
+        for (String body : List.of("not-json", "{}", "{\"code\":\"permission_denied\"}")) {
+            resolveBody = body;
+            assertInstanceOf(AclLookup.Unavailable.class, client.resolveAcl("token").join());
+        }
+        resolveStatus = 404;
+        resolveBody = "{\"code\":\"token_not_found\"}";
+        assertInstanceOf(AclLookup.Unavailable.class, client.resolveAcl("token").join());
+        resolveStatus = 403;
+        assertInstanceOf(AclLookup.NotFound.class, client.resolveAcl("token").join());
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final ServiceDefinition WEB = new ServiceDefinition("web-1", "web", "10.0.0.1", 80, List.of(),
             Map.of(), true);

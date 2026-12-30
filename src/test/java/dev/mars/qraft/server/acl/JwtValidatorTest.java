@@ -50,6 +50,29 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * @version 1.0
  */
 class JwtValidatorTest {
+    @Test
+    void optionalClaimsDistinguishAMissingValueFromASingleGroup() throws Exception {
+        KeyPair keys = ecKeys();
+        AuthMethod method = method(pem(keys));
+        Map<String, Object> fields = claims(NOW.plusSeconds(300));
+        fields.put("aud", "qraft");
+        fields.put("groups", "operations");
+        fields.put("sub", Map.of("nested", "value"));
+        JwtValidator.Mapped mapped = JwtValidator.validate(jwt("ES256", keys.getPrivate(), fields), method, CLOCK);
+        assertEquals(Map.of(), mapped.values());
+        assertEquals(Map.of("groups", List.of("operations")), mapped.lists());
+        fields.put("sub", null);
+        fields.put("groups", null);
+        mapped = JwtValidator.validate(jwt("ES256", keys.getPrivate(), fields), method, CLOCK);
+        assertEquals(Map.of(), mapped.values());
+        assertEquals(Map.of(), mapped.lists());
+        fields.remove("sub");
+        fields.remove("groups");
+        mapped = JwtValidator.validate(jwt("ES256", keys.getPrivate(), fields), method, CLOCK);
+        assertEquals(Map.of(), mapped.values());
+        assertEquals(Map.of(), mapped.lists());
+    }
+
     private static final Instant NOW = Instant.parse("2026-11-08T12:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final ObjectMapper JSON = new ObjectMapper();

@@ -27,6 +27,9 @@ import dev.mars.qraft.state.kv.KvScope;
 import dev.mars.qraft.state.session.Session;
 import dev.mars.qraft.state.session.SessionBehavior;
 import dev.mars.qraft.state.session.SessionCommand;
+import dev.mars.qraft.testing.fault.InjectedFaultFixture;
+import dev.mars.qraft.testing.fault.IntentionalErrorFixture;
+import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 
@@ -70,6 +73,82 @@ class SessionTtlExpiryTest {
         store.setLastAppliedIndex(++index);
         return CompletableFuture.completedFuture(result);
     }
+
+    @Test
+    void aNonpositiveScanIntervalCannotScheduleWork() {
+        for (Duration interval : List.of(Duration.ZERO, Duration.ofNanos(-1))) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> new SessionTtlExpiry(store.getSessions(), this::propose, time, time, interval));
+        }
+        assertEquals(0, time.pendingTasks());
+    }
+
+    @RepeatedTest(3)
+    void closingDuringAPendingLapsePreventsTheNextSubmissionAndEveryNewTimer() {
+        CompletableFuture<Void> first = new CompletableFuture<>();
+        List<String> submitted = new ArrayList<>();
+        SessionTtlExpiry expiry = holdFirstLapse(submitted, first);
+        try {
+            session("a", TTL);
+            session("b", TTL);
+            expiry.leadershipChanged(true);
+            expiry.leadershipChanged(true);
+            assertEquals(1, time.pendingTasks());
+            time.advance(TTL.multipliedBy(2));
+            assertEquals(1, submitted.size());
+        } finally {
+            expiry.close();
+            first.complete(null);
+        }
+        expiry.leadershipChanged(true);
+        assertTrue(expiry.timers().isEmpty());
+        assertThrows(IllegalStateException.class, () -> expiry.renew("a"));
+        time.advance(TTL.multipliedBy(4));
+        assertEquals(1, submitted.size());
+        assertEquals(1, store.getSessions().list().size());
+        assertEquals(0, time.pendingTasks());
+    }
+
+    @RepeatedTest(3)
+    void aRefusedLapseIsRetriedAtTheNextScan() {
+        IntentionalErrorsHelper.expect(IntentionalErrorFixture.SESSION_LAPSE_REFUSED, 1);
+        verifyRetry(false);
+    }
+
+    @RepeatedTest(3)
+    void aSynchronousFailureIsRetriedAtTheNextScan() {
+        IntentionalErrorsHelper.expect(IntentionalErrorFixture.SESSION_LAPSE_SUBMISSION_WARNING, 1);
+        verifyRetry(true);
+    }
+
+    private void verifyRetry(boolean throwOnSubmit) {
+        List<Instant> attempts = new ArrayList<>();
+        try (SessionTtlExpiry expiry = expiry(command -> {
+            attempts.add(assertInstanceOf(SessionCommand.Destroy.class, command).at());
+            if (attempts.size() > 1) return propose(command);
+            if (throwOnSubmit) {
+                throw new InjectedFaultFixture(IntentionalErrorFixture.SESSION_LAPSE_SUBMISSION_FAILURE,
+                        "First session lapse submission unavailable");
+            }
+            return CompletableFuture.completedFuture(new RaftCommandResult.Refused<>("not_leader",
+                    "Session lapse refused"));
+        })) {
+            lock("retry");
+            expiry.leadershipChanged(true);
+            time.advance(TTL.multipliedBy(2));
+            Instant due = time.instant();
+            assertEquals("retry", holder("retry"));
+            assertEquals(1, time.pendingTasks());
+            time.advance(Duration.ofSeconds(1).minusNanos(1));
+            assertEquals(List.of(due), attempts);
+            time.advance(Duration.ofNanos(1));
+            assertEquals(List.of(due, due.plusSeconds(1)), attempts);
+            assertTrue(store.getSessions().get("retry").isEmpty());
+            assertNull(holder("retry"));
+        }
+        assertEquals(0, time.pendingTasks());
+    }
+
 
     private SessionTtlExpiry expiry() {
         return expiry(this::propose);

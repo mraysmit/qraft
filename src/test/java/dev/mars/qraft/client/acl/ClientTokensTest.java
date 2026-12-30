@@ -41,6 +41,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class ClientTokensTest {
+    @Test
+    void corruptPersistedTokensAreNeverReplacedOrQuotedInAnError() throws Exception {
+        Path file = directory.resolve(ClientTokens.PERSISTED_FILE);
+        for (String content : java.util.List.of("{\"version\":2,\"tokens\":{\"default\":\"private-value\"}}",
+                "{\"version\":1,\"tokens\":[]}", "{\"version\":1,\"tokens\":{\"unknown\":\"private-value\"}}",
+                "{\"version\":1,\"tokens\":{\"default\":\"private-valueÿ\"}}", "{\"tokens\":\"private-value\"")) {
+            Files.writeString(file, content);
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                    () -> ClientTokens.load(settings(true, Map.of()), directory));
+            assertTrue(refused.getMessage().contains(file.toString()));
+            assertFalse(refused.getMessage().contains("private-value"));
+            assertEquals(content, Files.readString(file));
+        }
+        assertThrows(IllegalArgumentException.class, () -> ClientTokens.requireSendable(null, "caller token"));
+    }
+
     @TempDir
     Path directory;
 

@@ -206,6 +206,19 @@ describe("a session's changes", () => {
     expect(screen.getByText('The session has ended: a renewal cannot bring it back.')).toBeInTheDocument();
   });
 
+  it('shows the same nonzero delay in the session details and both parts of the destroy review', async () => {
+    at(`/ui/sessions/${SESSION_A}`);
+    renderApp(fakeApi({
+      authorize: writing('node-a').authorize,
+      sessions: () => read({ Sessions: [sessionEntry({ LockDelay: 1_000 })], TtlKnown: true }, 44),
+    }));
+    await screen.findByText('1 µs');
+    await pressed('Destroy');
+    const review = await screen.findByLabelText(`Destroy session ${SESSION_A}`);
+    await waitFor(() => expect(review.textContent).toContain('none can be acquired again for 1 µs.'));
+    expect(review.textContent).toContain('its lock delay is 1 µs.');
+  });
+
   it('destroy a session after a review of the keys it holds and what its behaviour does to them', async () => {
     at(`/ui/sessions/${SESSION_A}`);
     const destroyed: string[] = [];

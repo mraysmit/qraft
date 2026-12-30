@@ -130,6 +130,18 @@ describe("Consul's durations", () => {
     expect(lockDelayText(0)).toBe('None');
   });
 
+  it.each([
+    [1, '1 ns'],
+    [999, '999 ns'],
+    [1_000, '1 µs'],
+    [999_999, '999.999 µs'],
+    [1_000_000, '0.001 s'],
+    [1_001_000, '0.001001 s'],
+    [59_999_999_999, '59.999999999 s'],
+  ] as const)('shows all significant digits of a %i ns lock delay', (nanos, expected) => {
+    expect(lockDelayText(nanos)).toBe(expected);
+  });
+
   it('says how long a session has left', () => {
     expect(timeLeftText(65_000)).toBe('1 min 5 s');
     expect(timeLeftText(9_400)).toBe('9 s');

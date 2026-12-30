@@ -18,6 +18,8 @@ package dev.mars.qraft.client.api;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -82,6 +84,16 @@ class QraftApiSessionsTest {
         assertEquals(Duration.ZERO, defaults.ttl(), "no TTL");
         assertEquals(Duration.ofSeconds(15), defaults.lockDelay(), "the server's default delay");
         assertEquals(SessionOptions.Behavior.RELEASE, defaults.behavior());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {1, 999, 1_000, 999_999, 1_000_000, 1_001_000, 59_999_999_999L})
+    void theClientCreatesASessionWithTheExactRequestedLockDelay(long nanos) throws Exception {
+        fixture = LibraryServerFixture.start();
+        api = QraftApi.builder().address(fixture.address()).build();
+        Duration requested = Duration.ofNanos(nanos);
+        String id = api.sessions().create(SessionOptions.named("precise").node("host-a").lockDelay(requested));
+        assertEquals(requested, api.sessions().info(id).orElseThrow().lockDelay());
     }
 
     @Test

@@ -641,6 +641,18 @@ class GrpcRaftTransportTest {
                         .setTerm(2).setLeaderId("client").build())));
         assertInstanceOf(IllegalStateException.class, append.getCause());
         assertEquals(1, targetNode.getCurrentTerm(), "neither request reached the peer");
+        for (CompletableFuture<?> call : List.of(
+                transport.sendPreVote("target", PreVoteRequest.getDefaultInstance()),
+                transport.sendHeartbeat("target", HeartbeatRequest.getDefaultInstance()),
+                transport.join("target", JoinRequest.getDefaultInstance()),
+                transport.removeServer("target", RemoveServerRequest.getDefaultInstance()),
+                transport.describe("target"),
+                transport.sendInstallSnapshot("target", InstallSnapshotRequest.getDefaultInstance()))) {
+            assertTrue(call.isCompletedExceptionally());
+            ExecutionException rejected = assertThrows(ExecutionException.class, () -> decided(call));
+            assertInstanceOf(IllegalStateException.class, rejected.getCause());
+        }
+        assertEquals(1, targetNode.getCurrentTerm());
     }
 
     /** The outcome of {@code future}; the bound only diagnoses a send that never completes. */

@@ -238,6 +238,74 @@ class AclCommandLineTest {
         assertFalse(out().contains("Error"));
     }
 
+    @Test
+    void invalidSelectorsAndMissingOptionValuesNeverSendARequest() {
+        for (String line : List.of("role", "policy read", "policy create --rules {}", "role create",
+                "role read --id r --name readers", "token list --token", "policy read --name a --name b",
+                "token create --service-identity api:acme", "policy create --name p --rules invalid")) {
+            err.reset();
+            assertEquals(2, run(line.split(" ")), line);
+            assertTrue(err().contains("Usage: qraft acl"), err());
+        }
+        assertTrue(requests.isEmpty());
+    }
+
+    @Test
+    void policiesAndRolesCanBeLookedUpByIdListedAndDeleted() throws Exception {
+        String role = """
+                {"id":"r","name":"operators","policies":[],"nodeIdentities":[],"serviceIdentities":[]}""";
+        answers.put("PUT /v1/acl/policy", POLICY);
+        answers.put("GET /v1/acl/policy/p", POLICY);
+        answers.put("GET /v1/acl/roles", "[" + role + "]");
+        answers.put("GET /v1/acl/role/r", role);
+        assertEquals(0, run("policy", "create", "--name", "readers", "--rules", "{}",
+                "--http-addr", address()), err());
+        assertTrue(JSON.readTree(bodies.getFirst()).path("rules").isObject());
+        assertEquals(0, run("policy", "read", "--id", "p", "--http-addr", address()), err());
+        assertEquals(0, run("role", "list", "--http-addr", address()), err());
+        assertTrue(out().contains("operators"), out());
+        assertEquals(0, run("role", "read", "--id", "r", "--http-addr", address()), err());
+        assertEquals(0, run("role", "delete", "--id", "r", "--http-addr", address()), err());
+        assertEquals(0, run("policy", "delete", "--id", "p", "--http-addr", address()), err());
+        assertEquals(List.of("PUT /v1/acl/policy", "GET /v1/acl/policy/p", "GET /v1/acl/roles",
+                "GET /v1/acl/role/r", "DELETE /v1/acl/role/r", "DELETE /v1/acl/policy/p"), requests);
+    }
+
+    @Test
+    void theTokenDisplayDistinguishesAnAbsentExpiryFromAnExplicitTimeAndFileInstallation() {
+        answers.put("GET /v1/acl/token/self", TOKEN.replace("\"expirationTime\":null,", ""));
+        assertEquals(0, run("token", "read", "--self", "--http-addr", address()), err());
+        assertFalse(out().contains("Installed from:"), out());
+        out.reset();
+        answers.put("GET /v1/acl/token/self", TOKEN.replace("null", "\"2026-11-07T11:00:00Z\"")
+                .replace("false", "true"));
+        assertEquals(0, run("token", "read", "--self", "--http-addr", address()), err());
+        assertTrue(out().contains("2026-11-07T11:00:00Z"), out());
+        assertTrue(out().contains("server.acl.initialManagementTokenFile"), out());
+    }
+
+    @Test
+    void explainDistinguishesTheDefaultFromIdentitiesInheritedThroughARole() {
+        String[] query = {"explain", "--http-addr", address(), "--accessor-id", "id",
+                "--resource", "node", "--name", "worker", "--access", "read"};
+        answers.put("POST /v1/acl/explain", """
+                {"allowed":false,"defaultPolicy":"deny","decidedBy":"default"}""");
+        assertEquals(0, run(query), err());
+        assertTrue(out().contains("the default policy, deny"), out());
+        assertFalse(out().contains("Rule:"), out());
+        for (String identity : List.of("\"nodeIdentity\":{\"nodeName\":\"worker\"}",
+                "\"serviceIdentity\":{\"serviceName\":\"worker\",\"tenant\":\"t\",\"namespace\":\"n\"}")) {
+            out.reset();
+            answers.put("POST /v1/acl/explain", """
+                    {"allowed":true,"decidedBy":"identity","role":{"id":"r","name":"operators"},%s}"""
+                    .formatted(identity));
+            assertEquals(0, run(query), err());
+            assertTrue(out().contains("worker"), out());
+            assertTrue(out().contains("operators (r)"), out());
+        }
+    }
+
+
     private int run(String... args) {
         return AclCommandLine.run(args, new PrintStream(out, true, StandardCharsets.UTF_8),
                 new PrintStream(err, true, StandardCharsets.UTF_8));

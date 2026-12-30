@@ -62,6 +62,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class HttpApiServerEventQueryTest {
+    @Test
+    void emptyQueryPartsDoNotHideInvalidFiltersOrAnInvalidLimit() throws Exception {
+        start();
+        for (String invalid : List.of("limit", "limit=0", "limit=bad", "&&limit=1&unknown", "type")) {
+            HttpResponse<String> response = send("GET", "/v1/operator/events?" + invalid, null);
+            assertEquals(400, response.statusCode(), invalid);
+            assertEquals("invalid_query", JSON.readTree(response.body()).required("code").asText());
+        }
+        assertEquals(200, send("GET", "/v1/operator/events?&&limit=1", null).statusCode());
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private RaftExecutorsFixture runtime;
     private RaftNode node;

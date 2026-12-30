@@ -67,6 +67,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class HttpApiServerKvTest {
+    @Test
+    void invalidLockAndReadOptionsCannotChangeAnEmptyValue() throws Exception {
+        start(false, Set.of("kv-node"));
+        assertEquals("true", text(send("PUT", "/v1/kv/empty", new byte[0])));
+        for (String option : List.of("acquire=", "release=", "cas=abc")) {
+            assertRefused(send("PUT", "/v1/kv/empty?" + option, bytes("changed")), 400, "invalid_query");
+        }
+        assertRefused(send("DELETE", "/v1/kv/empty?cas=bad", null), 400, "invalid_query");
+        assertRefused(send("GET", "/v1/kv/empty?raw&keys", null), 400, "invalid_query");
+        assertRefused(send("GET", "/v1/kv/empty?separator=/", null), 400, "invalid_query");
+        assertRefused(send("GET", "/v1/kv/", null), 400, "key_required");
+        HttpResponse<byte[]> raw = send("GET", "/v1/kv/empty?&&raw", null);
+        assertEquals(200, raw.statusCode());
+        assertEquals(0, raw.body().length);
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @TempDir

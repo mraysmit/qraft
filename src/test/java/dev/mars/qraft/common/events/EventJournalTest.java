@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -83,6 +84,27 @@ class EventJournalTest {
     void close() {
         if (journal != null) journal.close();
     }
+
+    @Test
+    void invalidBoundsAndCursorsCannotConsumeRetainedEvents() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new EventJournal("server1", BOOT, CLOCK, 0, 2));
+        assertThrows(IllegalArgumentException.class,
+                () -> new EventJournal("server1", BOOT, CLOCK, 2, 0));
+        journal = new EventJournal("server1", BOOT, CLOCK, 4, 4);
+        EventEnvelope first = journal.publishSystem(EventSeverity.INFO, 1, new Tick(1));
+        EventCursor start = EventCursor.start(BOOT);
+        assertEquals(EventPage.Status.INVALID, journal.recent(null, EventFilter.all(), 2).status());
+        assertEquals(start, journal.recent(null, EventFilter.all(), 2).next());
+        assertEquals(EventPage.Status.INVALID, journal.recent(start, null, 2).status());
+        assertThrows(IllegalArgumentException.class,
+                () -> journal.publish(id -> first));
+        assertEquals(List.of(first), journal.recent(start, EventFilter.all(), 4).events());
+        journal.close();
+        journal.publishSystem(EventSeverity.INFO, 1, new Tick(2));
+        assertEquals(List.of(first), journal.recent(start, EventFilter.all(), 4).events());
+    }
+
 
     private void publish(int count) {
         for (int i = 1; i <= count; i++) journal.publishSystem(EventSeverity.INFO, 1, new Tick(i));

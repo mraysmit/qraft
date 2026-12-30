@@ -44,6 +44,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class DefinitionJsonTest {
+    @Test
+    void nullCollectionsAreEmptyButMalformedCollectionsAndOverflowingIntervalsAreRejected() throws Exception {
+        ServiceDefinition plain = DefinitionJson.parseRegistration(json("""
+                {"name":"web","port":80,"tags":null,"metadata":null,"checks":null}"""), "127.0.0.1").service();
+        assertEquals(List.of(), plain.tags());
+        assertEquals(Map.of(), plain.metadata());
+        assertEquals(List.of(), plain.checkIds());
+
+        for (String invalid : List.of("\"tags\":{}", "\"tags\":[1]", "\"metadata\":[]",
+                "\"metadata\":{\"k\":true}", "\"address\":42", "\"id\":\" \"",
+                "\"checks\":[{\"id\":\"tcp\",\"type\":\"tcp\",\"intervalMs\":9223372036854775807}]")) {
+            JsonNode request = json("{\"name\":\"web\",\"port\":80," + invalid + "}");
+            assertThrows(IllegalArgumentException.class,
+                    () -> DefinitionJson.parseRegistration(request, "127.0.0.1"), invalid);
+        }
+    }
+
+    @Test
+    void ttlChecksNeedAServiceAnIdentifierAndAPositiveDuration() {
+        for (Duration bad : new Duration[] {null, Duration.ZERO, Duration.ofMillis(-1)}) {
+            assertThrows(IllegalArgumentException.class, () -> new TtlCheck("service", "id", bad, true));
+        }
+        assertThrows(IllegalArgumentException.class, () -> new TtlCheck(null, "id", Duration.ofSeconds(1), true));
+        assertThrows(IllegalArgumentException.class, () -> new TtlCheck("service", "id",
+                Duration.ofSeconds(1), true, null));
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final ServiceDefinition WEB = new ServiceDefinition("web-1", "web", "10.0.0.5", 8080,
             List.of("v1"), Map.of("team", "platform"), true);

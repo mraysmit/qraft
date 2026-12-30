@@ -32,6 +32,7 @@ import dev.mars.qraft.state.kv.KvEntry;
 import dev.mars.qraft.state.kv.KvScope;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
@@ -61,7 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class QraftStateStoreSessionTest {
     private static final KvScope SCOPE = KvScope.DEFAULT;
     private static final Instant T0 = Instant.parse("2026-11-08T12:00:00Z");
-    private long index;
+    private static final Instant INVALIDATED = T0.plusSeconds(60).plusNanos(999_999);
 
     private static byte[] bytes(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
@@ -69,7 +70,7 @@ class QraftStateStoreSessionTest {
 
     private RaftCommandResult<?> apply(QraftStateStore store, RaftCommand command) {
         RaftCommandResult<?> result = store.apply(command);
-        store.setLastAppliedIndex(++index);
+        store.setLastAppliedIndex(store.getLastAppliedIndex() + 1);
         return result;
     }
 
@@ -88,7 +89,7 @@ class QraftStateStoreSessionTest {
         QraftStateStore store = storeWithNode("host-a");
         assertEquals(new RaftCommandResult.Success<>(true),
                 apply(store, SessionCommand.create(session("s1", "host-a", SessionBehavior.RELEASE, Duration.ZERO))));
-        assertEquals(index, store.getSessions().get("s1").orElseThrow().createIndex());
+        assertEquals(store.getLastAppliedIndex(), store.getSessions().get("s1").orElseThrow().createIndex());
         apply(store, SessionCommand.create(session("s2", "host-a", SessionBehavior.RELEASE, Duration.ZERO)));
 
         assertEquals(new RaftCommandResult.Success<>(true), apply(store, KvCommand.lock(SCOPE, "leader", bytes("a"), 0,
@@ -154,6 +155,62 @@ class QraftStateStoreSessionTest {
                 "s2", T0.plusSeconds(14))), "within the lock delay");
         assertEquals(new RaftCommandResult.Success<>(true), apply(store, KvCommand.lock(SCOPE, "leader", bytes("b"), 0,
                 "s2", T0.plusSeconds(15))), "once it has passed");
+    }
+
+    private static List<RaftCommand> invalidations() {
+        return List.of(SessionCommand.destroy("s1", INVALIDATED),
+                SessionCommand.lapse("s1", INVALIDATED),
+                new NodeCommand.Deregister("host-a", INVALIDATED),
+                NodeCommand.expire("host-a", T0, false, INVALIDATED),
+                // Taking the same name with different case removes the old registration and its sessions.
+                NodeCommand.register(Node.of("HOST-A", "10.0.0.1", null, null, java.util.Map.of()), INVALIDATED));
+    }
+
+    private RaftCommandResult<?> replay(QraftStateStore store, RaftCommand command) {
+        ProtobufRaftCommandCodec codec = new ProtobufRaftCommandCodec();
+        return apply(store, codec.deserialize(codec.serialize(command)));
+    }
+
+    private QraftStateStore heldKey(Duration delay) {
+        QraftStateStore store = storeWithNode("host-a");
+        replay(store, NodeCommand.register(Node.of("host-b", "10.0.0.2", null, null, java.util.Map.of()), T0));
+        replay(store, SessionCommand.create(session("s1", "host-a", SessionBehavior.RELEASE, delay)));
+        replay(store, SessionCommand.create(session("s2", "host-b", SessionBehavior.RELEASE, Duration.ZERO)));
+        assertEquals(new RaftCommandResult.Success<>(true),
+                replay(store, KvCommand.lock(SCOPE, "leader", bytes("a"), 0, "s1", T0)));
+        return store;
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidations")
+    void aLockDelayStartsAtTheExactInvalidationTimeThroughRaftAndSnapshot(RaftCommand invalidation) throws Exception {
+        Duration delay = Duration.ofNanos(1_000);
+        QraftStateStore store = heldKey(delay);
+        replay(store, invalidation);
+        assertTrue(store.getSessions().get("s1").isEmpty());
+        assertNull(store.getKv().get(SCOPE, "leader").orElseThrow().session());
+
+        QraftStateStore restored = new QraftStateStore();
+        restored.restoreSnapshot(store.takeSnapshot());
+        Instant until = INVALIDATED.plus(delay);
+        for (QraftStateStore replica : List.of(store, restored)) {
+            assertEquals(new RaftCommandResult.Success<>(false), replay(replica,
+                    KvCommand.lock(SCOPE, "leader", bytes("b"), 0, "s2", until.minusNanos(1))),
+                    "the key is still protected one nanosecond before the deadline");
+            assertEquals(until, replica.getKv().lockDelaysAfter(INVALIDATED).getFirst().until());
+            assertEquals(new RaftCommandResult.Success<>(true), replay(replica,
+                    KvCommand.lock(SCOPE, "leader", bytes("b"), 0, "s2", until)));
+            assertEquals("s2", replica.getKv().get(SCOPE, "leader").orElseThrow().session());
+        }
+    }
+
+    @Test
+    void aReplicatedAcquisitionAtTheDeadlineDoesNotWaitForTheNextMillisecond() {
+        Duration delay = Duration.ofNanos(1_001_000);
+        QraftStateStore store = heldKey(delay);
+        replay(store, SessionCommand.destroy("s1", T0));
+        assertEquals(new RaftCommandResult.Success<>(true), replay(store,
+                KvCommand.lock(SCOPE, "leader", bytes("b"), 0, "s2", T0.plus(delay))));
     }
 
     @Test

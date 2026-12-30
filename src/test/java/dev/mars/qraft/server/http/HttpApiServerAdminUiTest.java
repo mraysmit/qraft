@@ -515,6 +515,22 @@ class HttpApiServerAdminUiTest {
         assertEquals(200, get("/ui/assets/app-000000.js").statusCode(), "the assets are still served");
     }
 
+    @Test
+    void emptyAssetsHaveNoBodyAndAnIndentedDoctypeStaysFirst() throws Exception {
+        Path root = Files.createDirectories(temporaryDirectory.resolve("dist"));
+        Files.writeString(root.resolve("index.html"), "  <!DOCTYPE html><body>Ready</body>");
+        Files.write(root.resolve("empty.bin"), new byte[0]);
+        start(new AdminUiConfig(true, "/ui/", Optional.of(root)), new DirectoryUiAssets(root));
+        HttpResponse<String> empty = get("/ui/empty.bin");
+        assertEquals(200, empty.statusCode());
+        assertEquals("", empty.body());
+        assertTrue(get("/ui/").body().stripLeading().startsWith("<!DOCTYPE html>"));
+        for (String path : List.of("/ui/a//b", "/ui/a/./b", "/ui/a/%01b")) {
+            assertEquals(404, get(path).statusCode(), path);
+        }
+    }
+
+
     private static JsonNode bootstrap(String html) throws Exception {
         Matcher element = BOOTSTRAP.matcher(html);
         assertTrue(element.find(), "no bootstrap element in " + html);

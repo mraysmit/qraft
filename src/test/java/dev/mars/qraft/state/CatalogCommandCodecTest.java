@@ -52,6 +52,24 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * @version 1.0
  */
 class CatalogCommandCodecTest {
+    @Test
+    void malformedChecksAndLegacyRemovalIdentitiesCannotSelectAnotherInstance() {
+        ServiceInstance instance = new ServiceInstance("search-1", "search", "node-1", "10.0.0.4",
+                9090, List.of(), Map.of(), ServiceHealth.PASSING);
+        for (String invalid : new String[] {null, " "}) {
+            assertThrows(IllegalArgumentException.class, () -> new CatalogCommand.Register(instance,
+                    java.util.Collections.singletonList(invalid), null));
+            assertThrows(IllegalArgumentException.class, () -> new CatalogCommand.Deregister(
+                    invalid, "node-1", "tenant", "namespace", null));
+            CatalogCommand.Deregister legacy = new CatalogCommand.Deregister("search-1", invalid,
+                    "tenant", "namespace", null);
+            assertThrows(IllegalStateException.class, legacy::identity);
+        }
+        ServiceCheckId check = new ServiceCheckId(instance.identity(), "http");
+        assertThrows(IllegalArgumentException.class,
+                () -> new CatalogCommand.ExpireHealth(check, 0, EXPIRY_DEADLINE, false));
+    }
+
     // Fixed protocol timestamps make the serialized values deterministic. The deadline is
     // 45 seconds after acceptance, matching the observation's configured TTL.
     private static final Instant OBSERVED_AT = Instant.parse("2026-09-25T09:59:59Z");

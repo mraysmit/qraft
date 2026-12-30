@@ -72,6 +72,111 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class HttpCatalogClientTest {
+    @Test
+    void automaticSelectionRequiresSeedsAndExplicitWritesRequireHttpAndAnIdentity() {
+        HttpCatalogClient direct = client(Duration.ofSeconds(1));
+        assertThrows(IllegalStateException.class, () -> direct.resolveAcl(null));
+        assertThrows(IllegalStateException.class, () -> direct.lookup(service()));
+        assertThrows(IllegalStateException.class, direct::nodeServices);
+        assertThrows(IllegalStateException.class, () -> direct.forwardRead("/v1/kv/key", "read", Map.of()));
+        assertThrows(IllegalStateException.class, () -> direct.forward("PUT", "/v1/kv/key", new byte[0],
+                "write", Map.of()));
+        assertThrows(IllegalStateException.class, () -> direct.observe(observation(1)));
+        assertThrows(IllegalStateException.class, direct::deregisterNode);
+        URI unsupported = URI.create("ftp://localhost");
+        assertThrows(IllegalArgumentException.class, () -> direct.register(unsupported, service()));
+        for (String missing : new String[] {null, " "}) {
+            IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                    () -> direct.deregister(unsupported, missing));
+            assertEquals("serviceId is required", failure.getMessage());
+        }
+        direct.close();
+        assertThrows(IllegalStateException.class, direct::nodeServices);
+    }
+
+    @Test
+    void timeoutsMustBePositiveBeforeAnyRequestIsStarted() {
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            for (Duration invalid : List.of(Duration.ZERO, Duration.ofMillis(-1))) {
+                assertThrows(IllegalArgumentException.class, () -> new HttpCatalogClient(http, JSON,
+                        "node-a", "tenant-a", "prod", "dc", "region", invalid));
+            }
+        }
+    }
+
+    @Test
+    void malformedListsAreUnavailableAndForeignScopesDoNotCountAsLocalRegistrations() throws Exception {
+        AtomicReference<String> reply = new AtomicReference<>();
+        URI endpoint = start(exchange -> respond(exchange, 200, reply.get()));
+        HttpCatalogClient client = selectedClient(List.of(endpoint));
+        for (String body : List.of("{}", "null", "not-json")) {
+            reply.set(body);
+            CatalogLookupOutcome.Retryable error = assertInstanceOf(CatalogLookupOutcome.Retryable.class,
+                    client.lookup(service()).get(10, TimeUnit.SECONDS));
+            assertEquals("invalid_response", error.code());
+            assertEquals(Optional.empty(), client.nodeServices().get(10, TimeUnit.SECONDS));
+        }
+        reply.set("""
+                [{"nodeId":"node-a","tenantId":"other","namespace":"prod","serviceId":"payments-1"},
+                 {"nodeId":"node-a","tenantId":"tenant-a","namespace":"test","serviceId":"payments-1"}]""");
+        assertInstanceOf(CatalogLookupOutcome.Absent.class, client.lookup(service()).get(10, TimeUnit.SECONDS));
+        assertEquals(Optional.of(java.util.Set.of()), client.nodeServices().get(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void aRejectedLookupStopsBeforeTheNextSeedEvenIfTheEnvelopeIsIncomplete() throws Exception {
+        AtomicReference<String> body = new AtomicReference<>();
+        AtomicInteger second = new AtomicInteger();
+        URI refused = start(exchange -> respond(exchange, 403, body.get()));
+        URI other = start(exchange -> {
+            second.incrementAndGet();
+            respond(exchange, 200, "[]");
+        });
+        for (String invalid : List.of("[]", "{\"code\":\" \"}", "{\"code\":\"denied\"}",
+                "{\"code\":\"denied\",\"message\":\"denied\",\"retryable\":\"yes\"}")) {
+            body.set(invalid);
+            HttpCatalogClient client = selectedClient(List.of(refused, other));
+            CatalogLookupOutcome.Rejected rejection = assertInstanceOf(CatalogLookupOutcome.Rejected.class,
+                    client.lookup(service()).get(10, TimeUnit.SECONDS));
+            assertEquals("http_403", rejection.code());
+        }
+        assertEquals(0, second.get());
+    }
+
+    @Test
+    void incompleteWriteRepliesCannotAcknowledgeANodeOrServiceChange() throws Exception {
+        AtomicReference<String> reply = new AtomicReference<>();
+        URI endpoint = start(exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            respond(exchange, 200, reply.get());
+        });
+        HttpCatalogClient client = selectedClient(List.of(endpoint));
+        for (String body : List.of("[]", "null", "{\"node\":\" \"}", "{\"node\":\"node-a\"}",
+                "{\"service\":{\"serviceId\":\"payments-1\",\"registered\":1}}")) {
+            reply.set(body);
+            assertEquals("invalid_response", assertInstanceOf(CatalogOutcome.Retryable.class,
+                    client.deregisterNode().get(10, TimeUnit.SECONDS)).code());
+            assertEquals("invalid_response", assertInstanceOf(CatalogOutcome.Retryable.class,
+                    client.register(endpoint, service()).get(10, TimeUnit.SECONDS)).code());
+        }
+    }
+
+    @Test
+    void anObservationNeedsAnIntegralSequenceAndAReadableDeadline() throws Exception {
+        AtomicReference<String> reply = new AtomicReference<>();
+        URI endpoint = start(exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            respond(exchange, 200, reply.get());
+        });
+        HttpCatalogClient client = selectedClient(List.of(endpoint));
+        for (String body : List.of("[]", "{\"sequenceNumber\":2.5}", "{\"sequenceNumber\":2}",
+                "{\"sequenceNumber\":2,\"deadline\":\"tomorrow\"}", "{\"sequenceNumber\":9223372036854775808}")) {
+            reply.set(body);
+            assertEquals("invalid_response", assertInstanceOf(ObservationOutcome.Retryable.class,
+                    client.observe(observation(2)).get(10, TimeUnit.SECONDS)).code());
+        }
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private final List<HttpServer> servers = new ArrayList<>();
     private final List<HttpCatalogClient> clients = new ArrayList<>();

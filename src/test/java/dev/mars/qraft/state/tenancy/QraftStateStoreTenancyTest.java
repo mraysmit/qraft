@@ -52,6 +52,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class QraftStateStoreTenancyTest {
+    @Test
+    void absentScopeNamesCannotReadOrChangeTheDefaultRegistry() {
+        TenancyState registry = new TenancyState();
+        TenancyState.Snapshot defaults = registry.snapshot();
+        assertFalse(registry.tenantExists(null));
+        assertFalse(registry.namespaceExists(null, "default"));
+        assertFalse(registry.namespaceExists("default", null));
+        assertTrue(registry.tenant(null).isEmpty());
+        assertTrue(registry.namespace(null, "default").isEmpty());
+        assertTrue(registry.namespace("default", null).isEmpty());
+        assertTrue(registry.namespace("missing", "default").isEmpty());
+        assertEquals(List.of(), registry.namespaces(null));
+        assertEquals(List.of(), registry.namespaces("missing"));
+        assertEquals("invalid_name", registry.createNamespace("bad tenant", "prod", "", 1));
+        assertEquals("invalid_name", registry.createNamespace("default", "bad namespace", "", 2));
+        assertEquals("tenant_not_found", registry.updateNamespace("missing", "prod", "x", 3));
+        assertEquals("tenant_not_found", registry.deleteNamespace("missing", "prod"));
+        assertEquals(defaults, registry.snapshot());
+
+        registry.createTenant("acme", "", 4);
+        assertTrue(registry.tenantExists("acme"));
+        registry.restore(new TenancyState.Snapshot(null, null));
+        assertEquals(defaults, registry.snapshot());
+    }
+
     private static final Instant T0 = Instant.parse("2026-11-08T12:00:00Z");
     private final QraftStateStore store = new QraftStateStore();
     private long index;
