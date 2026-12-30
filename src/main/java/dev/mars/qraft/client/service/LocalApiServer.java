@@ -66,9 +66,11 @@ public final class LocalApiServer {
             executor = Executors.newVirtualThreadPerTaskExecutor();
             server.setExecutor(executor);
             server.createContext("/health/live", api.handle(exchange -> {
+                if (!api.requireExactPath(exchange)) return;
                 if (api.requireMethod(exchange, "GET")) api.json(exchange, 200, Map.of("status", "alive"));
             }));
             server.createContext("/health/ready", api.handle(exchange -> {
+                if (!api.requireExactPath(exchange)) return;
                 if (!api.requireMethod(exchange, "GET")) return;
                 boolean ready = isReady();
                 api.json(exchange, ready ? 200 : 503, Map.of("status", ready ? "ready" : "not_ready"));

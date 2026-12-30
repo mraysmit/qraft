@@ -62,15 +62,13 @@ class UnifiedRuntimeEndToEndTest {
             .connectTimeout(Duration.ofSeconds(5)).build();
 
     @AfterEach
-    void closeRuntimeResources() {
-        for (RuntimeLifecycle lifecycle : lifecycles.reversed()) {
-            try {
-                lifecycle.closeAsync().get(10, TimeUnit.SECONDS);
-            } catch (Exception ignored) {
-                // Preserve the test's primary failure; each lifecycle is independently closed.
-            }
+    void closeRuntimeResources() throws Exception {
+        try (AutoCloseable afterClose = this::restoreLogProperties; http) {
+            RuntimeCleanupHelper.closeAll(lifecycles);
         }
-        http.close();
+    }
+
+    private void restoreLogProperties() {
         restoreProperty("qraft.log.dir", previousLogDirectory);
         restoreProperty("qraft.log.mode", previousLogMode);
     }

@@ -57,6 +57,14 @@ public final class KvCodec {
         return proto.build();
     }
 
+    public static KvCommand.Lock lock(KvCommandProto proto, int remainder) {
+        if (!proto.hasLock()) throw new IllegalArgumentException("Missing lock acquisition");
+        var lock = proto.getLock();
+        return new KvCommand.Lock(new KvScope(proto.getTenant(), proto.getNamespace()), lock.getKey(),
+                lock.getValue().toByteArray(), lock.getFlags(), lock.getSession(),
+                java.time.Instant.ofEpochMilli(lock.getAtMs()).plusNanos(remainder));
+    }
+
     public static KvCommand fromProto(KvCommandProto proto) {
         KvScope scope = new KvScope(proto.getTenant(), proto.getNamespace());
         return switch (proto.getCommandCase()) {
@@ -65,9 +73,7 @@ public final class KvCodec {
             case DELETE -> new KvCommand.Delete(scope, proto.getDelete().getKey(),
                     proto.getDelete().hasCas() ? proto.getDelete().getCas() : null);
             case DELETE_TREE_PREFIX -> new KvCommand.DeleteTree(scope, proto.getDeleteTreePrefix());
-            case LOCK -> new KvCommand.Lock(scope, proto.getLock().getKey(), proto.getLock().getValue().toByteArray(),
-                    proto.getLock().getFlags(), proto.getLock().getSession(),
-                    java.time.Instant.ofEpochMilli(proto.getLock().getAtMs()));
+            case LOCK -> lock(proto, 0);
             case UNLOCK -> new KvCommand.Unlock(scope, proto.getUnlock().getKey(),
                     proto.getUnlock().getValue().toByteArray(), proto.getUnlock().getFlags(), proto.getUnlock().getSession());
             case COMMAND_NOT_SET -> throw new IllegalArgumentException("a key/value command holds no write");

@@ -420,14 +420,30 @@ public final class HttpCatalogClient implements CatalogClient, ObservationClient
         if (endpoints == null) {
             throw new IllegalStateException("No server seeds were configured for automatic selection");
         }
-        return forwardAttempt(endpoints.cycle(), 0, pathAndQuery, requestId, scope, Optional.empty());
+        return forwardAttempt(endpoints.cycle(), 0, pathAndQuery, requestId, scope, Optional.empty(), null);
+    }
+
+    /** Shares one DNS query timeout across the remaining seeds, including time spent on earlier attempts. */
+    public CompletableFuture<Optional<ForwardedRead>> forwardDnsRead(String pathAndQuery, String requestId,
+                                                                     Map<String, String> scope) {
+        ensureOpen();
+        long deadline = System.nanoTime() + requestTimeout.toNanos();
+        return forwardAttempt(endpoints.cycle(), 0, pathAndQuery, requestId, scope, Optional.empty(), deadline);
     }
 
     private CompletableFuture<Optional<ForwardedRead>> forwardAttempt(List<URI> cycle, int index, String pathAndQuery,
-            String requestId, Map<String, String> scope, Optional<ForwardedRead> lastAnswer) {
+            String requestId, Map<String, String> scope, Optional<ForwardedRead> lastAnswer, Long deadline) {
+        Duration timeout;
+        if (deadline == null) {
+            timeout = requestTimeout.plus(blockingWait(pathAndQuery));
+        } else {
+            long share = (deadline - System.nanoTime()) / (cycle.size() - index);
+            if (share <= 0) return CompletableFuture.completedFuture(lastAnswer);
+            timeout = Duration.ofNanos(share);
+        }
         URI endpoint = cycle.get(index);
         HttpRequest.Builder builder = request(endpoint, pathAndQuery).setHeader("X-Request-Id", requestId)
-                .timeout(requestTimeout.plus(blockingWait(pathAndQuery)));
+                .timeout(timeout);
         scope.forEach(builder::setHeader);
         HttpRequest request = builder.GET().build();
         CompletableFuture<ReadAttempt> answer;
@@ -453,7 +469,7 @@ public final class HttpCatalogClient implements CatalogClient, ObservationClient
                 return CompletableFuture.completedFuture(latest);
             }
             logPassedOver(what, endpoint, attempt.answer(), cycle.get(index + 1));
-            return forwardAttempt(cycle, index + 1, pathAndQuery, requestId, scope, latest);
+            return forwardAttempt(cycle, index + 1, pathAndQuery, requestId, scope, latest, deadline);
         });
     }
 

@@ -118,6 +118,8 @@ public final class QraftClient implements AutoCloseable {
     private final AtomicInteger registrationRetryNumber = new AtomicInteger();
     private final AtomicReference<CompletableFuture<Void>> pendingRetryDelay = new AtomicReference<>();
     private final CompletableFuture<Void> left = new CompletableFuture<>();
+    private final java.util.function.LongSupplier nanoTime;
+    private long shutdownDeadline;
     private CompletableFuture<Boolean> departure;
     private CompletableFuture<Boolean> shutdownFuture;
 
@@ -133,14 +135,14 @@ public final class QraftClient implements AutoCloseable {
 
     QraftClient(ClientConfiguration config, ServerRetryPolicy retryPolicy, Clock clock) {
         this(config, retryPolicy, clock, Executors.newSingleThreadScheduledExecutor(),
-                Executors.newSingleThreadScheduledExecutor());
+                Executors.newSingleThreadScheduledExecutor(), System::nanoTime);
     }
 
     /**
      * Creates a client on the given executors. The client owns both and shuts them down with itself.
      *
      * <p>The client holds its data directory from here until its shutdown completes. The directory is opened
-     * before anything else, so a client refused it, or unable to read what it keeps, opens no HTTP client or listener.
+     * after TLS validation, so a client refused it, or unable to read what it keeps, opens no HTTP client or listener.
      *
      * @param scheduler      runs registration retry delays, heartbeats, and periodic reconciliation
      * @param checkScheduler runs local health checks and publication retries
@@ -149,11 +151,19 @@ public final class QraftClient implements AutoCloseable {
      */
     QraftClient(ClientConfiguration config, ServerRetryPolicy retryPolicy, Clock clock,
                ScheduledExecutorService scheduler, ScheduledExecutorService checkScheduler) {
+        this(config, retryPolicy, clock, scheduler, checkScheduler, () -> TimeUnit.MILLISECONDS.toNanos(clock.millis()));
+    }
+
+    private QraftClient(ClientConfiguration config, ServerRetryPolicy retryPolicy, Clock clock,
+                        ScheduledExecutorService scheduler, ScheduledExecutorService checkScheduler,
+                        java.util.function.LongSupplier nanoTime) {
+        this.nanoTime = nanoTime;
         this.config = config;
         this.retryPolicy = retryPolicy;
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.checkScheduler = Objects.requireNonNull(checkScheduler, "checkScheduler");
         try {
+            this.tlsMaterial = config.getTls().map(TlsMaterial::load);
             this.dataDirectory = openDataDirectory(config.getDataDirectory());
         } catch (RuntimeException refused) {
             scheduler.shutdownNow();
@@ -177,7 +187,6 @@ public final class QraftClient implements AutoCloseable {
         this.checkHttpClient = HttpClient.newHttpClient();
         // An https server URL is called with client.tls's CA and certificate when the document has them
         // (transport security list, Phase 3).
-        this.tlsMaterial = config.getTls().map(TlsMaterial::load);
         this.serverHttpClient = tlsMaterial
                 .map(material -> HttpClient.newBuilder().sslContext(material.clientContext())
                         .sslParameters(material.clientParameters(true)).build())
@@ -193,7 +202,7 @@ public final class QraftClient implements AutoCloseable {
         this.dnsReads = (pathAndQuery, scope) -> {
             Map<String, String> headers = new java.util.LinkedHashMap<>(scope);
             tokens.defaultToken().ifPresent(token -> headers.put("X-Qraft-Token", token));
-            return serverClient.forwardRead(pathAndQuery, java.util.UUID.randomUUID().toString(), headers)
+            return serverClient.forwardDnsRead(pathAndQuery, java.util.UUID.randomUUID().toString(), headers)
                     .thenApply(read -> read.map(answer -> new dev.mars.qraft.common.dns.DnsReads.Read(answer.status(),
                             answer.body())));
         };
@@ -308,7 +317,8 @@ public final class QraftClient implements AutoCloseable {
         if (settings.isEmpty()) return;
         dev.mars.qraft.common.dns.DnsSettings dns = settings.get();
         dev.mars.qraft.common.dns.DnsResolver resolver = new dev.mars.qraft.common.dns.DnsResolver(dnsReads,
-                dns.domain(), dns.ttlSeconds(), dns.onlyPassing(), Duration.ofSeconds(5), new java.util.Random());
+                dns.domain(), dns.ttlSeconds(), dns.onlyPassing(),
+                Duration.ofMillis(config.getRequestTimeoutMs()), new java.util.Random());
         try {
             dnsServer = dev.mars.qraft.common.dns.DnsServer.start(dns.host(), dns.port(), resolver);
         } catch (java.io.IOException failed) {
@@ -386,6 +396,8 @@ public final class QraftClient implements AutoCloseable {
      */
     private synchronized CompletableFuture<Boolean> depart() {
         if (departure != null) return departure;
+        long budget = TimeUnit.MILLISECONDS.toNanos(config.getShutdownTimeoutMs());
+        shutdownDeadline = nanoTime.getAsLong() + budget;
 
         running.set(false);
         // Applications' writes stop first, so that nothing is registered behind the deregistration below.
@@ -403,8 +415,9 @@ public final class QraftClient implements AutoCloseable {
             return nodeShutdown.handle((nodeRemoved, failure) ->
                     services.complete() && failure == null && Boolean.TRUE.equals(nodeRemoved));
         });
-        CompletableFuture<Boolean> bounded = Deadlines.bound(graceful,
-                config.getShutdownTimeoutMs(), TimeUnit.MILLISECONDS);
+        // Leave a tenth of the budget for cancelling outstanding HTTP calls and joining their workers.
+        long gracefulBudget = Math.max(0, shutdownDeadline - nanoTime.getAsLong() - budget / 10);
+        CompletableFuture<Boolean> bounded = Deadlines.bound(graceful, gracefulBudget, TimeUnit.NANOSECONDS);
         departure = bounded.handle((complete, failure) -> {
             boolean succeeded = failure == null && Boolean.TRUE.equals(complete);
             if (failure != null) {
@@ -440,7 +453,8 @@ public final class QraftClient implements AutoCloseable {
      */
     private CompletableFuture<Boolean> awaitQuiescence() {
         return Quiescence.shutdownNowAndAwait(List.of(scheduler, checkScheduler),
-                        List.of(checkHttpClient, serverHttpClient), Duration.ofMillis(config.getShutdownTimeoutMs()))
+                        List.of(checkHttpClient, serverHttpClient),
+                        Duration.ofNanos(Math.max(0, shutdownDeadline - nanoTime.getAsLong())))
                 .thenApply(quiet -> {
                     if (!quiet) {
                         Logging.LOGGER.warn("Client threads did not terminate within {}ms of shutdown",

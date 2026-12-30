@@ -653,9 +653,9 @@ public class GrpcRaftTransport implements RaftTransport {
             if (addr == null) {
                 throw new IllegalArgumentException("Unknown node: " + id);
             }
-            String[] parts = addr.split(":");
-            String host = parts[0];
-            int port = Integer.parseInt(parts[1]);
+            RaftAddress address = RaftAddress.parse(addr);
+            String host = address.host();
+            int port = address.port();
 
             // Pinged even with no call open, so a follower's idle connection is sound when it next campaigns.
             ManagedChannelBuilder<?> builder = peerTls == null

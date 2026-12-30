@@ -84,10 +84,19 @@ final class NodeCodec {
     }
 
     /** Decodes a node command, or returns {@code null} for an entry that holds the removed capabilities update. */
-    @SuppressWarnings("deprecation") // the removed command type is named here so that old entries are recognised
     static NodeCommand fromProto(NodeCommandProto proto) {
+        return fromProto(proto, 0);
+    }
+
+    @SuppressWarnings("deprecation") // the removed command type is named here so that old entries are recognised
+    static NodeCommand fromProto(NodeCommandProto proto, int remainder) {
+        if (remainder != 0 && proto.getType() != NodeCommandType.NODE_CMD_REGISTER
+                && proto.getType() != NodeCommandType.NODE_CMD_DEREGISTER
+                && proto.getType() != NodeCommandType.NODE_CMD_EXPIRE) {
+            throw new IllegalArgumentException("No lock invalidation time on " + proto.getType());
+        }
         // Decoding must never read the local clock: every replica and every replay must see one value.
-        Instant timestamp = Instant.ofEpochMilli(proto.getTimestampEpochMs());
+        Instant timestamp = Instant.ofEpochMilli(proto.getTimestampEpochMs()).plusNanos(remainder);
         NodeStatus newStatus = proto.getNewStatus() != NodeStatusProto.NODE_STATUS_UNSPECIFIED
                 ? fromProto(proto.getNewStatus()) : null;
         return switch (proto.getType()) {

@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import dev.mars.qraft.common.acl.AclDefaultPolicy;
 import dev.mars.qraft.common.config.JsonSettings;
 import dev.mars.qraft.common.tls.TlsSettings;
+import dev.mars.qraft.raft.RaftAddress;
 import dev.mars.qraft.state.acl.AclSecrets;
 import dev.mars.qraft.server.ui.AdminUiConfig;
 import org.slf4j.Logger;
@@ -594,6 +595,11 @@ public final class AppConfig {
             throw new IllegalStateException("server.raft.port may be 0 only on a cluster's sole member: "
                     + "peers dial the configured Raft address");
         }
+        getClusterMembers().forEach((name, address) -> {
+            if (!name.equals(getNodeId()) && RaftAddress.parse(address).port() == 0) {
+                throw new IllegalStateException("server.raft.nodes." + name + " requires an assigned port");
+            }
+        });
         validateDistinctPorts();
         if (getRaftIoPoolSize() < 1 || getRaftIoPoolSize() > 100) {
             throw new IllegalStateException("Raft I/O pool size must be between 1 and 100");
@@ -824,7 +830,17 @@ public final class AppConfig {
                     || entry.getValue().textValue().isBlank()) {
                 throw new IllegalArgumentException("server.raft.nodes must map non-blank IDs to addresses");
             }
-            result.put(entry.getKey().trim(), entry.getValue().textValue().trim());
+            String name = entry.getKey().trim();
+            String address = entry.getValue().textValue().trim();
+            if (name.contains("=") || result.putIfAbsent(name, address) != null) {
+                throw new IllegalArgumentException("Invalid or duplicate server.raft.nodes member " + name);
+            }
+            try {
+                RaftAddress.parse(address);
+            } catch (IllegalArgumentException invalid) {
+                throw new IllegalArgumentException("Invalid server.raft.nodes." + name + " address " + address,
+                        invalid);
+            }
         }
         return Collections.unmodifiableMap(result);
     }

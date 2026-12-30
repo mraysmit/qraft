@@ -637,7 +637,7 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
             if (unreachable) return new RaftCommandResult.NoOp<>();
             Node changed = current.withStatus(NodeStatus.UNREACHABLE);
             nodes.put(expire.name(), changed);
-            invalidateSessionsOf(expire.name(), expire.timestamp());
+            invalidateSessionsOf(expire.name(), expire.invalidationTime());
             event(null, null, new CatalogEvents.NodeUnreachable(expire.name()));
             return new RaftCommandResult.Success<>(changed);
         }
@@ -646,7 +646,7 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
         nodes.remove(expire.name());
         heartbeatSequences.remove(expire.name());
         removeServicesOf(expire.name());
-        invalidateSessionsOf(expire.name(), expire.timestamp());
+        invalidateSessionsOf(expire.name(), expire.invalidationTime());
         event(null, null, new CatalogEvents.NodeRemoved(expire.name(), "reaped"));
         return new RaftCommandResult.Success<>(current);
     }
@@ -678,8 +678,8 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
         if (holder != null && !sameNode && holder.status() != NodeStatus.UNREACHABLE) {
             return new RaftCommandResult.CasMismatch<>(holder);
         }
-        if (holder != null && (!sameNode || !holderName.equals(name))) removeNode(holderName, register.timestamp());
-        if (previousName != null && !previousName.equals(holderName)) removeNode(previousName, register.timestamp());
+        if (holder != null && (!sameNode || !holderName.equals(name))) removeNode(holderName, register.invalidationTime());
+        if (previousName != null && !previousName.equals(holderName)) removeNode(previousName, register.invalidationTime());
         Node registered = register.node().registeredAt(register.timestamp());
         boolean existed = nodes.containsKey(name);
         nodes.put(name, registered);
@@ -755,7 +755,7 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
                 Node removed = nodes.remove(deregister.name());
                 heartbeatSequences.remove(deregister.name());
                 removeServicesOf(deregister.name());
-                invalidateSessionsOf(deregister.name(), deregister.timestamp());
+                invalidateSessionsOf(deregister.name(), deregister.invalidationTime());
                 if (removed != null) event(null, null, new CatalogEvents.NodeRemoved(deregister.name(), "deregistered"));
                 yield removed == null ? new RaftCommandResult.NotFound<>(deregister.name(), "Node")
                         : new RaftCommandResult.Success<>(removed);
@@ -838,41 +838,48 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
     public void restoreSnapshot(byte[] snapshotBytes) {
         try {
             Snapshot snapshot = objectMapper.readValue(snapshotBytes, Snapshot.class);
-            nodes.clear();
-            nodes.putAll(snapshot.nodes());
-            heartbeatSequences.clear();
-            if (snapshot.heartbeatSequences() != null) {
-                heartbeatSequences.putAll(snapshot.heartbeatSequences());
-            }
-serviceCatalog.replaceAll(snapshot.services() == null ? java.util.List.of() : snapshot.services());
-            java.util.Map<ServiceInstanceId, dev.mars.qraft.state.catalog.ServiceCatalogView.Indexes> held =
-                    new java.util.HashMap<>();
-            if (snapshot.serviceIndexes() != null) {
-                snapshot.serviceIndexes().forEach(entry -> held.put(entry.instance(),
-                        new dev.mars.qraft.state.catalog.ServiceCatalogView.Indexes(entry.createIndex(),
-                                entry.modifyIndex())));
-            }
-            serviceCatalog.restoreIndexes(held);
-            healthChecks.clear();
-            if (snapshot.healthChecks() != null) {
-                snapshot.healthChecks().forEach(state -> healthChecks.put(state.checkId(), state));
-            }
-            declaredChecks.clear();
-            if (snapshot.declaredChecks() != null) {
-                snapshot.declaredChecks().forEach(declared ->
-                        declaredChecks.put(declared.instance(), List.copyOf(declared.checkIds())));
-            }
-            acl.restore(snapshot.acl());
-            kv.restore(snapshot.kv());
-            sessions.restore(snapshot.sessions());
-            tenancy.restore(snapshot.tenancy());
-            auth.restore(snapshot.auth());
-            pendingEvents.clear();
-            lastAppliedIndex.set(snapshot.lastAppliedIndex());
-            signalIndexChange();
-        } catch (IOException e) {
+            // Exercise every table's restore before clearing any live state. This also checks nested
+            // records that Jackson can decode but that a table cannot install.
+            new QraftStateStore().install(snapshot);
+            install(snapshot);
+        } catch (IOException | RuntimeException e) {
             throw new IllegalStateException("Failed to restore server snapshot", e);
         }
+    }
+
+    private void install(Snapshot snapshot) {
+        nodes.clear();
+        nodes.putAll(snapshot.nodes());
+        heartbeatSequences.clear();
+        if (snapshot.heartbeatSequences() != null) {
+            heartbeatSequences.putAll(snapshot.heartbeatSequences());
+        }
+        serviceCatalog.replaceAll(snapshot.services() == null ? java.util.List.of() : snapshot.services());
+        java.util.Map<ServiceInstanceId, dev.mars.qraft.state.catalog.ServiceCatalogView.Indexes> held =
+                new java.util.HashMap<>();
+        if (snapshot.serviceIndexes() != null) {
+            snapshot.serviceIndexes().forEach(entry -> held.put(entry.instance(),
+                    new dev.mars.qraft.state.catalog.ServiceCatalogView.Indexes(entry.createIndex(),
+                            entry.modifyIndex())));
+        }
+        serviceCatalog.restoreIndexes(held);
+        healthChecks.clear();
+        if (snapshot.healthChecks() != null) {
+            snapshot.healthChecks().forEach(state -> healthChecks.put(state.checkId(), state));
+        }
+        declaredChecks.clear();
+        if (snapshot.declaredChecks() != null) {
+            snapshot.declaredChecks().forEach(declared ->
+                    declaredChecks.put(declared.instance(), List.copyOf(declared.checkIds())));
+        }
+        acl.restore(snapshot.acl());
+        kv.restore(snapshot.kv());
+        sessions.restore(snapshot.sessions());
+        tenancy.restore(snapshot.tenancy());
+        auth.restore(snapshot.auth());
+        pendingEvents.clear();
+        lastAppliedIndex.set(snapshot.lastAppliedIndex());
+        signalIndexChange();
     }
 
     @Override

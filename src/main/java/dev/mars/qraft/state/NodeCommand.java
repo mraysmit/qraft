@@ -59,40 +59,45 @@ public sealed interface NodeCommand extends RaftCommand
     /** Common accessor: every subtype carries a timestamp. */
     Instant timestamp();
 
+    /** The instant a session can lose its locks. Membership itself compares whole milliseconds. */
+    default Instant invalidationTime() { return timestamp(); }
+
     /**
      * Register a node.
      *
      * @param name      the node's name
      * @param node      the node as its client describes it
-     * @param timestamp the command timestamp
+     * @param invalidationTime when replacement of a previous registration releases its locks
      */
-    record Register(String name, Node node, Instant timestamp) implements NodeCommand {
+    record Register(String name, Node node, Instant invalidationTime) implements NodeCommand {
         private static final long serialVersionUID = 1L;
 
         public Register {
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(node, "node");
-            Objects.requireNonNull(timestamp, "timestamp");
-            timestamp = replicated(timestamp);
+            Objects.requireNonNull(invalidationTime, "invalidationTime");
         }
+
+        @Override public Instant timestamp() { return replicated(invalidationTime); }
     }
 
     /**
      * Deregister a node.
      *
      * @param name      the node's name
-     * @param timestamp the command timestamp
+     * @param invalidationTime when deregistration releases the node's locks
      * @param nodeUuid  the ID of the node that asks, or {@code null} from a client without one; the servers refuse
      *                  it when the node named is registered with another ID
      */
-    record Deregister(String name, Instant timestamp, String nodeUuid) implements NodeCommand {
+    record Deregister(String name, Instant invalidationTime, String nodeUuid) implements NodeCommand {
         private static final long serialVersionUID = 1L;
 
         public Deregister {
             Objects.requireNonNull(name, "name");
-            Objects.requireNonNull(timestamp, "timestamp");
-            timestamp = replicated(timestamp);
+            Objects.requireNonNull(invalidationTime, "invalidationTime");
         }
+
+        @Override public Instant timestamp() { return replicated(invalidationTime); }
 
         public Deregister(String name, Instant timestamp) {
             this(name, timestamp, null);
@@ -159,21 +164,22 @@ public sealed interface NodeCommand extends RaftCommand
      * registration time, still equals {@code expectedLastContact}, so a heartbeat or re-registration
      * committed first turns a stale command into a no-op.
      */
-    record Expire(String name, Instant expectedLastContact, boolean reap, Instant timestamp)
+    record Expire(String name, Instant expectedLastContact, boolean reap, Instant invalidationTime)
             implements NodeCommand {
         private static final long serialVersionUID = 1L;
 
         public Expire {
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(expectedLastContact, "expectedLastContact");
-            Objects.requireNonNull(timestamp, "timestamp");
+            Objects.requireNonNull(invalidationTime, "invalidationTime");
             expectedLastContact = replicated(expectedLastContact);
-            timestamp = replicated(timestamp);
         }
+
+        @Override public Instant timestamp() { return replicated(invalidationTime); }
     }
 
     /**
-     * Replicated times are stored in milliseconds, so the leader and its followers, which decode the
+     * Membership times are stored in milliseconds, so the leader and its followers, which decode the
      * command from the log, hold identical values that expiry commands can match exactly.
      */
     private static Instant replicated(Instant instant) {

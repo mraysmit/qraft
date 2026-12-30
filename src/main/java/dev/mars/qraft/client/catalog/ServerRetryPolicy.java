@@ -50,7 +50,7 @@ public final class ServerRetryPolicy {
             exponential = exponential > maximumMillis / 2 ? maximumMillis : exponential * 2;
         }
         long capped = Math.min(exponential, maximumMillis);
-        long floor = Math.max(1, capped / 2);
+        long floor = Math.max(minimumMillis, capped / 2);
         double sample = random.getAsDouble();
         if (sample < 0.0 || sample >= 1.0) throw new IllegalStateException("Random sample must be in [0, 1)");
         return floor + (long) Math.floor(sample * (capped - floor + 1));

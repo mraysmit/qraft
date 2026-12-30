@@ -71,10 +71,14 @@ public final class SessionCodec {
                 }
                 yield create(precise.getSession(), remainder);
             }
-            case DESTROY -> new SessionCommand.Destroy(proto.getDestroy().getId(),
-                    Instant.ofEpochMilli(proto.getDestroy().getAtMs()), cause(proto.getDestroy().getCause()));
+            case DESTROY -> destroy(proto.getDestroy(), 0);
             case COMMAND_NOT_SET -> throw new IllegalArgumentException("a session command holds no change");
         };
+    }
+
+    public static SessionCommand.Destroy destroy(SessionDestroyProto proto, int remainder) {
+        return new SessionCommand.Destroy(proto.getId(), Instant.ofEpochMilli(proto.getAtMs()).plusNanos(remainder),
+                cause(proto.getCause()));
     }
 
     private static SessionCommand.Create create(SessionProto session, int remainder) {

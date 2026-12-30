@@ -53,7 +53,8 @@ public final class Sessions {
         request.put("Name", options.name());
         if (options.node() != null) request.put("Node", options.node());
         if (options.ttl() != null) request.put("TTL", options.ttl().toMillis() + "ms");
-        if (options.lockDelay() != null) request.put("LockDelay", options.lockDelay().toMillis() + "ms");
+        // The server accepts ISO-8601 durations. A numeric value below 1000 would be read as seconds.
+        if (options.lockDelay() != null) request.put("LockDelay", options.lockDelay().toString());
         request.put("Behavior", options.behavior().apiName());
         byte[] body;
         try {

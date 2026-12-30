@@ -413,6 +413,18 @@ public final class ClientConfiguration {
         public Builder healthChecks(List<HealthCheckDefinition> value) { healthChecks = List.copyOf(value); return this; }
         public Builder loggingDirectory(String value) { loggingDirectory = value; return this; }
 
+        private boolean overlapsDns() {
+            if (dns == null || clientPort == 0 || dns.port() != clientPort) return false;
+            if (bindAddress.isAnyLocalAddress()) return true;
+            try {
+                InetAddress address = InetAddress.ofLiteral(dns.host());
+                return address.isAnyLocalAddress() || address.equals(bindAddress);
+            } catch (IllegalArgumentException hostname) {
+                // DNS names are resolved only at bind time.
+                return false;
+            }
+        }
+
         public ClientConfiguration build() {
             if (dataDirectory == null) throw new IllegalArgumentException("client.dataDirectory is required");
             if (nodeName == null) nodeName = hostName();
@@ -426,6 +438,9 @@ public final class ClientConfiguration {
             if (serverUrls.isEmpty()) throw new IllegalArgumentException("servers.urls is required");
             // Port 0 asks the system for any free port; the client registers the port it actually bound.
             if (clientPort < 0 || clientPort > 65_535) throw new IllegalArgumentException("client.httpPort is invalid");
+            if (overlapsDns()) {
+                throw new IllegalArgumentException("client.httpPort and client.dns.port share a listening address");
+            }
             if (heartbeatInterval < 1) throw new IllegalArgumentException("client.heartbeatIntervalMs must be positive");
             if (shutdownTimeoutMs < 1) throw new IllegalArgumentException("client.shutdownTimeoutMs must be positive");
             if (requestTimeoutMs < 1) throw new IllegalArgumentException("servers.requestTimeoutMs must be positive");

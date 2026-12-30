@@ -36,6 +36,11 @@ import dev.mars.qraft.raft.grpc.HealthExpiryCommandProto;
 import dev.mars.qraft.raft.grpc.HealthObservationCommandProto;
 import dev.mars.qraft.raft.RaftConfigurationCodec;
 import dev.mars.qraft.raft.grpc.RaftCommandMessage;
+import dev.mars.qraft.raft.grpc.PreciseLockTimeProto;
+import dev.mars.qraft.state.kv.KvCommand;
+import dev.mars.qraft.state.kv.KvCodec;
+import dev.mars.qraft.state.session.SessionCommand;
+import dev.mars.qraft.state.session.SessionCodec;
 import dev.mars.qraft.raft.grpc.ServiceInstanceProto;
 import dev.mars.qraft.raft.grpc.SystemMetadataCommandProto;
 import dev.mars.qraft.raft.grpc.SystemMetadataCommandType;
@@ -100,7 +105,35 @@ public final class ProtobufCommandCodec {
                 default -> throw new IllegalArgumentException(
                     "Unsupported RaftCommand type for protobuf codec: " + command.getClass().getName());
         };
-        return raftMessage.toByteString();
+        Instant at = switch (command) {
+            case NodeCommand node -> node.invalidationTime();
+            case SessionCommand.Destroy destroy -> destroy.at();
+            case KvCommand.Lock lock -> lock.at();
+            default -> null;
+        };
+        int remainder = at == null ? 0 : at.getNano() % 1_000_000;
+        if (remainder == 0) return raftMessage.toByteString();
+        PreciseLockTimeProto.Builder precise = PreciseLockTimeProto.newBuilder().setRemainderNs(remainder);
+        switch (raftMessage.getCommandCase()) {
+            case NODE_COMMAND -> precise.setNode(raftMessage.getNodeCommand());
+            case SESSION_COMMAND -> precise.setDestroy(raftMessage.getSessionCommand().getDestroy());
+            case KV_COMMAND -> precise.setAcquire(raftMessage.getKvCommand());
+            default -> throw new IllegalStateException("No lock time on " + raftMessage.getCommandCase());
+        }
+        return RaftCommandMessage.newBuilder().setPreciseLockTime(precise).build().toByteString();
+    }
+
+    private static RaftCommand readPreciseTime(PreciseLockTimeProto precise) {
+        int remainder = precise.getRemainderNs();
+        if (remainder <= 0 || remainder >= 1_000_000) {
+            throw new IllegalArgumentException("Invalid lock time remainder in nanoseconds: " + remainder);
+        }
+        return switch (precise.getOperationCase()) {
+            case NODE -> NodeCodec.fromProto(precise.getNode(), remainder);
+            case DESTROY -> SessionCodec.destroy(precise.getDestroy(), remainder);
+            case ACQUIRE -> KvCodec.lock(precise.getAcquire(), remainder);
+            case OPERATION_NOT_SET -> throw new IllegalArgumentException("Missing operation for precise lock time");
+        };
     }
 
     /**
@@ -115,6 +148,7 @@ public final class ProtobufCommandCodec {
             RaftCommandMessage raftMessage = RaftCommandMessage.parseFrom(data);
             return switch (raftMessage.getCommandCase()) {
                 case NODE_COMMAND -> NodeCodec.fromProto(raftMessage.getNodeCommand());
+                case PRECISE_LOCK_TIME -> readPreciseTime(raftMessage.getPreciseLockTime());
                 case AUTH_COMMAND -> AuthCodec.fromProto(raftMessage.getAuthCommand());
                 case SCOPED_WRITE -> new dev.mars.qraft.state.tenancy.ScopedWrite(
                         raftMessage.getScopedWrite().getTenant(), raftMessage.getScopedWrite().getNamespace(),

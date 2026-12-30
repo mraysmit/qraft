@@ -20,6 +20,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.UnknownFieldSet;
 import dev.mars.qraft.raft.grpc.NodeCommandProto;
 import dev.mars.qraft.raft.grpc.NodeCommandType;
+import dev.mars.qraft.raft.grpc.PreciseLockTimeProto;
 import dev.mars.qraft.raft.grpc.RaftCommandMessage;
 import org.junit.jupiter.api.Test;
 
@@ -68,6 +69,35 @@ class UnknownCommandCodecTest {
         NodeCommand decoded = assertInstanceOf(NodeCommand.class, codec.deserialize(entry));
 
         assertEquals("web-1", decoded.name());
+    }
+
+    @Test
+    void wholeMillisecondsKeepTheOriginalBytesAndFinerTimesRoundTripAcrossTheEpoch() {
+        var legacy = RaftCommandMessage.newBuilder().setNodeCommand(NodeCommandProto.newBuilder()
+                .setType(NodeCommandType.NODE_CMD_DEREGISTER).setName("web-1").setTimestampEpochMs(-1)).build();
+        var original = new NodeCommand.Deregister("web-1", java.time.Instant.ofEpochMilli(-1));
+        assertEquals(legacy.toByteString(), ProtobufCommandCodec.serialize(original));
+        assertEquals(original, codec.deserialize(legacy.toByteArray()));
+        var precise = new NodeCommand.Deregister("web-1", java.time.Instant.EPOCH.minusNanos(1));
+        assertEquals(precise, codec.deserialize(codec.serialize(precise)));
+    }
+
+    @Test
+    void malformedLockTimesCannotBecomeOrdinaryCommands() {
+        var node = NodeCommandProto.newBuilder().setName("web-1").setType(NodeCommandType.NODE_CMD_DEREGISTER);
+        for (int remainder : new int[]{-1, 0, 1_000_000}) {
+            refuse(PreciseLockTimeProto.newBuilder().setNode(node).setRemainderNs(remainder));
+        }
+        refuse(PreciseLockTimeProto.newBuilder().setRemainderNs(1));
+        refuse(PreciseLockTimeProto.newBuilder().setRemainderNs(1).setNode(
+                node.setType(NodeCommandType.NODE_CMD_HEARTBEAT)));
+        refuse(PreciseLockTimeProto.newBuilder().setRemainderNs(1)
+                .setAcquire(dev.mars.qraft.raft.grpc.KvCommandProto.getDefaultInstance()));
+    }
+
+    private void refuse(PreciseLockTimeProto.Builder time) {
+        byte[] entry = RaftCommandMessage.newBuilder().setPreciseLockTime(time).build().toByteArray();
+        assertThrows(IllegalArgumentException.class, () -> codec.deserialize(entry));
     }
 
     private static <B extends com.google.protobuf.GeneratedMessageV3.Builder<B>> B withUnknownField(B builder,

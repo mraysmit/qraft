@@ -68,14 +68,12 @@ class CrashedClientExpiryEndToEndTest {
             client.destroyForcibly();
             client.waitFor(10, TimeUnit.SECONDS);
         }
-        for (RuntimeLifecycle lifecycle : lifecycles.reversed()) {
-            try {
-                lifecycle.closeAsync().get(10, TimeUnit.SECONDS);
-            } catch (Exception ignored) {
-                // Preserve the primary failure; each lifecycle is closed independently.
-            }
+        try (AutoCloseable afterClose = this::auditClientOutput; http) {
+            RuntimeCleanupHelper.closeAll(lifecycles);
         }
-        http.close();
+    }
+
+    private void auditClientOutput() throws Exception {
         // The killed client never returns through an audit of its own, so its console output is audited here.
         Path clientOutput = temporaryDirectory.resolve("client.out");
         if (client != null && Files.exists(clientOutput)) {

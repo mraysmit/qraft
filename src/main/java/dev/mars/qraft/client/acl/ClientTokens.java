@@ -19,6 +19,7 @@ package dev.mars.qraft.client.acl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.mars.qraft.common.config.JsonSettings;
 import dev.mars.qraft.common.storage.DurableFile;
 
 import java.io.IOException;
@@ -53,7 +54,7 @@ public final class ClientTokens {
     /** The file in the data directory that holds tokens set through the local API, with persistence enabled. */
     public static final String PERSISTED_FILE = "acl-tokens.json";
 
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = JsonSettings.strictMapper();
     private static final int VERSION = 1;
     private static final Map<TokenKind, String> FILE_SETTINGS = Map.of(TokenKind.CLIENT, "clientFile",
             TokenKind.CONFIG_FILE_REGISTRATION, "configFileRegistrationFile", TokenKind.DEFAULT, "defaultFile",
@@ -182,14 +183,14 @@ public final class ClientTokens {
     private static Map<TokenKind, String> readPersisted(Path file) {
         try {
             JsonNode root = JSON.readTree(Files.readAllBytes(file));
-            if (root == null || root.path("version").asInt() != VERSION || !root.path("tokens").isObject()) {
+            if (root == null || JsonSettings.requiredInt(root, "", "version") != VERSION || !root.path("tokens").isObject()) {
                 throw new IllegalArgumentException("it is not a version " + VERSION + " token file");
             }
             Map<TokenKind, String> tokens = new EnumMap<>(TokenKind.class);
             root.get("tokens").properties().forEach(entry -> {
                 TokenKind kind = TokenKind.fromApiName(entry.getKey()).orElseThrow(() ->
                         new IllegalArgumentException("it names no such token: " + entry.getKey()));
-                tokens.put(kind, requireSendable(entry.getValue().asText(), "the persisted " + kind.apiName()
+                tokens.put(kind, requireSendable(entry.getValue().textValue(), "the persisted " + kind.apiName()
                         + " token"));
             });
             return tokens;

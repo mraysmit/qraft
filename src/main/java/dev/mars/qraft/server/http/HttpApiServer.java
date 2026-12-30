@@ -500,6 +500,7 @@ public final class HttpApiServer implements AutoCloseable {
 
     /** Answers that the process is alive, whatever its state: liveness is served while draining too. */
     private void liveness(HttpExchange exchange) throws IOException {
+        if (!api.requireExactPath(exchange)) return;
         if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
             respondError(exchange, 405, "method_not_allowed", "Method not allowed", false);
             return;
@@ -509,6 +510,7 @@ public final class HttpApiServer implements AutoCloseable {
 
     /** Answers whether this server meets every readiness condition, naming the ones it does not. */
     private void readiness(HttpExchange exchange) throws IOException {
+        if (!api.requireExactPath(exchange)) return;
         if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
             respondError(exchange, 405, "method_not_allowed", "Method not allowed", false);
             return;

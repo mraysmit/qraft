@@ -55,7 +55,7 @@ public final class RegistrationStore {
     private static final String NODE = "node";
     private static final String SERVICES = "services";
     private static final String TOKENS = "tokens";
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = JsonSettings.strictMapper();
 
     /**
      * What is kept: services the API registered, checks it registered, whichever services those are for, and the
@@ -102,12 +102,17 @@ public final class RegistrationStore {
         try {
             JsonNode root = JSON.readTree(Files.readAllBytes(file));
             if (root == null || !root.isObject()) throw new IllegalArgumentException("it is not a JSON object");
-            if (root.path("version").asInt() != VERSION) {
+            if (JsonSettings.requiredInt(root, "", "version") != VERSION) {
                 throw new IllegalArgumentException("its version is not " + VERSION + ": " + root.path("version"));
             }
             List<ServiceDefinition> services = new ArrayList<>();
+            var ids = new java.util.HashSet<String>();
             for (JsonNode service : array(root, "services")) {
-                services.add(DefinitionJson.parseRegistration(service, null).service());
+                ServiceDefinition definition = DefinitionJson.parseRegistration(service, null).service();
+                if (!ids.add(definition.id())) {
+                    throw new IllegalArgumentException("Repeated service ID " + definition.id());
+                }
+                services.add(definition);
             }
             List<HealthCheckDefinition> checks = new ArrayList<>();
             for (JsonNode check : array(root, "checks")) {

@@ -83,6 +83,13 @@ public final class JsonApi {
         };
     }
 
+    /** Rejects a child path when a context serves a single endpoint. */
+    public boolean requireExactPath(HttpExchange exchange) throws IOException {
+        if (exchange.getHttpContext().getPath().equals(exchange.getRequestURI().getPath())) return true;
+        error(exchange, 404, "not_found", "No route serves this path", false, Map.of());
+        return false;
+    }
+
     /** Whether the request uses {@code method}; when it does not, it is answered 405 {@code method_not_allowed}. */
     public boolean requireMethod(HttpExchange exchange, String method) throws IOException {
         if (method.equalsIgnoreCase(exchange.getRequestMethod())) return true;

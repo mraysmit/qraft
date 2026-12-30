@@ -437,6 +437,17 @@ message SessionCommandProto {
   }
 }
 
+// A distinct command prevents an older reader from silently rounding a lock decision.
+// The nested command still carries the whole epoch milliseconds.
+message PreciseLockTimeProto {
+  uint32 remainder_ns = 1;
+  oneof operation {
+    NodeCommandProto node = 2;
+    SessionDestroyProto destroy = 3;
+    KvCommandProto acquire = 4;
+  }
+}
+
 message RaftCommandMessage {
   oneof command {
     NodeCommandProto node_command = 1;
@@ -449,5 +460,6 @@ message RaftCommandMessage {
     TenancyCommandProto tenancy_command = 8;
     ScopedWriteProto scoped_write = 9;
     AuthCommandProto auth_command = 10;
+    PreciseLockTimeProto precise_lock_time = 11;
   }
 }

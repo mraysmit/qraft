@@ -70,14 +70,12 @@ class WipedClientDirectoryEndToEndTest {
             client.destroyForcibly();
             client.waitFor(10, TimeUnit.SECONDS);
         }
-        for (RuntimeLifecycle lifecycle : lifecycles.reversed()) {
-            try {
-                lifecycle.closeAsync().get(10, TimeUnit.SECONDS);
-            } catch (Exception ignored) {
-                // Preserve the primary failure; each lifecycle is closed independently.
-            }
+        try (AutoCloseable afterClose = this::auditClientOutput; http) {
+            RuntimeCleanupHelper.closeAll(lifecycles);
         }
-        http.close();
+    }
+
+    private void auditClientOutput() throws Exception {
         // The clients are killed, so their console output is audited here.
         for (String output : List.of("original.out", "rebuilt.out")) {
             Path file = temporaryDirectory.resolve(output);
