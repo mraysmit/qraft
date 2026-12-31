@@ -80,7 +80,11 @@ class AppConfigValidationTest {
     /** Code defects list, item 15: a limit of zero or less refuses every command, so the cluster takes no write. */
     @Test
     void theLogHardLimitIsPositive() {
-        accepted("\"raft\":{\"logHardLimit\":1}");
+        accepted("\"raft\":{\"logHardLimit\":11,\"snapshot\":{\"threshold\":10}}");
+        accepted("\"raft\":{\"logHardLimit\":10,\"snapshot\":{\"enabled\":false}}");
+        rejected("\"raft\":{\"logHardLimit\":1}", "server.raft.logHardLimit");
+        rejected("\"raft\":{\"logHardLimit\":10,\"snapshot\":{\"threshold\":10}}", "server.raft.logHardLimit");
+        rejected("\"raft\":{\"logHardLimit\":9,\"snapshot\":{\"threshold\":10}}", "server.raft.logHardLimit");
         rejected("\"raft\":{\"logHardLimit\":0}", "server.raft.logHardLimit must be positive, got: 0");
         rejected("\"raft\":{\"logHardLimit\":-5}", "server.raft.logHardLimit must be positive, got: -5");
     }

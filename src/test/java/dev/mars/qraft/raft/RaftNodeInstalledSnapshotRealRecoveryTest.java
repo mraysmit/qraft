@@ -83,15 +83,22 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
         }
     }
 
-    @Test
-    void invalidApplicationStateCannotReplaceTheWalOrPreventRestart() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "{\"nodes\":{},\"lastAppliedIndex\":4,\"declaredChecks\":[null]}",
+            "{\"nodes\":{},\"lastAppliedIndex\":3}",
+            "{\"nodes\":{},\"lastAppliedIndex\":4,\"kv\":{\"entries\":[],\"lastIndex\":4,"
+                    + "\"lockDelays\":[{\"tenant\":\"default\",\"namespace\":\"default\",\"key\":\"key\","
+                    + "\"until\":null}]}}"
+    })
+    void invalidApplicationStateCannotReplaceTheWalOrPreventRestart(String payload) throws Exception {
         seedWal();
         node = follower(new QraftStateStore());
         await(node.start());
         dev.mars.qraft.testing.fault.IntentionalErrorsHelper.expect(
                 dev.mars.qraft.testing.fault.IntentionalErrorFixture.INVALID_INSTALLED_STATE, 1);
         byte[] invalid = ManualRaftClusterFixture.snapshotOf(MEMBERS,
-                "{\"nodes\":{},\"declaredChecks\":[null]}".getBytes(StandardCharsets.UTF_8));
+                payload.getBytes(StandardCharsets.UTF_8));
         InstallSnapshotResponse answer = await(node.handleInstallSnapshot(InstallSnapshotRequest.newBuilder()
                 .setTerm(3).setLeaderId("leader-1").setLastIncludedIndex(4).setLastIncludedTerm(2)
                 .setChunkIndex(0).setTotalChunks(1).setDone(true).setData(ByteString.copyFrom(invalid)).build()));

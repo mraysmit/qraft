@@ -63,6 +63,15 @@ class AppConfigNodeIdentityTest {
     }
 
     @Test
+    void aMemberCannotAdvertiseZeroEvenWhenItListensOnAnAssignedPort() {
+        AppConfig self = AppConfig.fromJson("""
+                {"version":1,"server":{"id":"east","raft":{"port":9080,"nodes":{"east":"east:0","west":"west:9080"}}}}
+                """);
+        var error = assertThrows(IllegalStateException.class, self::validate);
+        assertTrue(error.getMessage().contains("server.raft.nodes.east"), error::getMessage);
+    }
+
+    @Test
     void aRemotePeerNeedsAnAssignedPort() {
         IllegalStateException error = assertThrows(IllegalStateException.class, () -> peer("west:0").validate());
         assertTrue(error.getMessage().contains("server.raft.nodes"), error::getMessage);

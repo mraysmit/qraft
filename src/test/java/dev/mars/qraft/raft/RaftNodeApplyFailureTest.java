@@ -177,7 +177,7 @@ class RaftNodeApplyFailureTest {
                 var confirm = AppendEntriesRequest.newBuilder().setLeaderId("one")
                         .setTerm(firstNode.getCurrentTerm()).setPrevLogTerm(firstNode.getCurrentTerm())
                         .setPrevLogIndex(index).setLeaderCommit(index).build();
-                assertTrue(secondNode.handleAppendEntries(confirm).join().getSuccess());
+                assertTrue(secondNode.handleAppendEntriesRequest(confirm).join().getSuccess());
                 assertEquals(1, second.getSessions().list().size());
                 assertEquals("poison", second.getSessions().list().get(0).name());
             }

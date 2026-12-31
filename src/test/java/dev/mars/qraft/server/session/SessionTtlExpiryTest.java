@@ -173,6 +173,38 @@ class SessionTtlExpiryTest {
         });
     }
 
+    @Test
+    void aDelayedExpiryCannotSpendTheNextSessionsLockDelay() {
+        List<String> submitted = new ArrayList<>();
+        CompletableFuture<Void> resume = new CompletableFuture<>();
+        try (SessionTtlExpiry expiry = holdFirstLapse(submitted, resume)) {
+            expiry.leadershipChanged(true);
+            for (String id : List.of("one", "two")) {
+                propose(SessionCommand.create(new Session(id, "host-a", id, SessionBehavior.RELEASE,
+                        TTL, Duration.ofSeconds(1), 0, time.instant())));
+                assertEquals(new RaftCommandResult.Success<>(true), propose(KvCommand.lock(KvScope.DEFAULT,
+                        id, new byte[0], 0, id, time.instant())).join());
+            }
+            session("new", Duration.ZERO);
+            time.advance(TTL.multipliedBy(2));
+            assertEquals(1, submitted.size());
+            time.advance(Duration.ofSeconds(3));
+            resume.complete(null);
+            assertEquals(2, destroyed.size());
+            String key = submitted.get(1);
+            assertEquals(time.instant(), destroyed.get(1).at());
+            Instant until = time.instant().plusSeconds(1);
+            QraftStateStore reopened = new QraftStateStore();
+            reopened.restoreSnapshot(store.takeSnapshot());
+            for (var state : List.of(store, reopened)) {
+                assertEquals(new RaftCommandResult.Success<>(false), state.apply(KvCommand.lock(
+                        KvScope.DEFAULT, key, new byte[0], 0, "new", until.minusNanos(1))));
+                assertEquals(new RaftCommandResult.Success<>(true), state.apply(KvCommand.lock(
+                        KvScope.DEFAULT, key, new byte[0], 0, "new", until)));
+            }
+        }
+    }
+
     private void lock(String id) {
         session(id, TTL);
         assertEquals(new RaftCommandResult.Success<>(true),

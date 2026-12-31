@@ -98,6 +98,18 @@ class HttpApiServerSessionTest {
     }
 
     @Test
+    void numericDelaysAreComparedBeforeNarrowingToLong() throws Exception {
+        start(false, Set.of("session-node"));
+        for (String amount : List.of("999", "1000", "9223372036854775807", "18446744073709551616")) {
+            String id = create("{\"Node\":\"host-a\",\"LockDelay\":" + amount + "}");
+            assertEquals(amount.equals("1000") ? 1000L : 60_000_000_000L,
+                    ok(send("GET", "/v1/session/info/" + id, null)).get(0).required("LockDelay").asLong(), amount);
+        }
+        assertRefused(send("PUT", "/v1/session/create",
+                "{\"Node\":\"host-a\",\"LockDelay\":-18446744073709551616}"), 400, "invalid_session");
+    }
+
+    @Test
     void anEmptyOrNullDelayUsesTheDefaultAndTextualZeroDisablesIt() throws Exception {
         start(false, Set.of("session-node"));
         for (String delay : List.of("null", "\"\"", "\"0\"", "\"0s\"")) {

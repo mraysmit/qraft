@@ -200,6 +200,26 @@ class KvStateTest {
      * its keys could be reported twice.
      */
     @Test
+    void aLaterReplicatedLockRetiresExpiredDelaysForDeletedKeysAcrossRestarts() {
+        KvState kv = new KvState();
+        var start = java.time.Instant.EPOCH;
+        for (int i = 0; i < 40; i++) {
+            assertTrue(kv.lock(DEFAULT, "gone/" + i, bytes("a"), 0, "old", i + 1, start));
+        }
+        kv.releaseSession("old", true, 41, start.plusSeconds(2));
+        assertTrue(kv.lock(DEFAULT, "live", bytes("b"), 0, "recent", 42, start));
+        kv.releaseSession("recent", true, 43, start.plusSeconds(10));
+        var restored = new KvState();
+        restored.restore(kv.snapshot());
+        for (var state : List.of(kv, restored)) {
+            assertTrue(state.lock(DEFAULT, "next", bytes("c"), 0, "next", 44, start.plusSeconds(3)));
+            assertEquals(List.of("live"), state.snapshot().lockDelays().stream().map(KvState.LockDelay::key).toList());
+            assertFalse(state.lock(DEFAULT, "live", bytes("c"), 0, "next", 45, start.plusSeconds(9)));
+        }
+        assertEquals(kv.snapshot(), restored.snapshot());
+    }
+
+    @Test
     void aDeleteSessionsEndDeletesEachOfItsKeysOnceAndDelaysEachOne() {
         KvState kv = new KvState();
         java.time.Instant t0 = java.time.Instant.parse("2026-11-21T12:00:00Z");
