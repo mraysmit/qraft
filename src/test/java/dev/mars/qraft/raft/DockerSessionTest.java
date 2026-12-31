@@ -69,6 +69,7 @@ class DockerSessionTest {
 
             String stopped = "server" + (servers.indexOf(leader) + 1);
             SharedDockerClusterFixture.stopContainer(cluster, stopped);
+            dev.mars.qraft.testing.fault.DockerLogCaptureHelper.expectVotesToStoppedLeader(stopped);
             List<String> remaining = servers.stream().filter(server -> !server.equals(leader)).toList();
             String newLeader = awaitLeader(remaining);
 

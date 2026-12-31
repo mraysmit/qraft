@@ -74,6 +74,7 @@ public final class DockerLogCaptureHelper {
     private static final Map<String, List<ExternalError>> PREVIOUS_ERRORS = new HashMap<>();
 
     private static String owner;
+    private static String stoppedLeader;
     private static Set<IntentionalErrorFixture> declared = Set.of();
     private static final Map<String, StringBuilder> captured = new LinkedHashMap<>();
     private static final Map<String, String> sourceNames = new HashMap<>();
@@ -96,6 +97,14 @@ public final class DockerLogCaptureHelper {
             captured.clear();
             sourceNames.clear();
             precedingErrors.clear();
+        }
+    }
+
+    /** Attribute the surviving voters' failed election calls only to the specific leader the test stopped. */
+    public static void expectVotesToStoppedLeader(String peer) {
+        synchronized (LOCK) {
+            if (owner == null || stoppedLeader != null) throw new IllegalStateException("No unique leader stop");
+            stoppedLeader = java.util.Objects.requireNonNull(peer);
         }
     }
 
@@ -151,7 +160,7 @@ public final class DockerLogCaptureHelper {
                     String output = entry.getValue().toString();
                     String sourceName = sourceNames.get(entry.getKey());
                     List<ExternalError> previous = precedingErrors.getOrDefault(entry.getKey(), List.of());
-                    Audit audit = audit(output, declared, owner, previous);
+                    Audit audit = audit(output, declared, owner, previous, stoppedLeader);
                     archives.computeIfAbsent(sourceName, ignored -> new StringBuilder()).append(audit.archivedOutput());
                     List<ExternalError> sourceHistory = new ArrayList<>(previous);
                     sourceHistory.addAll(audit.recognised());
@@ -175,6 +184,7 @@ public final class DockerLogCaptureHelper {
                 problems.add("could not archive Docker logs for " + owner + ": " + error.getMessage());
             } finally {
                 owner = null;
+                stoppedLeader = null;
                 declared = Set.of();
                 captured.clear();
                 sourceNames.clear();
@@ -195,11 +205,11 @@ public final class DockerLogCaptureHelper {
      * ERROR that carries a stack trace.
      */
     static Audit audit(String output, Set<IntentionalErrorFixture> expected, String classOwner) {
-        return audit(output, expected, classOwner, List.of());
+        return audit(output, expected, classOwner, List.of(), null);
     }
 
     private static Audit audit(String output, Set<IntentionalErrorFixture> expected, String classOwner,
-                               List<ExternalError> previous) {
+                               List<ExternalError> previous, String stoppedPeer) {
         String[] rawLines = output.split("(?<=\\n)", -1);
         String[] lines = new String[rawLines.length];
         for (int index = 0; index < rawLines.length; index++) {
@@ -226,7 +236,7 @@ public final class DockerLogCaptureHelper {
                 }
                 continue;
             }
-            IntentionalErrorFixture match = matchDeclaredError(event, thrownBy(lines, index), expected);
+            IntentionalErrorFixture match = matchDeclaredError(event, thrownBy(lines, index), expected, stoppedPeer);
             if (match != null) {
                 recognised.add(new ExternalError(match, event.group("logger"), event.group("message"), lines[index]));
             }
@@ -244,7 +254,7 @@ public final class DockerLogCaptureHelper {
             Matcher event = EVENT.matcher(line);
             Matcher command = COMMAND_ERROR.matcher(line);
             if (event.matches()) {
-                IntentionalErrorFixture match = matchDeclaredError(event, thrownBy(lines, index), expected);
+                IntentionalErrorFixture match = matchDeclaredError(event, thrownBy(lines, index), expected, stoppedPeer);
                 if (match != null) {
                     rawLine = labelLine(rawLine, event.start("logger"), match, classOwner);
                 } else if ("ERROR".equals(event.group("level"))) {
@@ -320,8 +330,14 @@ public final class DockerLogCaptureHelper {
 
     /** The declared error with this event's logger, level, message and exception, or {@code null}. */
     private static IntentionalErrorFixture matchDeclaredError(Matcher event, String thrown,
-                                                              Set<IntentionalErrorFixture> expected) {
+                                                              Set<IntentionalErrorFixture> expected, String stoppedPeer) {
         Level level = Level.toLevel(event.group("level"));
+        String message = event.group("message");
+        if (stoppedPeer != null && (message.equals("Failed to retrieve pre-vote from " + stoppedPeer)
+                || message.equals("Failed to retrieve vote from " + stoppedPeer))
+                && IntentionalErrorFixture.RAFT_PEER_UNREACHABLE.matches(event.group("logger"), level, message, thrown)) {
+            return IntentionalErrorFixture.RAFT_PEER_UNREACHABLE;
+        }
         return expected.stream()
                 .filter(error -> error.matches(event.group("logger"), level, event.group("message"), thrown))
                 .findFirst().orElse(null);

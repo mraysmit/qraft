@@ -206,6 +206,23 @@ class DockerLogCaptureTest {
     }
 
     @Test
+    void onlyFailedVotesToTheDeliberatelyStoppedLeaderAreAttributed() throws Exception {
+        String log = "2026-12-31 09:05:20.018 [qraft-state-loop] ERROR dev.mars.qraft.raft.RaftNode [server1] "
+                + "[FOLLOWER/1] [AppendEntries] - ";
+        String election = log + "Failed to retrieve pre-vote from server3\n"
+                + log + "Failed to retrieve vote from server3\n";
+        String otherPeer = log + "Failed to retrieve vote from server2";
+        DockerLogCaptureHelper.beginClass("StoppedVoterDockerClass", Set.of());
+        DockerLogCaptureHelper.expectVotesToStoppedLeader("server3");
+        DockerLogCaptureHelper.capture("voter-failure", "server1", election + otherPeer + "\n");
+        assertEquals(java.util.List.of("server1: undeclared container " + otherPeer),
+                DockerLogCaptureHelper.finishClass(directory));
+        String label = "*** INTENTIONAL ERROR: RAFT_PEER_UNREACHABLE, caused by StoppedVoterDockerClass *** ";
+        assertEquals(election.replace("ERROR ", "ERROR " + label) + otherPeer + "\n",
+                Files.readString(directory.resolve("StoppedVoterDockerClass/server1.log")));
+    }
+
+    @Test
     void anUndeclaredErrorIsArchivedUnflaggedAndFailsTheClassAudit() throws Exception {
         String error = "2026-10-06 14:00:00.000 [main] ERROR example.Container - unexpected failure\n";
         DockerLogCaptureHelper.beginClass("UnexpectedDockerClass", Set.of());
