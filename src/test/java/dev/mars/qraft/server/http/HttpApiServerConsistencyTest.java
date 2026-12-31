@@ -113,15 +113,12 @@ class HttpApiServerConsistencyTest {
     @Test
     void leadershipLostWhileAConsistentReadIsWaitingRequiresAnotherLeader() throws Exception {
         runtime = RaftExecutorsFixture.create();
-        var timers = new dev.mars.qraft.raft.ManualRaftTimersHelper(runtime);
+        var cluster = new dev.mars.qraft.raft.ManualRaftClusterFixture(runtime);
         QraftStateStore store = new QraftStateStore();
-        node = RaftNode.builder().stateLoop(runtime.stateLoop()).blockingTasks(runtime.blockingTasks())
-                .nodeId("c-node").clusterNodes(Set.of("c-node")).transport(new PeerlessTransportFixture())
-                .stateMachine(store).commandCodec(new ProtobufRaftCommandCodec()).mode(RaftNodeMode.volatileMode())
-                .timerScheduler(timers).build();
+        node = cluster.add(cluster.builder("c-node", Set.of("c-node"), new PeerlessTransportFixture(),
+                store, RaftNodeMode.volatileMode()));
         node.start().get(10, TimeUnit.SECONDS);
-        timers.fireElectionTimeout();
-        node.awaitState(RaftNode.State.LEADER, 5000).get(10, TimeUnit.SECONDS);
+        cluster.elect(node);
         server = new HttpApiServer(0, node, store);
         server.start().get(10, TimeUnit.SECONDS);
         assertEquals(200, send("PUT", "/v1/kv/ready", "yes").statusCode());

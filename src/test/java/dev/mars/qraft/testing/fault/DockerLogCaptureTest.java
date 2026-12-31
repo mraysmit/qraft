@@ -43,6 +43,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class DockerLogCaptureTest {
+    @org.junit.jupiter.api.Test
+    void outputAfterTheAuditWindowCannotBeSilentlyDiscarded() {
+        var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> DockerLogCaptureHelper.capture("stopped-server", "server-final",
+                        "2026-12-31 10:00:00.000 [shutdown] ERROR dev.mars.qraft.raft.RaftNode - final sync failed"));
+        assertTrue(failure.getMessage().contains("server-final"), failure::getMessage);
+    }
+
     private static final String TEMPO_WAL_ERROR = "ts=2026-10-13T10:54:54.903704224Z caller=dedupe.go:112"
             + " tenant=single-tenant component=remote level=error remote_name=5c925e"
             + " url=http://prometheus:9090/api/v1/write msg=\"error tailing WAL\""
