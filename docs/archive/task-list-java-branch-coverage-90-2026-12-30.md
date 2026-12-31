@@ -5,7 +5,7 @@ Compare the unrounded fraction against 90% on each build. The required number of
 branches is the ceiling of 0.90 times the current total.
 
 [Build 126](http://192.168.137.32:8080/job/Qraft/126/) on `dc97d8a` is the audited baseline after
-[B1–B5](../docs/archive/task-list-java-branch-coverage-b-2026-12-29.md).
+[B1–B5](task-list-java-branch-coverage-b-2026-12-29.md).
 
 | Counter | Covered | Total | Coverage |
 | --- | ---: | ---: | ---: |
@@ -15,10 +15,27 @@ branches is the ceiling of 0.90 times the current total.
 
 At this size, 8,186 covered branches are required, another 561.
 
+## Completed on 1 January 2027
+
+[Build 145](http://192.168.137.32:8080/job/Qraft/145/) on `1412356` passed all 3,156 tests
+with no skips or unexplained errors in the 944 files audited. The report scope and coverage
+gates are unchanged. At 9,222 branches, the minimum is 8,300. The default suite covered 42
+more than required.
+
+| Counter | Covered | Total | Coverage |
+| --- | ---: | ---: | ---: |
+| Branches | 8,342 | 9,222 | 90.46% |
+| Lines | 16,888 | 17,840 | 94.66% |
+| Methods | 3,700 | 3,823 | 96.78% |
+
+The [production readiness review](../../docs-design/production-readiness-2027-01-01.md) records the distributed
+histories on build 143, the six peer-removal failures on build 144 and the successful
+regressions and full log audit on build 145.
+
 ## Audited progress
 
 [Build 142](http://192.168.137.32:8080/job/Qraft/142/) on `796c3fd` completed the
-[stabilisation follow-up](stabilisation-review-2026-12-31.md). The default Java suite covered
+[stabilisation follow-up](../../docs-design/stabilisation-review-2026-12-31.md). The default Java suite covered
 8,204 of 9,220 branches (88.98%), 16,791 of 17,838 lines (94.13%) and 3,675 of 3,823 methods
 (96.13%). The 90% threshold at this denominator is 8,298 branches, leaving 94.
 
@@ -32,8 +49,8 @@ persisted state or resource ownership.
 
 ## First batch
 
-The first batch and [lock delay regressions](task-list-lock-delay-precision-2026-12-30.md)
-ran in the [stabilisation review](task-list-stabilisation-2026-12-30.md).
+The first batch and [lock delay regressions](../../docs-design/task-list-lock-delay-precision-2026-12-30.md)
+ran in the [stabilisation review](../../docs-design/task-list-stabilisation-2026-12-30.md).
 
 - [x] Check replicated writes and snapshots, invalid session and tenancy inputs, and preservation
   of existing roles, methods and binding rules after rejected changes.
@@ -51,5 +68,5 @@ ran in the [stabilisation review](task-list-stabilisation-2026-12-30.md).
   logs, Docker archives and test reports for each run.
 - [x] Record the new counts and gap from the report for that revision. Rank remaining missed
   branches by observable behaviour and use the results to select each subsequent batch.
-- [ ] Verify at least 90% branch coverage on a successful, fully audited build, record the
+- [x] Verify at least 90% branch coverage on a successful, fully audited build, record the
   revision and results, and archive this list.

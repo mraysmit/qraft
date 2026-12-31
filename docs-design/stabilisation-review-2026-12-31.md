@@ -8,8 +8,9 @@ All 24 review items have code or test changes. [Jenkins build 142](http://192.16
 checked out `796c3fdc0d1e87887f5a04c295d34fe1d85f4382`. All **3,112 tests passed** with no skips.
 The default Java suite ran 2,475 tests, the UI ran 497, end-to-end ran 38 and Docker ran 102.
 Java coverage was 16,791 of 17,838 lines (94.13%) and 8,204 of 9,220 branches (88.98%).
-The [separate branch target](task-list-java-branch-coverage-90-2026-12-30.md) needs 94 more
-branches at this denominator.
+At that denominator the [separate branch target](../docs/archive/task-list-java-branch-coverage-90-2026-12-30.md)
+needed 94 more branches. The [production readiness review](production-readiness-2027-01-01.md)
+records the subsequent 90.46% result on build 145.
 
 The audit read 368,331 lines across 939 files, including retained console, Maven and application
 output, 26 helper logs, 178 nonempty Docker logs and 350 paired XML and text reports. All 12
