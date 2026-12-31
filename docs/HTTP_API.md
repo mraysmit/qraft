@@ -179,6 +179,7 @@ The index a read waits on is the one it answers in `X-Qraft-Index`:
 | `X-Qraft-Leader-Id` | `leader_unavailable` and `outcome_unknown` answers | The leader this server knows, when it knows one |
 | `X-Qraft-Results-Filtered-By-ACLs` | Filtered reads | `true` when the answer leaves out something the token may not read |
 | `X-Qraft-Forwarded-To` | Forwarded writes | The leader the write was forwarded to |
+| `X-Qraft-Local-Apply-Pending` | Forwarded writes when the follower cannot confirm local application | `true` means a local read can still be stale |
 
 Request header `X-Qraft-Forwarded-By` is described in section 3.
 
@@ -196,9 +197,14 @@ The follower:
    `X-Qraft-Forwarded-By` with its own node ID; the token goes with the request, and the leader authorizes it;
 2. waits up to twice the Raft timeout (10 seconds by default) for the leader's answer, and gives up sooner when it
    stops following that leader;
-3. after a successful answer that carries `X-Qraft-Index`, waits up to the Raft timeout to apply that index itself, so
-   that a read sent to it next sees the write;
-4. answers with the leader's status, headers and body, adding `X-Qraft-Forwarded-To`.
+3. waits up to the Raft timeout to apply the `X-Qraft-Index` from a successful answer or a 409 on catalog
+   registration or deregistration.
+4. relays the leader's status, headers and body, adding `X-Qraft-Forwarded-To`. If the follower cannot confirm
+   it reached that index, it also sets `X-Qraft-Local-Apply-Pending: true`.
+
+The leader's answer still stands. When local application is pending, use a consistent read on the leader
+for current state. Repeating a successful write can duplicate its effect. After a conflict, review the latest
+version before submitting an edit. Client mode passes both forwarding headers through.
 
 A server that drains does not forward: the route answers 503 `draining`. A follower that knows no leader handles the
 write itself; it cannot commit it, and answers with one of the codes below. A write that already carries
@@ -210,7 +216,7 @@ On the leader itself, a write waits up to the Raft timeout to commit.
 | Code | Status | When | Applied? |
 |---|---|---|---|
 | `leader_unavailable` | 503 | No leader is known; the leader could not be reached, so the write was never sent; the write was withdrawn before it was sent; or a forwarded write reached a server that does not lead | No: the request may be sent again, to any server |
-| `outcome_unknown` | 503 | The write was sent, or proposed, but no answer came in time, or the follower stopped following the leader while it waited | Perhaps: check before sending it again |
+| `outcome_unknown` | 503 | The write may have reached storage, local application failed after commit, the reply timed out or the forwarding server lost contact after sending | Perhaps: check before sending it again |
 
 `leader_unavailable` is `retryable: true`. `outcome_unknown` is `retryable: false`, since the write may have been
 applied: a caller reads the state before sending it again, or replays it only when it is idempotent. Both carry
@@ -360,9 +366,13 @@ Create body:
 |---|---|
 | `Node` | The node the session is bound to; required on the server (400 `node_required` without it) |
 | `Name` | A name |
-| `TTL` | A duration from `10s` to `24h`, or empty for none |
+| `TTL` | A duration from `10s` to `24h`. Omit it or leave it empty for none. Explicit `0s` is invalid. |
 | `LockDelay` | A duration such as `15s`, or a number: below 1000 it is seconds, otherwise nanoseconds. Default `15s`; anything above `60s` is taken as `60s` |
 | `Behavior` | `release` (default) or `delete` |
+
+Use whole hours, minutes, seconds or milliseconds, such as `1m30s` or `500ms`, or an ISO-8601 duration.
+For a sub-millisecond lock delay in the creation form, use ISO seconds such as `PT0.000000125S` for 125 ns.
+The server rejects `1us`, `500ns` and `1.5s`.
 
 A session is answered with `ID`, `Name`, `Node`, `LockDelay` (nanoseconds), `Behavior`, `TTL` (as Go writes a
 duration, or empty), `CreateIndex` and `ModifyIndex`. The writes take no query parameter. Other codes: 400

@@ -981,9 +981,11 @@ another client process; a data directory belongs to one client at a time`.
 
 **Writes** may be sent to any server. A follower forwards a write to the leader over the Raft port and answers with
 the leader's answer, which carries `X-Qraft-Forwarded-To` with the leader's name. The leader checks the token,
-writes the audit line and applies limits as for a write sent to it directly. The follower answers once it has
-applied the write itself, so a caller that reads from it next sees its own write. A write that has already been
-forwarded once is not forwarded again.
+writes the audit line and applies limits as for a write sent to it directly. The follower waits up to the Raft
+timeout to apply the returned index, including after a catalog registration or deregistration conflict.
+If it cannot confirm that index, it adds `X-Qraft-Local-Apply-Pending: true`. The leader's result still stands,
+but a local read may be stale. Read from the leader with `?consistent` before acting on that state. Do not
+repeat a successful write to force a local refresh. A write is forwarded at most once.
 
 When a forward fails, the answer says whether the write may have been applied:
 

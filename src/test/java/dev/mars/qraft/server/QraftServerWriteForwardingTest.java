@@ -19,7 +19,14 @@ package dev.mars.qraft.server;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
+import dev.mars.qraft.raft.InMemoryTransportSimulatorFixture;
+import dev.mars.qraft.raft.ManualRaftClusterFixture;
+import dev.mars.qraft.raft.RaftNodeMode;
+import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
+import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.server.config.AppConfig;
+import dev.mars.qraft.server.ui.AdminUiConfig;
+import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.server.http.HttpApiServer;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 import org.junit.jupiter.api.AfterEach;
@@ -199,6 +206,75 @@ class QraftServerWriteForwardingTest {
         assertEquals("1000000", reply.headers().firstValue("X-Qraft-Index").orElseThrow());
         assertEquals(1, calls.get());
         assertEquals("true", reply.headers().firstValue("X-Qraft-Local-Apply-Pending").orElse(""));
+    }
+
+    @Test
+    void aLaggingForwarderConfirmsBothResultsBeforeItsLocalReadCatchesUp() throws Exception {
+        var runtime = RaftExecutorsFixture.create();
+        executors.add(runtime);
+        InMemoryTransportSimulatorFixture.clearAllTransports();
+        try (var cluster = new ManualRaftClusterFixture(runtime)) {
+            var members = java.util.Set.of("one", "two", "three");
+            var held = new java.util.concurrent.atomic.AtomicBoolean();
+            var transport = new InMemoryTransportSimulatorFixture("one") {
+                @Override public CompletableFuture<AppendEntriesResponse> sendAppendEntries(
+                        String target, AppendEntriesRequest request) {
+                    if (held.get() && target.equals("two") && request.getEntriesCount() > 0) {
+                        return new CompletableFuture<>();
+                    }
+                    return super.sendAppendEntries(target, request);
+                }
+            };
+            var first = new QraftStateStore();
+            var lagging = new QraftStateStore();
+            var leader = cluster.add(cluster.builder("one", members, transport, first, RaftNodeMode.volatileMode()));
+            var follower = cluster.add(cluster.builder("two", members, new InMemoryTransportSimulatorFixture("two"),
+                    lagging, RaftNodeMode.volatileMode()));
+            var third = cluster.add(cluster.builder("three", members, new InMemoryTransportSimulatorFixture("three"),
+                    new QraftStateStore(), RaftNodeMode.volatileMode()));
+            ManualRaftClusterFixture.startAll(leader, follower, third);
+            cluster.elect(leader);
+            cluster.heartbeatUntil(leader, () -> lagging.getLastAppliedIndex() >= 2, "initial leadership applied");
+            try (var upstream = new HttpApiServer(0, leader, first);
+                 var local = new HttpApiServer(0, follower, lagging, java.time.Clock.systemUTC(),
+                         AdminUiConfig.disabled(), null, Duration.ofSeconds(1))) {
+                var calls = new java.util.concurrent.atomic.AtomicInteger();
+                local.useWriteForwarding((to, request) -> {
+                    calls.incrementAndGet();
+                    return upstream.forwardTarget().apply(request);
+                });
+                upstream.start().join();
+                local.start().join();
+                httpPorts.add(upstream.port());
+                httpPorts.add(local.port());
+                held.set(true);
+                String create = """
+                        {"service":{"serviceId":"web-1","serviceName":"web","address":"10.0.0.1","port":8080},
+                         "expectedModifyIndex":0}
+                        """;
+                for (int status : List.of(200, 409)) {
+                    var reply = send(1, "PUT", "/v1/catalog/register", create, "X-Qraft-Node", "host-a");
+                    assertEquals(status, reply.statusCode(), reply.body());
+                    assertEquals("true", reply.headers().firstValue("X-Qraft-Local-Apply-Pending").orElse(""));
+                    long index = Long.parseLong(reply.headers().firstValue("X-Qraft-Index").orElseThrow());
+                    assertTrue(lagging.getLastAppliedIndex() < index);
+                    assertEquals(index, first.getLastAppliedIndex());
+                    var stale = send(1, "GET", "/v1/catalog/service/web", null);
+                    assertEquals(200, stale.statusCode(), stale.body());
+                    assertEquals(0, JSON.readTree(stale.body()).size());
+                    var current = send(0, "GET", "/v1/catalog/service/web?consistent", null);
+                    assertEquals(200, current.statusCode(), current.body());
+                    assertEquals("web-1", JSON.readTree(current.body()).required(0).required("serviceId").asText());
+                }
+                assertEquals(2, calls.get());
+                held.set(false);
+                cluster.heartbeatUntil(leader, () -> first.getLastAppliedIndex() == lagging.getLastAppliedIndex(),
+                        "the follower includes the rejected edit");
+                assertEquals(webInstance(0, first.getLastAppliedIndex()), webInstance(1, first.getLastAppliedIndex()));
+            }
+        } finally {
+            InMemoryTransportSimulatorFixture.clearAllTransports();
+        }
     }
 
     @Test

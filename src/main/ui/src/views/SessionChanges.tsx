@@ -32,6 +32,19 @@ import { Mutation } from './Mutation';
 const MIN_TTL = 10_000;
 const MAX_TTL = 86_400_000;
 const MAX_LOCK_DELAY = 60_000;
+const WHOLE_DURATION = /^(?:\d+(?:ms|h|m|s))+$/;
+
+/** Match the creation API's units and retain all nine fractional digits of ISO seconds. */
+function draftLockDelayNanos(text: string): number | null {
+  if (text === '0') return 0;
+  if (WHOLE_DURATION.test(text)) {
+    const millis = durationMillis(text);
+    return millis === null ? null : millis * 1_000_000;
+  }
+  const seconds = /^PT(\d+)(?:[.,](\d{1,9}))?S$/i.exec(text);
+  if (!seconds) return null;
+  return Number(seconds[1]) * 1_000_000_000 + Number((seconds[2] ?? '').padEnd(9, '0'));
+}
 
 const button = { marginRight: 8 };
 
@@ -55,12 +68,12 @@ function problemsOf(draft: SessionBody): string[] {
   const problems: string[] = [];
   if (draft.Node === '') problems.push('Choose the node the session is bound to.');
   const ttlText = draft.TTL.trim();
-  const ttl = /^(?:\d+(?:ms|h|m|s))+$/.test(ttlText) ? durationMillis(ttlText) : null;
+  const ttl = WHOLE_DURATION.test(ttlText) ? durationMillis(ttlText) : null;
   if (ttlText !== '' && (ttl === null || ttl < MIN_TTL || ttl > MAX_TTL)) {
     problems.push('A TTL is a duration from 10s to 24h, such as 30s, or none.');
   }
-  const delay = draft.LockDelay.trim() === '0' ? 0 : durationMillis(draft.LockDelay.trim());
-  if (delay === null || delay > MAX_LOCK_DELAY) problems.push('A lock delay is a duration from 0s to 60s, such as 15s.');
+  const delay = draftLockDelayNanos(draft.LockDelay.trim());
+  if (delay === null || delay > MAX_LOCK_DELAY * 1_000_000) problems.push('A lock delay is a duration from 0s to 60s, such as 15s.');
   return problems;
 }
 
@@ -90,7 +103,7 @@ export function CreateSession({ api }: { api: QraftApi }) {
   const { draft } = panel;
   if (panel.kind === 'review') {
     const ttl = draft.TTL.trim() === '' ? 0 : durationMillis(draft.TTL.trim()) ?? 0;
-    const delay = draft.LockDelay.trim() === '0' ? 0 : durationMillis(draft.LockDelay.trim()) ?? 0;
+    const delay = draftLockDelayNanos(draft.LockDelay.trim()) ?? 0;
     const body: SessionBody = { ...draft, TTL: draft.TTL.trim(), LockDelay: draft.LockDelay.trim() };
     return (
       <Mutation<{ ID: string }>
@@ -99,7 +112,7 @@ export function CreateSession({ api }: { api: QraftApi }) {
         review={<>
           <p>{ttl === 0 ? 'It has no TTL: it lasts until it is destroyed, or its node fails or leaves.'
             : `It lapses unless renewed within twice its TTL, ${secondsText(2 * ttl)}; the interface does not renew it.`}</p>
-          <p>{endText(draft.Behavior, Math.round(delay * 1_000_000), 'When it ends, the keys it holds are')}</p>
+          <p>{endText(draft.Behavior, delay, 'When it ends, the keys it holds are')}</p>
           <p>It is created once: an unknown outcome is settled by reading the sessions, never by sending it again.</p>
         </>}
         action="Create"

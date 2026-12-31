@@ -143,7 +143,7 @@ docker exec qraft-server1 java -jar /app/qraft.jar operator raft list-peers
 Every compose file publishes each port as `${PUBLISHED_PORT:-<port>}`, and the single-server file its DNS
 port as `${PUBLISHED_DNS_PORT:-8600}`. Leave them unset for the ports on this page. Set `PUBLISHED_PORT=0`
 and Docker picks a free host port for each one; `docker port <container>` shows which. Compose reads these
-variables; Qraft does not.
+variables. The observability launchers print the six assigned host endpoints after startup. To assign the single server's DNS port dynamically as well, set `PUBLISHED_DNS_PORT=0`.
 
 ## The single server and its client
 

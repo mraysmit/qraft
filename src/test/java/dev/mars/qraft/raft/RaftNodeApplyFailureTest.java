@@ -193,17 +193,16 @@ class RaftNodeApplyFailureTest {
                         && third.getKv().held().size() == 1, "both voters know the original lock");
                 // Two forms a quorum with one. Three receives the same command but replies only after fencing.
                 holdReply.set(true);
-                var reply = put(http, forwarded ? follower : leader, "/v1/session/create",
-                        "{\"Node\":\"host-a\",\"Name\":\"poison\"}");
+                var reply = createThroughClient(forwarded ? follower : leader);
                 cluster.settle();
-                assertTrue(firstNode.isFenced(), reply.body());
+                assertTrue(firstNode.isFenced());
                 releaseReply.complete(null);
                 cluster.settle();
-                assertEquals(503, reply.statusCode(), reply.body());
+                assertEquals(503, reply.status());
                 var answer = new ObjectMapper().readTree(reply.body());
                 assertEquals("outcome_unknown", answer.required("code").asText());
                 assertEquals(false, answer.required("retryable").booleanValue());
-                assertEquals(forwarded, reply.headers().firstValue("X-Qraft-Forwarded-To").isPresent());
+                assertEquals(forwarded, reply.headers().containsKey("X-Qraft-Forwarded-To"));
                 // Leave HTTP available on the fenced server while the other two voters elect its successor.
                 IntentionalErrorsHelper.expect(dev.mars.qraft.testing.fault.IntentionalErrorFixture.RAFT_PEER_UNREACHABLE);
                 firstTransport.stop();
@@ -246,6 +245,33 @@ class RaftNodeApplyFailureTest {
             var refused = put(http, api, path, "");
             assertEquals(503, refused.statusCode(), refused.body());
             assertThrows(IllegalStateException.class, () -> ttl.renew("no-session"));
+        }
+    }
+
+    /** Offer a second reachable seed so that a mistaken retry cannot pass as a single creation. */
+    private static dev.mars.qraft.client.catalog.ForwardedResponse createThroughClient(HttpApiServer first)
+            throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var fallback = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        fallback.createContext("/v1/session/create", exchange -> {
+            attempts.incrementAndGet();
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                exchange.sendResponseHeaders(200, -1);
+            }
+        });
+        fallback.start();
+        var seeds = java.util.List.of(URI.create("http://127.0.0.1:" + first.port()),
+                URI.create("http://127.0.0.1:" + fallback.getAddress().getPort()));
+        try (var client = new dev.mars.qraft.client.catalog.HttpCatalogClient(HttpClient.newHttpClient(),
+                new ObjectMapper(), seeds, "host-a", "default", "default", "dc", "region", Duration.ofSeconds(10))) {
+            byte[] body = "{\"Node\":\"host-a\",\"Name\":\"poison\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            var reply = client.forward("PUT", "/v1/session/create", body, "create-once", Map.of())
+                    .get(15, TimeUnit.SECONDS).orElseThrow();
+            assertEquals(0, attempts.get(), "the client must never repeat a possibly committed creation");
+            return reply;
+        } finally {
+            fallback.stop(0);
         }
     }
 
