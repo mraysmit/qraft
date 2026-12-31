@@ -276,6 +276,35 @@ class RaftNodeConfigurationTest {
     }
 
     @Test
+    void oneSlotAboveThresholdSustainsAutomaticCompactionAcrossRestart() throws Exception {
+        var sole = new RaftConfiguration(List.of(F));
+        var first = cluster.add(cluster.unconfiguredBuilder("f", Set.of("f"), new InMemoryTransportSimulatorFixture("f"),
+                        new QraftStateStore(), durable())
+                .serverId("id-f").initialConfiguration(sole)
+                .logHardLimit(4).snapshotEnabled(true).snapshotThreshold(3).snapshotCheckInterval(300));
+        await(first.start());
+        cluster.elect(first);
+        await(first.submitCommand(put("k3"))); // Configuration and leadership already occupy the first two entries.
+        for (long boundary : List.of(3L, 6L)) {
+            assertEquals(boundary, first.getLastApplied());
+            cluster.timers(first).firePeriodic(300);
+            awaitTrue(() -> first.getSnapshotLastIndex() == boundary, "automatic compaction at " + boundary);
+            if (boundary == 3) {
+                for (int i = 4; i <= 6; i++) await(first.submitCommand(put("k" + i)));
+            }
+        }
+        await(first.stop());
+        var restarted = cluster.add(cluster.unconfiguredBuilder("f", Set.of("f"), new InMemoryTransportSimulatorFixture("f"),
+                        new QraftStateStore(), durable())
+                .serverId("id-f").logHardLimit(4).snapshotEnabled(true).snapshotThreshold(3).snapshotCheckInterval(300));
+        await(restarted.start());
+        assertEquals(6, restarted.getSnapshotLastIndex());
+        cluster.elect(restarted);
+        await(restarted.submitCommand(put("k8")));
+        assertEquals(8, restarted.getLastApplied());
+    }
+
+    @Test
     void recoveryRestoresTheConfigurationFromTheSnapshotOnceTheWalEntryIsCompacted() throws Exception {
         RaftConfiguration sole = new RaftConfiguration(List.of(F));
         RaftNode first = cluster.add(cluster.unconfiguredBuilder("f", Set.of("f"), new InMemoryTransportSimulatorFixture("f"),

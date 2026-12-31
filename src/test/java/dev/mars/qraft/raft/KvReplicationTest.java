@@ -137,7 +137,10 @@ class KvReplicationTest {
         }
         ManualRaftClusterFixture.startAll(leader, follower);
         cluster.elect(leader);
-        cluster.heartbeatUntil(leader, () -> lagging.getLastAppliedIndex() == first.getLastAppliedIndex(),
+        cluster.heartbeatUntil(leader, () -> first.getLastAppliedIndex() >= 2
+                && first.getLastAppliedIndex() == leader.getLastLogIndex()
+                && leader.getNextIndex("kv3") > leader.getLastLogIndex()
+                && lagging.getLastAppliedIndex() == first.getLastAppliedIndex(),
                 "all voters at the initial commit");
         long term = leader.getCurrentTerm();
         long initial = first.getLastAppliedIndex();

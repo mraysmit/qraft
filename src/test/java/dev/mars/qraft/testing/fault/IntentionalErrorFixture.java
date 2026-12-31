@@ -97,7 +97,7 @@ public enum IntentionalErrorFixture {
 
     /** The remaining voter answers the session proposal after the first reply caused a local apply fence. */
     SESSION_APPEND_REPLY_AFTER_FENCE("dev.mars.qraft.raft.RaftNode", Level.ERROR,
-            "Failed to process AppendEntries response from (?:two|three): Raft transition sequencer is fenced",
+            "Failed to process AppendEntries response from three: Raft transition sequencer is fenced",
             null, "dev\\.mars\\.qraft\\.raft\\.RaftTransitionSequencer\\$FencedException: Raft transition sequencer is fenced"),
 
     /** A fresh Tempo 2.3.1 metrics WAL races its remote watcher; only accepted after matching replay recovery. */

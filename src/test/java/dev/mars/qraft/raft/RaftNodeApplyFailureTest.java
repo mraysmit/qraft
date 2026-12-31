@@ -148,7 +148,18 @@ class RaftNodeApplyFailureTest {
             var poisoned = new PoisonedStateMachineFixture();
             var second = new QraftStateStore();
             var third = new QraftStateStore();
-            var firstTransport = new InMemoryTransportSimulatorFixture("one");
+            var holdReply = new java.util.concurrent.atomic.AtomicBoolean();
+            var releaseReply = new CompletableFuture<Void>();
+            var firstTransport = new InMemoryTransportSimulatorFixture("one") {
+                @Override public CompletableFuture<AppendEntriesResponse> sendAppendEntries(
+                        String target, AppendEntriesRequest request) {
+                    var reply = super.sendAppendEntries(target, request);
+                    if (target.equals("three") && holdReply.get() && request.getEntriesCount() > 0) {
+                        return reply.thenCombine(releaseReply, (response, ignored) -> response);
+                    }
+                    return reply;
+                }
+            };
             var firstNode = cluster.add(cluster.builder("one", members, firstTransport,
                     poisoned.store, RaftNodeMode.volatileMode()).stateMachine(poisoned));
             var secondNode = cluster.add(cluster.builder("two", members, new InMemoryTransportSimulatorFixture("two"),
@@ -180,10 +191,14 @@ class RaftNodeApplyFailureTest {
                 assertEquals("true", acquired.body());
                 cluster.heartbeatUntil(firstNode, () -> second.getKv().held().size() == 1
                         && third.getKv().held().size() == 1, "both voters know the original lock");
+                // Two forms a quorum with one. Three receives the same command but replies only after fencing.
+                holdReply.set(true);
                 var reply = put(http, forwarded ? follower : leader, "/v1/session/create",
                         "{\"Node\":\"host-a\",\"Name\":\"poison\"}");
                 cluster.settle();
                 assertTrue(firstNode.isFenced(), reply.body());
+                releaseReply.complete(null);
+                cluster.settle();
                 assertEquals(503, reply.statusCode(), reply.body());
                 var answer = new ObjectMapper().readTree(reply.body());
                 assertEquals("outcome_unknown", answer.required("code").asText());

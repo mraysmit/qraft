@@ -189,6 +189,22 @@ class DockerLogCaptureTest {
                 + "caused by DockerClass *** "), audit.archivedOutput());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void aShutdownOnlyFailureFailsTheAuditAndRetainsItsTrace(boolean drainedEarlier) throws Exception {
+        String source = "final-sync-" + drainedEarlier;
+        String ready = "2026-12-31 10:00:00.000 [main] INFO example.Container - ready\n";
+        String error = "2026-12-31 10:00:05.000 [shutdown] ERROR example.Container - final sync failed " + source;
+        String complete = ready + error + "\njava.io.IOException: final sync " + source
+                + "\n\tat example.Container.sync(Container.java:41)\n";
+        DockerLogCaptureHelper.beginClass("ShutdownDockerClass", Set.of());
+        if (drainedEarlier) DockerLogCaptureHelper.capture(source, "server", ready);
+        DockerLogCaptureHelper.capture(source, "server", complete);
+        var violations = DockerLogCaptureHelper.finishClass(directory);
+        assertTrue(violations.contains("server: undeclared container " + error), violations::toString);
+        assertEquals(complete, Files.readString(directory.resolve("ShutdownDockerClass/server.log")));
+    }
+
     @Test
     void anUndeclaredErrorIsArchivedUnflaggedAndFailsTheClassAudit() throws Exception {
         String error = "2026-10-06 14:00:00.000 [main] ERROR example.Container - unexpected failure\n";
