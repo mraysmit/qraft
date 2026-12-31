@@ -7,8 +7,8 @@ visible. A high coverage percentage cannot establish correctness.
 
 ## Result
 
-The [31 December follow-up](stabilisation-review-2026-12-31.md) records build 133,
-additional risks and the regressions needed before further remediation.
+The [31 December follow-up](stabilisation-review-2026-12-31.md) records the 24 findings from
+build 133 and inspection, the regressions and changes, and the successful audit of build 142.
 
 [Build 132](http://192.168.137.32:8080/job/Qraft/132/) passed on `d832c50`. Feature work remains
 paused. The default Java suite ran 2,438 tests, the UI ran 492, the end-to-end suite ran 38 and

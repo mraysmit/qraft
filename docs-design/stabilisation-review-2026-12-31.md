@@ -1,6 +1,85 @@
 # Stabilisation review, 31 December 2026
 
-**Keep feature work paused.** The [previous review](task-list-stabilisation-2026-12-30.md) records
+## Remediation and regression evidence
+
+### Results
+
+All 24 review items have code or test changes. [Jenkins build 142](http://192.168.137.32:8080/job/Qraft/142/)
+checked out `796c3fdc0d1e87887f5a04c295d34fe1d85f4382`. All **3,112 tests passed** with no skips.
+The default Java suite ran 2,475 tests, the UI ran 497, end-to-end ran 38 and Docker ran 102.
+Java coverage was 16,791 of 17,838 lines (94.13%) and 8,204 of 9,220 branches (88.98%).
+The [separate branch target](task-list-java-branch-coverage-90-2026-12-30.md) needs 94 more
+branches at this denominator.
+
+The audit read 368,331 lines across 939 files, including retained console, Maven and application
+output, 26 helper logs, 178 nonempty Docker logs and 350 paired XML and text reports. All 12
+keyword matches were compiler help, a UI test name, video event names or recovery with
+`errors=false`. No unattributed error, stack trace, native failure or crash file remained.
+
+The three consistency servers each recorded graceful shutdown. The session test stopped server2
+this time. Both election calls to that server retained their traces and carried the test's attribution.
+Tempo completed replay for the same tenant and endpoint after its declared startup failure.
+The launcher printed the actual host ports for Grafana (41323), Prometheus (41317), Tempo (41315),
+Loki (41318), OTLP gRPC (41319) and OTLP HTTP (41320).
+
+The table records the first failing checks, the fixes they drove and the behaviours checked afterwards.
+T1 and T2 identified missing assertions in existing tests. The original review follows for comparison.
+Its source line links and proposed experiments refer to the reviewed revision.
+
+| ID | First evidence | Change and regression |
+| --- | --- | --- |
+| D1 | 135 returned `leader_unavailable` on direct and forwarded creation and exposed raw failures. | A failure after possible persistence or commit reports `503 outcome_unknown` with `retryable=false`. A real client leaves its second seed untouched. The successor has one creation. A separate test loses acknowledgement of a real WAL sync and checks replay after reopening. A proven refusal before submission still permits failover. |
+| D2 | 135 returned 200 on renewal after fencing. | Fencing withdraws leadership and notifies role listeners. With the old HTTP port open, a successor expires the session at its own two-TTL deadline and releases the lock with the full delay. |
+| D3 | 135 constructed a 4,194,745-byte message against a 4,194,304-byte limit. | AppendEntries accounts for the envelope and each whole entry's wire size. Two- and three-voter clusters catch up over gRPC with eight 512 KiB values. Tests compare indexes and values before snapshotting and again after restart. |
+| C1 | 135 accepted a hard limit of one. | Validate the boundary slot and automatic threshold before opening storage. A single voter with threshold 3 and limit 4 compacts twice, restarts and continues writing. |
+| C2 | 135 allowed self-advertisement on port zero. | Every advertised port in a multi-member map must be positive. A sole member can still request an ephemeral listener. |
+| C3 | 133 printed six wrong ports. Both launcher checks failed in 137. | Resolve published endpoints with Compose. The Docker suite compares the output with all six mappings and uses dynamically assigned DNS ports as well. |
+| C4 | 137 reported a successful stop after a failed Compose command and found missing PowerShell failure paths. | Propagate launch and stop failures. Refuse to announce readiness on timeout. A failing Compose command exercises the shell paths. |
+| D4 | 135 reused 12:00:20 for a proposal at 12:00:23. | Read the clock for each expiry. Hold the first proposal, advance time and check the second deadline. |
+| D5 | 135 installed a snapshot with a different applied index. | Validate the embedded boundary before installation or restore. Reject a mismatch without replacing the WAL and check recovery with matching indexes. |
+| D6 | 135 accepted a null lock deadline. | Reject a malformed delay before publication. Preserve older snapshots that omit the list. |
+| D7 | 135 lost saved checks and superseded registrations during refused startup. | Reject duplicate persisted check IDs and load required token files before merging definitions. Compare saved bytes and reopen after reverting a refused configuration. |
+| R1 | 135 left storage and transport resources open after an invalid identity. | Close unclaimed stores and stop transport if startup fails before ownership transfers. Reopen the same directory immediately. |
+| R2 | 135 exceeded the shutdown deadline on an outstanding discovery read. | Cancel outbound reads before waiting for local HTTP workers. A real upstream holds its response through shutdown. |
+| R3 | 135 retained the client directory after cancellation. | Keep release on a private completion stage. Cancel the caller's future during departure and verify the next owner retains the lock. |
+| R4 | 135 sent a second observation after removal. | Check ownership when a dispatched retry runs. Removing the check first leaves one send. |
+| R5 | 135 retained deleted keys alongside a live delay. | Retire elapsed deadlines using replicated command time. Check the live delay after snapshot and restore. |
+| A1 | 137 returned 200 on a former leader. | Repeat the leadership barrier after a blocking consistent read wakes. The step-down test requires 503. |
+| A2 | 137 omitted the lag signal on both 200 and 409. | Relay the known outcome and set `X-Qraft-Local-Apply-Pending: true` when local application is unconfirmed. A three-voter test compares stale and consistent reads during a replication gap and verifies convergence. See the [forwarding contract](../docs/HTTP_API.md). |
+| A3 | 135 narrowed 2⁶⁴ to zero. | Check sign and range before narrowing. Positive overflow caps at 60 seconds and negative overflow is rejected. |
+| A4 | 138 approved zero TTL. 140 accepted three invalid units or fractions and refused the precise ISO value. | Check draft units and bounds before review. Leave TTL empty for no expiry. Show the exact ISO lock delay, send the same input and verify the 125 ns readback in a browser over HTTP. |
+| A5 | 137 threw during client conversion and closed HTTP without a reply. | Both layers use bounded wait parsing. Invalid requests reach the standard `400 invalid_query` response. |
+| T1 | 133 used elapsed time as evidence of a blocked request. | Observe the actual index waiter before releasing it with a write, then check the value and index. |
+| T2 | 133 repeated an unconditional upsert. | Check the acknowledged instance on the successor before retry. Use conditional creation, distinguish a conflict from a new creation and verify identity and version. |
+| T3 | 133 omitted shutdown. 137 silently accepted orphaned output. | The class owns teardown. Stop services before reading final logs, propagate failures and reject output without an owner. Check that a shutdown-only failure and its trace survive both an earlier drain and a single final capture. |
+
+### Build history
+
+[135](http://192.168.137.32:8080/job/Qraft/135/) at `e99a1f4` reproduced 20 failures or errors.
+[137](http://192.168.137.32:8080/job/Qraft/137/) at `ee0da20` passed those checks and exposed 13 more.
+Builds 134 and 136 stopped at test compilation. The corrected tests ran before the corresponding fixes.
+[138](http://192.168.137.32:8080/job/Qraft/138/) at `97ae669` passed 2,468 Java tests and failed three
+session form cases. [139](http://192.168.137.32:8080/job/Qraft/139/) at `c3965dc` exposed a race
+in the expected late reply. The test now holds the third voter's reply until fencing and requires
+exactly one matching event from that voter.
+
+[140](http://192.168.137.32:8080/job/Qraft/140/) at `345815d` passed 2,473 Java tests, including
+the controlled reply, automatic compaction and shutdown-only trace capture. Its four failing UI tests
+isolated the separate lock-delay validation errors.
+
+[141](http://192.168.137.32:8080/job/Qraft/141/) at `cfdcfa6` passed 2,474 Java, 497 UI and 38 end-to-end
+tests. Its Docker audit failed on two outstanding election calls to the stopped session leader.
+The archive shows server3 stopped at 09:05:12 UTC, server1 became leader at 09:05:13 and its shutdown
+closed both calls to server3 at 09:05:20. The regression attributes only pre-vote and vote failures
+to the specific stopped leader. A failed call to a surviving voter still fails the audit.
+
+The [Linux Jenkins job](../docs/JENKINS.md) exercises the actual Compose shell launchers. The PowerShell
+launchers have syntax and source-contract checks only. The coordinated upgrade rule in
+[operations](../docs/OPERATIONS.md) still applies. These runs cover one revision at a time.
+
+## Original review at `7e43a27`
+
+**Recommendation at review time — keep feature work paused.** The [previous review](task-list-stabilisation-2026-12-30.md) records
 the cases that passed on build 132. This pass follows the same six areas at `7e43a27`. Start with
 **D1** (a committed write can be retried), **D2** (a fenced server can acknowledge renewals) and
 **D3** (a recovered follower can remain behind). These can affect clients using ordinary inputs.
@@ -343,7 +422,7 @@ in T3. The shell output in C3 was captured on Jenkins. Windows launcher executio
 unverified. The full run exercised the existing tests only. The proposed regressions above
 still need their first run.
 
-### Order for the next Jenkins runs
+### Original order proposed for Jenkins runs
 
 1. Reproduce D1–D3 with real storage, HTTP and gRPC. Establish T3 independently so teardown
    failures are visible throughout the remaining work.

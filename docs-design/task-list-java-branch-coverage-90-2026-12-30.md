@@ -17,6 +17,11 @@ At this size, 8,186 covered branches are required, another 561.
 
 ## Audited progress
 
+[Build 142](http://192.168.137.32:8080/job/Qraft/142/) on `796c3fd` completed the
+[stabilisation follow-up](stabilisation-review-2026-12-31.md). The default Java suite covered
+8,204 of 9,220 branches (88.98%), 16,791 of 17,838 lines (94.13%) and 3,675 of 3,823 methods
+(96.13%). The 90% threshold at this denominator is 8,298 branches, leaving 94.
+
 [Build 132](http://192.168.137.32:8080/job/Qraft/132/) on `d832c50` covered 8,160 of
 9,180 branches (88.89%), 16,739 of 17,790 lines (94.09%) and 3,663 of 3,812 methods
 (96.09%). At this size, 8,262 covered branches reach 90%, leaving 102. The next candidates
