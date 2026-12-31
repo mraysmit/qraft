@@ -54,8 +54,9 @@ export function useSessionWrite(api: QraftApi, node: string): boolean | null {
 function problemsOf(draft: SessionBody): string[] {
   const problems: string[] = [];
   if (draft.Node === '') problems.push('Choose the node the session is bound to.');
-  const ttl = draft.TTL.trim() === '' ? 0 : durationMillis(draft.TTL.trim());
-  if (ttl === null || (ttl !== 0 && (ttl < MIN_TTL || ttl > MAX_TTL))) {
+  const ttlText = draft.TTL.trim();
+  const ttl = /^(?:\d+(?:ms|h|m|s))+$/.test(ttlText) ? durationMillis(ttlText) : null;
+  if (ttlText !== '' && (ttl === null || ttl < MIN_TTL || ttl > MAX_TTL)) {
     problems.push('A TTL is a duration from 10s to 24h, such as 30s, or none.');
   }
   const delay = draft.LockDelay.trim() === '0' ? 0 : durationMillis(draft.LockDelay.trim());

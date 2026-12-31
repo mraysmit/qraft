@@ -1304,12 +1304,16 @@ class DockerAdminUiBrowserTest {
             browser.choose("select[aria-label='Bound to node']", NODE);
             browser.type("input[aria-label='Name']", session);
             browser.type("input[aria-label='TTL']", "60s");
+            browser.replace("input[aria-label='Lock delay']", "PT0.000000125S");
             reviewSession();
+            browser.shown("//p[contains(., '125 ns')]");
             browser.commit("Create");
             browser.click("//a[normalize-space()='Open the session']");
             browser.shown("//h2[normalize-space()='Session " + session + "']");
             String id = browser.text("//dd[@data-field='ID']");
             assertTrue(sessionIds().contains(id), id);
+            assertEquals(125L, browser.json("GET", "/v1/session/info/" + id, null)
+                    .get(0).required("LockDelay").asLong());
 
             browser.button("Renew");
             browser.commit("Renew");

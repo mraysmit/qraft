@@ -399,7 +399,9 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
      *
      * <p>Delegates to the real WAL except that {@code sync} fails.
      */
-    private record FailingSyncStorageFixture(RaftStorage delegate) implements RaftStorage {
+    private record FailingSyncStorageFixture(RaftStorage delegate, java.util.concurrent.atomic.AtomicBoolean afterSync)
+            implements RaftStorage {
+        FailingSyncStorageFixture(RaftStorage delegate) { this(delegate, null); }
         @Override public java.util.concurrent.CompletableFuture<Void> open(Path dataDir) { return delegate.open(dataDir); }
         @Override public java.util.concurrent.CompletableFuture<Void> updateMetadata(long term, Optional<String> votedFor) {
             return delegate.updateMetadata(term, votedFor);
@@ -418,6 +420,13 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
             return delegate.compactionBoundary();
         }
         @Override public java.util.concurrent.CompletableFuture<Void> sync() {
+            if (afterSync != null) {
+                if (!afterSync.getAndSet(false)) return delegate.sync();
+                return delegate.sync().thenCompose(ignored -> CompletableFuture.failedFuture(
+                        new java.io.IOException("Lost completion after durable sync", new InjectedFaultFixture(
+                                dev.mars.qraft.testing.fault.IntentionalErrorFixture.RAFT_WAL_TRANSITION_FAILURE,
+                                "Lost completion after durable sync"))));
+            }
             return java.util.concurrent.CompletableFuture.failedFuture(
                     new java.io.IOException("Simulated recovery sync failure",
                             new InjectedFaultFixture(
@@ -427,6 +436,48 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
         @Override public java.util.concurrent.CompletableFuture<List<LogEntryData>> replayLog() { return delegate.replayLog(); }
         @Override public void close() { delegate.close(); }
         @Override public java.util.concurrent.CompletableFuture<Void> closeAsync() { return delegate.closeAsync(); }
+    }
+
+    @Test
+    void aLostSyncCompletionIsUnknownToHttpEvenWhenTheWriteReplays() throws Exception {
+        runtime = RaftExecutorsFixture.create();
+        var inject = new java.util.concurrent.atomic.AtomicBoolean();
+        try (var cluster = new ManualRaftClusterFixture(runtime)) {
+            var stores = await(RaftStorageFactory.createDurable(directory, true));
+            var state = new QraftStateStore();
+            RaftNode first = cluster.add(cluster.builder("first", Set.of("first"), new PeerlessTransportFixture(),
+                    state, RaftNodeMode.durable(new FailingSyncStorageFixture(stores.wal(), inject),
+                            stores.snapshots())));
+            await(first.start());
+            cluster.elect(first);
+            await(first.submitCommand(RaftTestCommandsHelper.put("before", "ok")));
+            long expected = first.getLastApplied() + 1;
+            try (var http = java.net.http.HttpClient.newHttpClient();
+                 var api = new dev.mars.qraft.server.http.HttpApiServer(0, first, state)) {
+                await(api.start());
+                inject.set(true);
+                var request = java.net.http.HttpRequest.newBuilder(
+                        java.net.URI.create("http://127.0.0.1:" + api.port() + "/v1/kv/durable"))
+                        .timeout(java.time.Duration.ofSeconds(10))
+                        .PUT(java.net.http.HttpRequest.BodyPublishers.ofString("once")).build();
+                var reply = http.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+                assertEquals(503, reply.statusCode(), reply.body());
+                var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(reply.body());
+                assertEquals("outcome_unknown", json.required("code").asText());
+                assertFalse(json.required("retryable").asBoolean());
+                assertTrue(first.isFenced());
+                assertNull(RaftTestCommandsHelper.valueOf(state, "durable"));
+            }
+            await(first.stop());
+            var reopened = await(RaftStorageFactory.createDurable(directory, true));
+            var recovered = new QraftStateStore();
+            RaftNode second = cluster.add(cluster.builder("first", Set.of("first"), new PeerlessTransportFixture(),
+                    recovered, RaftNodeMode.durable(reopened.wal(), reopened.snapshots())));
+            await(second.start());
+            assertEquals("once", RaftTestCommandsHelper.valueOf(recovered, "durable"));
+            assertEquals(expected, recovered.getKv().lastIndex());
+            assertEquals(expected, second.getLastLogIndex());
+        }
     }
 
     /** The follower the crash writer ran, restarted in the same two-member cluster. */

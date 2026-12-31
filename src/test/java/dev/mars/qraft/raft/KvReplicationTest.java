@@ -107,8 +107,9 @@ class KvReplicationTest {
                 "every server holds the entry at the leader's indexes");
     }
 
-    @Test
-    void aLaggingFollowerRecoversMaximumSizedValuesOverGrpcWithoutCompaction() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {2, 3})
+    void aLaggingFollowerRecoversMaximumSizedValuesOverGrpcWithoutCompaction(int voters) throws Exception {
         record Batch(AppendEntriesRequest request, CompletableFuture<AppendEntriesResponse> result) {}
         var batches = new LinkedBlockingQueue<Batch>();
         var gated = new java.util.concurrent.atomic.AtomicBoolean();
@@ -123,32 +124,42 @@ class KvReplicationTest {
         };
         QraftStateStore first = new QraftStateStore();
         QraftStateStore lagging = new QraftStateStore();
-        RaftNode leader = cluster.add(cluster.builder("kv1", MEMBERS, sender, first, RaftNodeMode.volatileMode()));
-        RaftNode other = cluster.add(cluster.builder("kv2", MEMBERS, new InMemoryTransportSimulatorFixture("kv2"),
-                new QraftStateStore(), RaftNodeMode.volatileMode()));
-        RaftNode follower = cluster.add(cluster.builder("kv3", MEMBERS, new InMemoryTransportSimulatorFixture("kv3"),
-                lagging, RaftNodeMode.volatileMode()));
-        ManualRaftClusterFixture.startAll(leader, other, follower);
+        Set<String> members = voters == 3 ? MEMBERS : Set.of("kv1", "kv3");
+        RaftNode leader = cluster.add(cluster.builder("kv1", members, sender, first, RaftNodeMode.volatileMode()));
+        Path data = tempDir.resolve("lagging");
+        var stores = await(RaftStorageFactory.createDurable(data, true));
+        RaftNode follower = cluster.add(cluster.builder("kv3", members, new InMemoryTransportSimulatorFixture("kv3"),
+                lagging, RaftNodeMode.durable(stores.wal(), stores.snapshots())));
+        if (voters == 3) {
+            RaftNode other = cluster.add(cluster.builder("kv2", members, new InMemoryTransportSimulatorFixture("kv2"),
+                    new QraftStateStore(), RaftNodeMode.volatileMode()));
+            await(other.start());
+        }
+        ManualRaftClusterFixture.startAll(leader, follower);
         cluster.elect(leader);
         cluster.heartbeatUntil(leader, () -> lagging.getLastAppliedIndex() == first.getLastAppliedIndex(),
                 "all voters at the initial commit");
         long term = leader.getCurrentTerm();
+        long initial = first.getLastAppliedIndex();
+        var writes = new java.util.ArrayList<CompletableFuture<RaftCommandResult<?>>>();
         gated.set(true);
         for (int i = 0; i < 8; i++) {
             byte[] value = new byte[dev.mars.qraft.common.http.JsonApi.MAX_BODY_BYTES];
             value[0] = (byte) i;
-            assertInstanceOf(RaftCommandResult.Success.class,
-                    await(leader.submitCommand(KvCommand.set(SCOPE, "bulk/" + i, value, 0, null))));
+            writes.add(leader.submitCommand(KvCommand.set(SCOPE, "bulk/" + i, value, 0, null)));
+            assertNotNull(batches.poll(5, TimeUnit.SECONDS), "drop this append before reconnecting");
+            if (voters == 3) assertInstanceOf(RaftCommandResult.Success.class, await(writes.get(i)));
         }
         cluster.settle();
-        batches.clear(); // The data packets lost before connectivity returned cannot advance the follower.
-        assertEquals(8L, first.getLastAppliedIndex() - lagging.getLastAppliedIndex());
+        assertEquals(initial + 8, leader.getLastLogIndex());
+        assertEquals(initial, lagging.getLastAppliedIndex());
+        assertEquals(voters == 3 ? initial + 8 : initial, first.getLastAppliedIndex());
         var receiver = new GrpcRaftServer(runtime.blockingTasks(), 0, follower);
         await(receiver.start());
         var grpc = new GrpcRaftTransport(runtime.stateLoop(), "kv1", Map.of("kv3", "127.0.0.1:" + receiver.port()));
         try {
             grpc.start(message -> { });
-            for (int round = 0; round < 10 && lagging.getLastAppliedIndex() < first.getLastAppliedIndex(); round++) {
+            for (int round = 0; round < 10 && lagging.getLastAppliedIndex() < initial + 8; round++) {
                 if (batches.isEmpty()) cluster.timers(leader).firePeriodic(ManualRaftClusterFixture.HEARTBEAT_MS);
                 Batch batch = batches.poll(5, TimeUnit.SECONDS);
                 assertNotNull(batch, "the leader must resume sending the missing suffix");
@@ -160,6 +171,8 @@ class KvReplicationTest {
                 cluster.settle();
             }
             assertEquals(term, leader.getCurrentTerm());
+            for (var write : writes) assertInstanceOf(RaftCommandResult.Success.class, await(write));
+            assertEquals(initial + 8, first.getLastAppliedIndex());
             assertEquals(first.getLastAppliedIndex(), lagging.getLastAppliedIndex());
             for (int i = 0; i < 8; i++) {
                 assertEquals(first.getKv().get(SCOPE, "bulk/" + i).orElseThrow(),
@@ -169,6 +182,16 @@ class KvReplicationTest {
             grpc.stop();
             await(receiver.stop());
         }
+        // Only after the unassisted catch-up, persist the matched boundary and prove restart equality.
+        await(follower.takeSnapshot());
+        await(follower.stop());
+        var reopened = await(RaftStorageFactory.createDurable(data, true));
+        var recovered = new QraftStateStore();
+        var restarted = cluster.add(cluster.builder("kv3", members, new InMemoryTransportSimulatorFixture("kv3"),
+                recovered, RaftNodeMode.durable(reopened.wal(), reopened.snapshots())));
+        await(restarted.start());
+        assertEquals(first.getLastAppliedIndex(), recovered.getLastAppliedIndex());
+        assertEquals(first.getKv().list(SCOPE, "bulk/"), recovered.getKv().list(SCOPE, "bulk/"));
     }
 
     @Test

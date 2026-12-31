@@ -148,7 +148,8 @@ class RaftNodeApplyFailureTest {
             var poisoned = new PoisonedStateMachineFixture();
             var second = new QraftStateStore();
             var third = new QraftStateStore();
-            var firstNode = cluster.add(cluster.builder("one", members, new InMemoryTransportSimulatorFixture("one"),
+            var firstTransport = new InMemoryTransportSimulatorFixture("one");
+            var firstNode = cluster.add(cluster.builder("one", members, firstTransport,
                     poisoned.store, RaftNodeMode.volatileMode()).stateMachine(poisoned));
             var secondNode = cluster.add(cluster.builder("two", members, new InMemoryTransportSimulatorFixture("two"),
                     second, RaftNodeMode.volatileMode()));
@@ -159,11 +160,26 @@ class RaftNodeApplyFailureTest {
             registerHost(firstNode);
             cluster.heartbeatUntil(firstNode, () -> second.getLastAppliedIndex() == poisoned.getLastAppliedIndex()
                     && third.getLastAppliedIndex() == poisoned.getLastAppliedIndex(), "host registration applied");
-            try (var leader = new HttpApiServer(0, firstNode, poisoned.store);
-                 var follower = new HttpApiServer(0, secondNode, second)) {
+            var time = new dev.mars.qraft.server.health.ManualExpiryTimeHelper(Instant.now());
+            try (var leader = new HttpApiServer(0, firstNode, poisoned.store, time);
+                 var follower = new HttpApiServer(0, secondNode, second, time);
+                 var originalExpiry = SessionTtlExpiry.attach(firstNode, poisoned.store.getSessions(),
+                         firstNode::submitCommand, time, time, Duration.ofSeconds(1));
+                 var successorExpiry = SessionTtlExpiry.attach(secondNode, second.getSessions(),
+                         secondNode::submitCommand, time, time, Duration.ofSeconds(1))) {
+                leader.useSessionTtl(originalExpiry);
+                follower.useSessionTtl(successorExpiry);
                 follower.useWriteForwarding((target, request) -> leader.forwardTarget().apply(request));
                 leader.start().join();
                 follower.start().join();
+                var created = put(http, leader, "/v1/session/create",
+                        "{\"Node\":\"host-a\",\"TTL\":\"10s\",\"LockDelay\":\"1s\"}");
+                assertEquals(200, created.statusCode(), created.body());
+                String holder = new ObjectMapper().readTree(created.body()).required("ID").asText();
+                var acquired = put(http, leader, "/v1/kv/held?acquire=" + holder, "v");
+                assertEquals("true", acquired.body());
+                cluster.heartbeatUntil(firstNode, () -> second.getKv().held().size() == 1
+                        && third.getKv().held().size() == 1, "both voters know the original lock");
                 var reply = put(http, forwarded ? follower : leader, "/v1/session/create",
                         "{\"Node\":\"host-a\",\"Name\":\"poison\"}");
                 cluster.settle();
@@ -173,15 +189,22 @@ class RaftNodeApplyFailureTest {
                 assertEquals("outcome_unknown", answer.required("code").asText());
                 assertEquals(false, answer.required("retryable").booleanValue());
                 assertEquals(forwarded, reply.headers().firstValue("X-Qraft-Forwarded-To").isPresent());
-                // The follower has the committed entry even if the leader failed before a commit heartbeat.
-                long index = firstNode.status().join().commitIndex();
-                assertEquals(index, secondNode.getLastLogIndex());
-                var confirm = AppendEntriesRequest.newBuilder().setLeaderId("one")
-                        .setTerm(firstNode.getCurrentTerm()).setPrevLogTerm(firstNode.getCurrentTerm())
-                        .setPrevLogIndex(index).setLeaderCommit(index).build();
-                assertTrue(secondNode.handleAppendEntriesRequest(confirm).join().getSuccess());
-                assertEquals(1, second.getSessions().list().size());
-                assertEquals("poison", second.getSessions().list().get(0).name());
+                // Leave HTTP available on the fenced server while the other two voters elect its successor.
+                IntentionalErrorsHelper.expect(dev.mars.qraft.testing.fault.IntentionalErrorFixture.RAFT_PEER_UNREACHABLE);
+                firstTransport.stop();
+                cluster.elect(secondNode);
+                cluster.heartbeatUntil(secondNode, () -> second.getSessions().list().size() == 2
+                        && third.getSessions().list().size() == 2, "new leader commits the previous term");
+                assertEquals(1, second.getSessions().list().stream().filter(s -> s.name().equals("poison")).count());
+                time.advance(Duration.ofSeconds(15));
+                assertEquals(503, put(http, leader, "/v1/session/renew/" + holder, "").statusCode());
+                assertEquals(1, second.getKv().held().size());
+                time.advance(Duration.ofSeconds(5));
+                cluster.heartbeatUntil(secondNode, () -> second.getSessions().get(holder).isEmpty()
+                        && third.getSessions().get(holder).isEmpty(), "successor expires the original session");
+                assertTrue(second.getKv().held().isEmpty());
+                assertEquals(time.instant().plusSeconds(1), second.getKv().lockDelaysAfter(time.instant())
+                        .getFirst().until());
             }
         } finally {
             InMemoryTransportSimulatorFixture.clearAllTransports();

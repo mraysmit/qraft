@@ -120,6 +120,25 @@ describe('creating a session', () => {
     expect(sent).toBe(1);
   });
 
+  it('reviews an exact ISO delay and sends the same value', async () => {
+    at('/ui/sessions');
+    const created: SessionBody[] = [];
+    renderApp(fakeApi({ nodes: NODES, authorize: writing('node-a').authorize, createSession: (body) => {
+      created.push(body);
+      return read({ ID: NEW_SESSION }, null, { requestId: 'req-precise' });
+    } }));
+    await pressed('Create a session');
+    await screen.findByText('node-a', { selector: 'option' });
+    type('Bound to node', 'node-a');
+    type('Lock delay', 'PT0.000000125S');
+    await waitFor(() => expect(screen.queryByText(/Your token may not create/)).toBeNull());
+    press('Review');
+    expect((await screen.findByLabelText('Create a session on node-a')).textContent).toContain('125 ns');
+    press('Create');
+    expect((await outcome()).textContent).toContain('Committed and applied.');
+    expect(created.map((body) => body.LockDelay)).toEqual(['PT0.000000125S']);
+  });
+
   it.each(['1us', '1.5s', '500ns'])('refuses unsupported lock delay %s and explicit zero TTL', async (delay) => {
     at('/ui/sessions');
     renderApp(fakeApi({ nodes: NODES, authorize: writing('node-a').authorize }));
