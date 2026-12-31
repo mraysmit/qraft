@@ -213,6 +213,7 @@ class InstallSnapshotTest {
         QraftStateStore leaderState = new QraftStateStore();
         leaderState.apply(distributedPut("snap-key-1", "snap-val-1"));
         leaderState.apply(distributedPut("snap-key-2", "snap-val-2"));
+        leaderState.setLastAppliedIndex(10);
         return InstallSnapshotRequest.newBuilder()
                 .setTerm(term).setLeaderId(leaderId).setLastIncludedIndex(10).setLastIncludedTerm(1)
                 .setChunkIndex(0).setTotalChunks(1)

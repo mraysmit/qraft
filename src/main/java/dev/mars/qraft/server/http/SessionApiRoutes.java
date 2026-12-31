@@ -262,6 +262,10 @@ final class SessionApiRoutes {
         if (value == null || value.isNull()) {
             delay = DEFAULT_LOCK_DELAY;
         } else if (value.isIntegralNumber()) {
+            if (!value.canConvertToLong()) {
+                if (value.bigIntegerValue().signum() < 0) throw new IllegalArgumentException("LockDelay cannot be negative");
+                return MAX_LOCK_DELAY;
+            }
             long amount = value.asLong();
             if (amount < 0) throw new IllegalArgumentException("LockDelay cannot be negative: " + amount);
             delay = amount < LOCK_DELAY_SECONDS_THRESHOLD ? Duration.ofSeconds(amount) : Duration.ofNanos(amount);

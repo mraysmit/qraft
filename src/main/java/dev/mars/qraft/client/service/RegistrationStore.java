@@ -115,8 +115,13 @@ public final class RegistrationStore {
                 services.add(definition);
             }
             List<HealthCheckDefinition> checks = new ArrayList<>();
+            var checkIds = new java.util.HashSet<String>();
             for (JsonNode check : array(root, "checks")) {
-                checks.add(DefinitionJson.readWrittenCheck(check));
+                HealthCheckDefinition definition = DefinitionJson.readWrittenCheck(check);
+                if (!checkIds.add(definition.checkId())) {
+                    throw new IllegalArgumentException("Repeated check ID " + definition.checkId());
+                }
+                checks.add(definition);
             }
             JsonNode maintenance = root.get(MAINTENANCE);
             return new Kept(services, checks, maintenance == null ? null : nodeMaintenance(maintenance),

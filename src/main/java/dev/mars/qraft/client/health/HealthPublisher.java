@@ -245,7 +245,7 @@ public final class HealthPublisher implements CheckResultListener {
         private void retry() {
             synchronized (HealthPublisher.this) {
                 retry = null;
-                if (stopped != null || inFlight != null || unconfirmed == null) return;
+                if (forgotten || stopped != null || inFlight != null || unconfirmed == null) return;
                 send(unconfirmed);
             }
         }

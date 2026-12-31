@@ -182,6 +182,25 @@ class QraftServerWriteForwardingTest {
         return instances.required(0);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {200, 409})
+    void aForwardedAnswerDisclosesALocalApplyTimeoutWithoutReplayingTheRequest(int status) throws Exception {
+        int leader = startClusterWithKnownLeader();
+        int follower = (leader + 1) % 3;
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        servers.get(follower).httpApi().orElseThrow().useWriteForwarding((to, request) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(dev.mars.qraft.raft.grpc.ForwardResponse.newBuilder()
+                    .setStatus(status).putHeaders("X-Qraft-Index", "1000000")
+                    .setBody(com.google.protobuf.ByteString.copyFromUtf8("{}")).build());
+        });
+        var reply = send(follower, "PUT", "/v1/catalog/register", "{}");
+        assertEquals(status, reply.statusCode());
+        assertEquals("1000000", reply.headers().firstValue("X-Qraft-Index").orElseThrow());
+        assertEquals(1, calls.get());
+        assertEquals("true", reply.headers().firstValue("X-Qraft-Local-Apply-Pending").orElse(""));
+    }
+
     @Test
     void aFollowerAnswersAWriteWithTheLeadersAnswer() throws Exception {
         int leader = startClusterWithKnownLeader();

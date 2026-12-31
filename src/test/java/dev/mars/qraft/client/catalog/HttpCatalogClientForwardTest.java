@@ -204,6 +204,19 @@ class HttpCatalogClientForwardTest {
         }
     }
 
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"9223372036854775807h", "18446744073709551616s"})
+    void anOverflowingWaitCanStillReachServerValidation(String wait) throws Exception {
+        var hits = new AtomicInteger();
+        var forwarding = client(server(400, error("invalid_query"), hits));
+        String path = "/v1/kv/key?index=5&wait=" + wait;
+        assertEquals(400, forwarding.forward("GET", path, new byte[0], "r", Map.of())
+                .get(5, TimeUnit.SECONDS).orElseThrow().status());
+        assertEquals(400, forwarding.forwardRead(path, "r", Map.of())
+                .get(5, TimeUnit.SECONDS).orElseThrow().status());
+        assertEquals(2, hits.get());
+    }
+
     @Test
     void aBlockingReadWaitsAsLongAsItAsksPlusTheRequestTimeout() throws Exception {
         // Consistency list, Phase 4: the server holds a blocking read until its wait; the client must not give up first.

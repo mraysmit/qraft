@@ -230,7 +230,8 @@ public final class SessionTtlExpiry implements AutoCloseable {
             next = from + 1;
             expiring.add(id);
             try {
-                outcome = proposer.apply(SessionCommand.lapse(id, now));
+                // The scan instant decides eligibility. The delay starts with this proposal.
+                outcome = proposer.apply(SessionCommand.lapse(id, clock.instant()));
             } catch (RuntimeException e) {
                 outcome = CompletableFuture.failedFuture(e);
             }

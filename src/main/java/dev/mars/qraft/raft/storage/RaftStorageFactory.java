@@ -44,6 +44,16 @@ public final class RaftStorageFactory {
             if (wal == null) throw new NullPointerException("wal");
             if (snapshots == null) throw new NullPointerException("snapshots");
         }
+
+        /** Closes both stores when startup failed before a Raft node could take ownership. */
+        public CompletableFuture<Void> closeUnclaimed() {
+            return closeFailure(snapshots::closeAsync).thenCompose(first ->
+                    closeFailure(wal::closeAsync).thenAccept(second -> {
+                        if (first != null) addSuppressed(first, second);
+                        Throwable failure = first == null ? second : first;
+                        if (failure != null) throw new java.util.concurrent.CompletionException(failure);
+                    }));
+        }
     }
 
     /**

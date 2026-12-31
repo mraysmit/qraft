@@ -44,6 +44,9 @@ import java.util.concurrent.CompletableFuture;
  * @since 2025-08-20
  */
 public interface RaftTransport {
+    /** Maximum encoded RPC size, including protobuf field framing, on every Raft listener. */
+    int MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
+
 
     /**
      * Starts the transport with a type-safe message handler.

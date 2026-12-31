@@ -36,6 +36,11 @@ public interface RaftLogApplicator extends ReplicatedStateMachine<RaftCommand, R
         return () -> restoreSnapshot(snapshot);
     }
 
+    /** Validates the embedded applied index when the snapshot format carries one. */
+    default Runnable prepareSnapshot(byte[] snapshot, long lastIncludedIndex) {
+        return prepareSnapshot(snapshot);
+    }
+
     /**
      * Reset the state machine to initial state.
      */

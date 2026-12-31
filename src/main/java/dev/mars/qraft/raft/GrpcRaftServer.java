@@ -173,6 +173,7 @@ public class GrpcRaftServer {
                     ? io.grpc.netty.NettyServerBuilder.forPort(port)
                             .sslContext(GrpcTls.serverContext(tls.get().material()))
                     : ServerBuilder.forPort(port))
+                .maxInboundMessageSize(RaftTransport.MAX_MESSAGE_BYTES)
                 .permitKeepAliveTime(PERMITTED_KEEPALIVE_TIME.toNanos(), TimeUnit.NANOSECONDS)
                 .permitKeepAliveWithoutCalls(true)
                 .intercept(new CorrelationIdServerInterceptor())

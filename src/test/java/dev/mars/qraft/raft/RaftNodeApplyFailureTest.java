@@ -139,6 +139,8 @@ class RaftNodeApplyFailureTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void aCommittedSessionCreationCannotInviteAnotherAttempt(boolean forwarded) throws Exception {
+        IntentionalErrorsHelper.expect(
+                dev.mars.qraft.testing.fault.IntentionalErrorFixture.SESSION_APPEND_REPLY_AFTER_FENCE, 1);
         runtime = RaftExecutorsFixture.create();
         InMemoryTransportSimulatorFixture.clearAllTransports();
         try (var cluster = new ManualRaftClusterFixture(runtime); var http = HttpClient.newHttpClient()) {

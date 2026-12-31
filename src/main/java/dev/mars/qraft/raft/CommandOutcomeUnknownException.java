@@ -28,4 +28,8 @@ public final class CommandOutcomeUnknownException extends IllegalStateException 
     public CommandOutcomeUnknownException(String message) {
         super(message);
     }
+
+    public CommandOutcomeUnknownException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

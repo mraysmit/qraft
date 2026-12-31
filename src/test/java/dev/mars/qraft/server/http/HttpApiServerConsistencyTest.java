@@ -101,6 +101,62 @@ class HttpApiServerConsistencyTest {
         return JSON.readTree(response.body()).path("code").asText();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"9223372036854775807h", "18446744073709551616s"})
+    void anOverflowingWaitIsAnInvalidQuery(String wait) throws Exception {
+        start(Set.of("c-node"));
+        var reply = send("GET", "/v1/catalog/nodes?index=1&wait=" + wait, null);
+        assertEquals(400, reply.statusCode(), reply.body());
+        assertEquals("invalid_query", code(reply));
+    }
+
+    @Test
+    void leadershipLostWhileAConsistentReadIsWaitingRequiresAnotherLeader() throws Exception {
+        runtime = RaftExecutorsFixture.create();
+        var timers = new dev.mars.qraft.raft.ManualRaftTimersHelper(runtime);
+        QraftStateStore store = new QraftStateStore();
+        node = RaftNode.builder().stateLoop(runtime.stateLoop()).blockingTasks(runtime.blockingTasks())
+                .nodeId("c-node").clusterNodes(Set.of("c-node")).transport(new PeerlessTransportFixture())
+                .stateMachine(store).commandCodec(new ProtobufRaftCommandCodec()).mode(RaftNodeMode.volatileMode())
+                .timerScheduler(timers).build();
+        node.start().get(10, TimeUnit.SECONDS);
+        timers.fireElectionTimeout();
+        node.awaitState(RaftNode.State.LEADER, 5000).get(10, TimeUnit.SECONDS);
+        server = new HttpApiServer(0, node, store);
+        server.start().get(10, TimeUnit.SECONDS);
+        assertEquals(200, send("PUT", "/v1/kv/ready", "yes").statusCode());
+        long index = store.getLastAppliedIndex();
+        var read = http.sendAsync(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port()
+                + "/v1/catalog/nodes?consistent&index=" + index + "&wait=10s")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!waitingForIndex(store) && !read.isDone() && System.nanoTime() < end) Thread.sleep(5);
+        assertTrue(waitingForIndex(store), "request did not reach the applied index wait");
+        node.handleAppendEntriesRequest(dev.mars.qraft.raft.grpc.AppendEntriesRequest.newBuilder()
+                .setTerm(node.getCurrentTerm() + 1).setLeaderId("replacement")
+                .setPrevLogIndex(node.getLastLogIndex()).setPrevLogTerm(node.getLastLogTerm())
+                .setLeaderCommit(index).build()).get(5, TimeUnit.SECONDS);
+        assertFalse(node.isLeader());
+        store.setLastAppliedIndex(index + 1);
+        var reply = read.get(5, TimeUnit.SECONDS);
+        assertEquals(503, reply.statusCode(), reply.body());
+        assertEquals("leader_unavailable", code(reply));
+    }
+
+    private static boolean waitingForIndex(QraftStateStore store) throws Exception {
+        var mutex = QraftStateStore.class.getDeclaredField("indexLock");
+        var condition = QraftStateStore.class.getDeclaredField("indexChanged");
+        mutex.setAccessible(true);
+        condition.setAccessible(true);
+        var lock = (java.util.concurrent.locks.ReentrantLock) mutex.get(store);
+        lock.lock();
+        try {
+            return lock.hasWaiters((java.util.concurrent.locks.Condition) condition.get(store));
+        } finally {
+            lock.unlock();
+        }
+    }
+
     @Test
     void theLeaderAnswersEveryModeAndSaysItIsTheLeader() throws Exception {
         start(Set.of("c-node"));

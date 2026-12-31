@@ -841,8 +841,17 @@ public final class QraftStateStore implements RaftLogApplicator, dev.mars.qraft.
 
     @Override
     public Runnable prepareSnapshot(byte[] snapshotBytes) {
+        return prepareSnapshot(snapshotBytes, -1);
+    }
+
+    @Override
+    public Runnable prepareSnapshot(byte[] snapshotBytes, long lastIncludedIndex) {
         try {
             Snapshot snapshot = objectMapper.readValue(snapshotBytes, Snapshot.class);
+            if (lastIncludedIndex >= 0 && snapshot.lastAppliedIndex() != lastIncludedIndex) {
+                throw new IllegalArgumentException("Snapshot applied index " + snapshot.lastAppliedIndex()
+                        + " does not match Raft boundary " + lastIncludedIndex);
+            }
             // Exercise every table's restore before clearing any live state. This also checks nested
             // records that Jackson can decode but that a table cannot install.
             new QraftStateStore().install(snapshot);

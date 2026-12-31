@@ -59,6 +59,39 @@ class DockerDeploymentContractTest {
             "src/test/resources/docker-compose-3node-client-long-ttl-prebuilt.yml");
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"start-observability.sh", "start-observability.ps1"})
+    void observabilityLaunchersResolvePublishedEndpoints(String launcher) throws IOException {
+        String text = Files.readString(Path.of("docker", launcher));
+        for (int port : List.of(3000, 9090, 3100, 3200, 4317, 4318)) {
+            assertFalse(text.contains("localhost:" + port), launcher + " hard-codes port " + port);
+        }
+        assertTrue(text.contains("docker compose ") && text.contains(" port "), launcher);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"start.sh", "start-quick.sh"})
+    void stopPropagatesComposeFailure(String launcher, @org.junit.jupiter.api.io.TempDir Path bin) throws Exception {
+        Path command = Files.writeString(bin.resolve("docker"), "#!/bin/sh\necho failed-stop >&2\nexit 27\n");
+        assertTrue(command.toFile().setExecutable(true));
+        var invoke = new ProcessBuilder("sh", "docker/" + launcher, "stop").redirectErrorStream(true);
+        invoke.environment().put("PATH", bin + ":" + invoke.environment().get("PATH"));
+        var process = invoke.start();
+        assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(process.exitValue() != 0, output);
+        assertTrue(output.contains("failed-stop"), output);
+        assertFalse(output.contains("Services stopped."), output);
+    }
+
+    @Test
+    void windowsLaunchersFailOnUnhealthyOrRefusedStartup() throws IOException {
+        String stack = Files.readString(Path.of("docker", "start-observability.ps1"));
+        String quick = Files.readString(Path.of("docker", "start-quick.ps1"));
+        assertTrue(stack.substring(stack.indexOf("if (-not $healthy)"), stack.indexOf("[3/3]")).contains("throw"));
+        assertTrue(quick.contains("throw \"Failed to start cluster!\""));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"start.sh", "start.ps1", "start-quick.sh", "start-quick.ps1"})
     void serverLaunchersReportTheAssignedPortsInsteadOfAssumingComposeDefaults(String launcher) throws IOException {
         String script = Files.readString(Path.of("docker", launcher));

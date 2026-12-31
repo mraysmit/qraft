@@ -173,10 +173,10 @@ public final class QraftClient implements AutoCloseable {
         ClientTokens tokens;
         Map<String, String> fileServiceTokens;
         try {
-            this.definitions = loadDefinitions(config, dataDirectory);
-            // The tokens are read before anything opens, so a client whose token file cannot be read opens nothing.
+            // Refuse missing token files before the merge can replace any persisted registration.
             tokens = ClientTokens.load(config.getAcl(), config.getDataDirectory());
             fileServiceTokens = ClientTokens.readServiceTokens(config.getServiceTokenFiles());
+            this.definitions = loadDefinitions(config, dataDirectory);
         } catch (RuntimeException refused) {
             scheduler.shutdownNow();
             checkScheduler.shutdownNow();
@@ -385,7 +385,8 @@ public final class QraftClient implements AutoCloseable {
             finishShutdown();
             return succeeded;
         }).thenCompose(succeeded -> awaitQuiescence().thenApply(quiet -> succeeded && quiet))
-                .whenComplete((succeeded, failure) -> releaseDirectoryAfterTermination());
+                // A caller can cancel its view without cancelling the directory release callback.
+                .whenComplete((succeeded, failure) -> releaseDirectoryAfterTermination()).copy();
         return shutdownFuture;
     }
 
@@ -486,8 +487,9 @@ public final class QraftClient implements AutoCloseable {
         checkHttpClient.shutdownNow();
         dev.mars.qraft.common.dns.DnsServer dns = dnsServer;
         if (dns != null) dns.close();
-        localApi.shutdown();
+        // Local handlers can be waiting for a long blocking read on the outbound client.
         serverClient.closeNow();
+        localApi.shutdown();
     }
 
     public boolean isRunning() { return running.get(); }

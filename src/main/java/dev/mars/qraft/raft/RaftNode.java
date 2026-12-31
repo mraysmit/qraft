@@ -559,8 +559,7 @@ public class RaftNode {
         this.persistence = new RaftPersistence(
                 configuredMode.storage(), configuredMode.snapshots());
         this.transitionSequencer = new RaftTransitionSequencer(runtime, transitionQueueCapacity);
-        transitionSequencer.onFenced(cause -> publishSystem(dev.mars.qraft.common.events.EventSeverity.ERROR,
-                new RaftEvents.Fenced(cause.toString())));
+        transitionSequencer.onFenced(this::onFenced);
         this.timerScheduler = configuredTimerScheduler == null ? new RaftTimerScheduler() {
             @Override public long setTimer(long delayMs, java.util.function.Consumer<Long> action) {
                 return runtime.setTimer(delayMs, action);
@@ -857,7 +856,7 @@ public class RaftNode {
 
                     // Restore the state machine and the configuration the snapshot covers
                     SnapshotEnvelope envelope = SnapshotEnvelope.unwrap(snapshot.data());
-                    stateMachine.restoreSnapshot(envelope.stateMachineSnapshot());
+                    stateMachine.prepareSnapshot(envelope.stateMachineSnapshot(), snapshot.lastIncludedIndex()).run();
                     snapshotConfiguration = envelope.configuration();
                     logConfigurations.clear();
                     refreshConfiguration();
@@ -1079,7 +1078,11 @@ public class RaftNode {
                         decision -> applyLeaderAppend(decision, promise))
                 .whenComplete(Completions.onFailure(error -> {
                     TransitionFailureLog.log(logger, "Failed to persist command to WAL: {}", error);
-                    promise.completeExceptionally(error);
+                    // Only the transition that actually caused the fence may have written this command.
+                    // Queued commands refused by an existing fence never reached storage.
+                    promise.completeExceptionally(transitionSequencer.fenceCause() == error
+                            ? new CommandOutcomeUnknownException("WAL persistence could not be confirmed", error)
+                            : error);
                 }));
 
         return promise;
@@ -1705,7 +1708,20 @@ public class RaftNode {
     }
 
     public boolean isLeader() {
-        return state == State.LEADER;
+        return state == State.LEADER && !isFenced();
+    }
+
+    /** A fenced server cannot keep any leader-only work alive, even work that bypasses Raft. */
+    private void onFenced(Throwable cause) {
+        cancelRoleTimers();
+        if (state != State.FOLLOWER) {
+            state = State.FOLLOWER;
+            notifyStateChangeListeners(State.FOLLOWER);
+        }
+        knownLeader(null);
+        failPendingCommands(new CommandOutcomeUnknownException(
+                "Node fenced before confirming application of pending commands", cause));
+        publishSystem(dev.mars.qraft.common.events.EventSeverity.ERROR, new RaftEvents.Fenced(cause.toString()));
     }
 
     /**
@@ -3366,14 +3382,22 @@ public class RaftNode {
         long lastIdx = lastLogIndex();
         boolean includeEntries = !heartbeat || nextIdx <= lastIdx;
         if (includeEntries) {
+            // Bound the complete protobuf, including the repeated field tags and length prefixes.
+            // A successful response advances nextIndex through just the prefix this peer received.
+            int remaining = RaftTransport.MAX_MESSAGE_BYTES - builder.build().getSerializedSize();
             for (long i = nextIdx; i <= lastIdx; i++) {
                 if (hasLogEntry(i)) {
                     LogEntry entry = log.get(toArrayIndex(i));
-                    builder.addEntries(dev.mars.qraft.raft.grpc.LogEntry.newBuilder()
+                    var encoded = dev.mars.qraft.raft.grpc.LogEntry.newBuilder()
                             .setTerm(entry.getTerm())
                             .setIndex(entry.getIndex())
                             .setData(payloadOf(entry))
-                            .build());
+                            .build();
+                    int bytes = com.google.protobuf.CodedOutputStream.computeMessageSize(
+                            AppendEntriesRequest.ENTRIES_FIELD_NUMBER, encoded);
+                    if (bytes > remaining && builder.getEntriesCount() > 0) break;
+                    remaining -= bytes;
+                    builder.addEntries(encoded);
                 }
             }
         }
@@ -3603,10 +3627,9 @@ public class RaftNode {
         logger.error("Fencing node {}: committed entry {} could not be applied; this replica must not continue "
                 + "without it: {}", nodeId, index, failure.getMessage(), failure);
         CompletableFuture<RaftCommandResult<?>> failed = pendingCommands.remove(index);
-        if (failed != null) failed.completeExceptionally(failure);
-        failPendingCommands(new CommandOutcomeUnknownException(
-                "Node fenced after failing to apply committed entry " + index + "; outcome may be unknown"));
         transitionSequencer.fence(failure);
+        if (failed != null) failed.completeExceptionally(new CommandOutcomeUnknownException(
+                "Committed entry " + index + " could not be applied locally", failure));
     }
 
     // ========== SNAPSHOT SCHEDULING ==========
@@ -4340,7 +4363,8 @@ public class RaftNode {
         }
         Runnable install;
         try {
-            install = stateMachine.prepareSnapshot(envelope.stateMachineSnapshot());
+            install = stateMachine.prepareSnapshot(envelope.stateMachineSnapshot(),
+                    plan.snapshot().lastIncludedIndex());
         } catch (IllegalStateException unreadable) {
             return CompletableFuture.completedFuture(plan.publicationFailed(unreadable));
         }

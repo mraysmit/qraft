@@ -307,7 +307,9 @@ class RaftNodeConfigurationTest {
         RaftNode follower = cluster.add(cluster.unconfiguredBuilder("f", Set.of("f", "l"), new InMemoryTransportSimulatorFixture("f"),
                 new QraftStateStore(), RaftNodeMode.volatileMode()).serverId("id-f"));
         await(follower.start());
-        byte[] data = SnapshotEnvelope.wrap(FLM, new QraftStateStore().takeSnapshot());
+        QraftStateStore source = new QraftStateStore();
+        source.setLastAppliedIndex(4);
+        byte[] data = SnapshotEnvelope.wrap(FLM, source.takeSnapshot());
 
         assertTrue(await(follower.handleInstallSnapshot(InstallSnapshotRequest.newBuilder()
                 .setTerm(1).setLeaderId("l").setLeaderServerId("id-l").setLastIncludedIndex(4).setLastIncludedTerm(1)

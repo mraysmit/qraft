@@ -399,6 +399,7 @@ class RaftNodeRealSnapshotRecoveryTest {
         QraftStateStore snapshotState = new QraftStateStore();
         snapshotState.apply(put("key-1", "one"));
         snapshotState.apply(put("key-2", "two"));
+        snapshotState.setLastAppliedIndex(3);
         SnapshotStore.SnapshotData published = new SnapshotStore.SnapshotData(
                 ManualRaftClusterFixture.snapshotOf(MEMBERS, snapshotState.takeSnapshot()), 3, 1);
         try (FileSnapshotStore snapshots = new FileSnapshotStore()) {
@@ -430,6 +431,7 @@ class RaftNodeRealSnapshotRecoveryTest {
         state.apply(put("key-1", "one"));
         state.apply(put("key-2", "two"));
         state.apply(put("key-3", "three"));
+        state.setLastAppliedIndex(4);
         return new SnapshotStore.SnapshotData(
                 ManualRaftClusterFixture.snapshotOf(MEMBERS, state.takeSnapshot()), 4, 2);
     }

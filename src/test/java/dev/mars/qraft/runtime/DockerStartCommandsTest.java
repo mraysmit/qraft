@@ -188,7 +188,12 @@ class DockerStartCommandsTest {
     @Test
     @Order(6)
     void startObservabilityRunsTheStackWithoutAnErrorAndDownKeepsItsDataUntilClean() throws Exception {
-        observability("up");
+        String announced = observability("up");
+        for (var endpoint : java.util.Map.of(3000, "grafana", 9090, "prometheus", 3100, "loki", 3200, "tempo",
+                4317, "otel-collector", 4318, "otel-collector").entrySet()) {
+            int host = publishedPort("qraft-" + endpoint.getValue(), endpoint.getKey());
+            assertTrue(announced.contains("localhost:" + host), endpoint + " missing from " + announced);
+        }
         awaitHealthy("qraft-grafana");
         awaitOk("qraft-prometheus", 9090, "/-/ready");
 

@@ -120,6 +120,17 @@ describe('creating a session', () => {
     expect(sent).toBe(1);
   });
 
+  it.each(['1us', '1.5s', '500ns'])('refuses unsupported lock delay %s and explicit zero TTL', async (delay) => {
+    at('/ui/sessions');
+    renderApp(fakeApi({ nodes: NODES, authorize: writing('node-a').authorize }));
+    await pressed('Create a session');
+    type('TTL', '0s');
+    type('Lock delay', delay);
+    press('Review');
+    expect(screen.getByText('A TTL is a duration from 10s to 24h, such as 30s, or none.')).toBeInTheDocument();
+    expect(screen.getByText('A lock delay is a duration from 0s to 60s, such as 15s.')).toBeInTheDocument();
+  });
+
   it('refuses what the server would refuse, before the review', async () => {
     at('/ui/sessions');
     renderApp(fakeApi({ nodes: NODES, authorize: writing('node-a').authorize }));

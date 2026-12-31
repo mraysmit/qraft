@@ -596,7 +596,7 @@ public final class AppConfig {
                     + "peers dial the configured Raft address");
         }
         getClusterMembers().forEach((name, address) -> {
-            if (!name.equals(getNodeId()) && RaftAddress.parse(address).port() == 0) {
+            if ((hasPeers() || !name.equals(getNodeId())) && RaftAddress.parse(address).port() == 0) {
                 throw new IllegalStateException("server.raft.nodes." + name + " requires an assigned port");
             }
         });
@@ -618,6 +618,11 @@ public final class AppConfig {
         }
         if (getLogHardLimit() < 1) {
             throw new IllegalStateException("server.raft.logHardLimit must be positive, got: " + getLogHardLimit());
+        }
+        // The in-memory log always has a boundary entry that does not count towards compaction.
+        if (getLogHardLimit() == 1 || isSnapshotEnabled() && getLogHardLimit() <= getSnapshotThreshold()) {
+            throw new IllegalStateException("server.raft.logHardLimit must exceed one and, with snapshots enabled, "
+                    + "server.raft.snapshot.threshold");
         }
         if (getShutdownDrainTimeoutMs() < 0) {
             throw new IllegalStateException("server.shutdown.drainTimeoutMs must not be negative, got: "

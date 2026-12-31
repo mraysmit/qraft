@@ -378,6 +378,7 @@ class RaftNodeTest {
         snapshots.open(storageDirectory).get(10, TimeUnit.SECONDS);
         QraftStateStore snapshottedState = new QraftStateStore();
         snapshottedState.apply(distributedPut("before-snapshot", "preserved"));
+        snapshottedState.setLastAppliedIndex(2);
         // The snapshot covers the bootstrap configuration at index 1 and the command at index 2.
         snapshots.saveAtomically(new dev.mars.qraft.raft.api.SnapshotStore.SnapshotData(
                 ManualRaftClusterFixture.snapshotOf(Set.of("node1"), snapshottedState.takeSnapshot()), 2L, 1L))
@@ -403,8 +404,10 @@ class RaftNodeTest {
         storage.open(tempDir.resolve("compacted-conflict")).get(10, TimeUnit.SECONDS);
         ProtobufRaftCommandCodec codec = new ProtobufRaftCommandCodec();
         Set<String> members = Set.of("node1", "leader");
+        QraftStateStore boundary = new QraftStateStore();
+        boundary.setLastAppliedIndex(5);
         storage.saveAtomically(new dev.mars.qraft.raft.api.SnapshotStore.SnapshotData(
-                ManualRaftClusterFixture.snapshotOf(members, new QraftStateStore().takeSnapshot()), 5L, 2L))
+                ManualRaftClusterFixture.snapshotOf(members, boundary.takeSnapshot()), 5L, 2L))
                 .get(10, TimeUnit.SECONDS);
         storage.appendEntries(List.of(
                 new LogEntryData(6, 2, codec.serialize(distributedPut("six", "old"))),

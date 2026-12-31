@@ -54,6 +54,20 @@ public final class KvState {
     private final TreeMap<Key, KvEntry> entries = new TreeMap<>(ORDER);
     /** Until when each recently freed key cannot be acquired, by the leader's time (sessions list, decision 3). */
     private final TreeMap<Key, java.time.Instant> lockDelays = new TreeMap<>(ORDER);
+    private final TreeMap<java.time.Instant, java.util.Set<Key>> delayedKeys = new TreeMap<>();
+
+    private void delay(Key key, java.time.Instant until) {
+        java.util.Objects.requireNonNull(until, "Missing lock deadline");
+        if (lockDelays.putIfAbsent(key, until) != null) throw new IllegalArgumentException("Repeated lock deadline");
+        delayedKeys.computeIfAbsent(until, ignored -> new java.util.HashSet<>()).add(key);
+    }
+
+    /** Only a timestamp carried by the replicated command can retire expired deadlines. */
+    private void retireDelays(java.time.Instant now) {
+        while (!delayedKeys.isEmpty() && !delayedKeys.firstKey().isAfter(now)) {
+            delayedKeys.pollFirstEntry().getValue().forEach(lockDelays::remove);
+        }
+    }
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
     private long lastIndex;
 
@@ -95,9 +109,8 @@ public final class KvState {
             Key at = Key.of(scope, key);
             KvEntry current = entries.get(at);
             if (current != null && current.session() != null && !current.session().equals(session)) return false;
-            java.time.Instant delayed = lockDelays.get(at);
-            if (delayed != null && now.isBefore(delayed)) return false;
-            lockDelays.remove(at);
+            retireDelays(now);
+            if (lockDelays.containsKey(at)) return false;
             boolean newHolder = current == null || !session.equals(current.session());
             long lockIndex = (current == null ? 0 : current.lockIndex()) + (newHolder ? 1 : 0);
             entries.put(at, new KvEntry(scope.tenant(), scope.namespace(), key, value, flags,
@@ -148,7 +161,7 @@ public final class KvState {
                     entries.put(entry.getKey(), new KvEntry(current.tenant(), current.namespace(), current.key(),
                             current.value(), current.flags(), current.createIndex(), index, current.lockIndex(), null));
                 }
-                if (delayedUntil != null) lockDelays.put(entry.getKey(), delayedUntil);
+                if (delayedUntil != null) delay(entry.getKey(), delayedUntil);
             }
             if (!held.isEmpty()) lastIndex = index;
             return held.stream().map(Map.Entry::getValue).toList();
@@ -279,13 +292,14 @@ public final class KvState {
         try {
             entries.clear();
             lockDelays.clear();
+            delayedKeys.clear();
             lastIndex = 0;
             if (snapshot == null) return;
             for (KvEntry entry : snapshot.entries()) {
                 entries.put(new Key(entry.tenant(), entry.namespace(), entry.key()), entry);
             }
             for (LockDelay delay : snapshot.lockDelays()) {
-                lockDelays.put(new Key(delay.tenant(), delay.namespace(), delay.key()), delay.until());
+                delay(new Key(delay.tenant(), delay.namespace(), delay.key()), delay.until());
             }
             lastIndex = snapshot.lastIndex();
         } finally {

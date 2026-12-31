@@ -576,8 +576,12 @@ public class QraftServerService {
                 // Fallback to immediate shutdown if coordinator wasn't initialized
                 CompletableFuture<Void> expiryStop = stopHealthExpiry();
                 try {
-                    CompletableFuture<Void> raftStop = raftNode.map(RaftNode::stop)
-                            .orElseGet(QraftServerService::nothingToStop);
+                    CompletableFuture<Void> raftStop = raftNode.map(RaftNode::stop).orElseGet(() -> {
+                        CompletableFuture<Void> stores = raftStorage == null
+                                ? nothingToStop() : raftStorage.closeUnclaimed();
+                        if (transport != null) transport.stop();
+                        return stores;
+                    });
                     CompletableFuture<Void> internalGrpcStop = raftGrpcServer.map(GrpcRaftServer::stop)
                             .orElseGet(QraftServerService::nothingToStop);
                     stopDns();

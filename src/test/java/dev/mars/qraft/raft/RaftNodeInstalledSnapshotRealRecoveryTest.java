@@ -308,6 +308,7 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
         assertEquals(0, node.getLastLogIndex(), "a server with no configuration does not bootstrap");
         QraftStateStore source = new QraftStateStore();
         source.apply(RaftTestCommandsHelper.put("installed", "snapshot"));
+        source.setLastAppliedIndex(6);
 
         InstallSnapshotResponse response = await(node.handleInstallSnapshot(
                 InstallSnapshotRequest.newBuilder()
@@ -378,6 +379,7 @@ class RaftNodeInstalledSnapshotRealRecoveryTest {
     private void saveConflictingSnapshot() throws Exception {
         QraftStateStore installed = new QraftStateStore();
         installed.apply(RaftTestCommandsHelper.put("key-3", "leader-three"));
+        installed.setLastAppliedIndex(4);
         try (FileSnapshotStore snapshots = new FileSnapshotStore()) {
             snapshots.open(directory).get(10, TimeUnit.SECONDS);
             snapshots.saveAtomically(new SnapshotStore.SnapshotData(
