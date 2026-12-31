@@ -68,6 +68,8 @@ class HttpApiServerKubernetesLoginTest {
     private RaftNode node;
     private HttpApiServer server;
     private HttpsServer kubernetes;
+    private volatile String reviewUser = "system:serviceaccount:billing:web";
+    private volatile int reviewStatus = 201;
     private final ConcurrentLinkedQueue<String> reviewerTokens = new ConcurrentLinkedQueue<>();
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -99,13 +101,13 @@ class HttpApiServerKubernetesLoginTest {
             boolean good = "good-token".equals(review.path("spec").path("token").asText())
                     && "TokenReview".equals(review.path("kind").asText());
             Map<String, Object> status = good
-                    ? Map.of("authenticated", true, "user", Map.of("username", "system:serviceaccount:billing:web",
+                    ? Map.of("authenticated", true, "user", Map.of("username", reviewUser,
                     "uid", "6a1f-uid"))
                     : Map.of("authenticated", false, "error", "the token is not valid");
             byte[] answer = JSON.writeValueAsBytes(Map.of("apiVersion", "authentication.k8s.io/v1",
                     "kind", "TokenReview", "status", status));
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(201, answer.length);
+            exchange.sendResponseHeaders(reviewStatus, answer.length);
             exchange.getResponseBody().write(answer);
             exchange.close();
         });
@@ -161,8 +163,12 @@ class HttpApiServerKubernetesLoginTest {
     }
 
     private void method(String name, String ca) throws Exception {
+        method(name, ca, "");
+    }
+
+    private void method(String name, String ca, String suffix) throws Exception {
         HttpResponse<String> created = send("PUT", "/v1/acl/auth-method", Map.of("name", name, "type", "kubernetes",
-                "config", Map.of("host", "https://localhost:" + kubernetes.getAddress().getPort(),
+                "config", Map.of("host", "https://localhost:" + kubernetes.getAddress().getPort() + suffix,
                         "caCert", Files.readString(fixture(ca), StandardCharsets.UTF_8),
                         "serviceAccountJwt", "reviewer-token")));
         assertEquals(200, created.statusCode(), created.body());
@@ -195,6 +201,37 @@ class HttpApiServerKubernetesLoginTest {
                 "bearerToken", "bad-token"));
         assertEquals(403, refused.statusCode(), refused.body());
         assertEquals("permission_denied", code(refused));
+    }
+
+    @Test
+    void onlyACompleteServiceAccountInASuccessfulReviewCanLogIn() throws Exception {
+        startKubernetes();
+        start();
+        method("pods", "ca.pem", "/");
+        String path = "/v1/acl/login";
+        Map<String, String> credentials = Map.of("authMethod", "pods", "bearerToken", "good-token");
+        assertEquals(405, send("PUT", path, credentials).statusCode());
+        assertEquals(403, send("POST", path, Map.of("authMethod", "pods", "bearerToken", " ")).statusCode());
+        assertTrue(reviewerTokens.isEmpty());
+
+        reviewStatus = 200;
+        for (String username : List.of("billing:web", "system:serviceaccount::web", "system:serviceaccount:billing:",
+                "system:serviceaccount:billing:web:extra")) {
+            reviewUser = username;
+            var refused = send("POST", path, credentials);
+            assertEquals(403, refused.statusCode(), username);
+            assertEquals("permission_denied", code(refused));
+        }
+        reviewUser = "system:serviceaccount:billing:web";
+        reviewStatus = 503;
+        var down = send("POST", path, credentials);
+        assertEquals(503, down.statusCode(), down.body());
+        assertEquals("auth_method_unavailable", code(down));
+        reviewStatus = 200;
+        var login = send("POST", path, credentials);
+        assertEquals(200, login.statusCode(), login.body());
+        assertEquals("web", JSON.readTree(login.body()).at("/serviceIdentities/0/serviceName").asText());
+        assertEquals(6, reviewerTokens.size());
     }
 
     @Test

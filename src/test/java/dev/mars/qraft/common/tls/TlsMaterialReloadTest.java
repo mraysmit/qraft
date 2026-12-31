@@ -75,6 +75,47 @@ class TlsMaterialReloadTest {
     }
 
     @Test
+    void anAliasChosenBeforeRotationFinishesWithItsOwnCertificateAndThenRetires() throws Exception {
+        place("ca.pem", "server.pem", "server.key");
+        var server = load();
+        var keys = server.keyManager().orElseThrow();
+        var first = keys.getServerAliases("RSA", null)[0];
+        var original = keys.getPrivateKey(first);
+        var originalLeaf = server.certificate().orElseThrow();
+        assertEquals(originalLeaf, keys.getCertificateChain(first)[0]);
+        assertEquals("RSA", original.getAlgorithm());
+        assertEquals(null, keys.getServerAliases("EC", null));
+        for (String alias : new String[]{null, "untagged", "invalid:alias", "2:alias"}) {
+            assertEquals(null, keys.getPrivateKey(alias));
+            assertEquals(null, keys.getCertificateChain(alias));
+        }
+
+        place("ca.pem", "server-ec.pem", "server-ec.key");
+        server.reload();
+        String second = keys.getServerAliases("EC", null)[0];
+        assertEquals("EC", keys.getPrivateKey(second).getAlgorithm());
+        assertEquals(server.certificate().orElseThrow(), keys.getCertificateChain(second)[0]);
+        assertEquals(original, keys.getPrivateKey(first));
+        assertEquals(originalLeaf, keys.getCertificateChain(first)[0]);
+
+        place("ca.pem", "server.pem", "server.key");
+        server.reload();
+        assertEquals(null, keys.getCertificateChain(first));
+        assertEquals(null, keys.getPrivateKey(first));
+        assertEquals("EC", keys.getPrivateKey(second).getAlgorithm());
+        assertEquals("RSA", keys.getPrivateKey(keys.getServerAliases("RSA", null)[0]).getAlgorithm());
+    }
+
+    @Test
+    void aTrustOnlyClientStaysWithoutAPresentableIdentityOnReload() {
+        var client = TlsMaterialTest.material("ca.pem", null, null);
+        client.reload();
+        assertTrue(client.keyManager().isEmpty());
+        assertTrue(client.certificate().isEmpty());
+        assertThrows(IllegalStateException.class, client::serverContext);
+    }
+
+    @Test
     void anOpenListenerPresentsTheReloadedCertificateAndRefusesAMismatchedOne() throws Exception {
         place("ca.pem", "server.pem", "server.key");
         TlsMaterial server = load();

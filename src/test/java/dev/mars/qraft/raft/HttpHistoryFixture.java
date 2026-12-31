@@ -19,6 +19,9 @@ package dev.mars.qraft.raft;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.mars.qraft.server.http.HttpApiServer;
+import org.junit.jupiter.api.function.Executable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.URI;
@@ -55,6 +58,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 final class HttpHistoryFixture {
+    private static final Logger LOG = LoggerFactory.getLogger(HttpHistoryFixture.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String KEY = "/v1/kv/history";
     private final HttpClient client;
@@ -91,7 +95,7 @@ final class HttpHistoryFixture {
         });
     }
 
-    void expiry(String holder, org.junit.jupiter.api.function.Executable expire) throws Throwable {
+    void expiry(String holder, Executable expire) throws Throwable {
         long start = events.incrementAndGet();
         expire.execute();
         history.add(new Call(start, events.incrementAndGet(), Request.expire(holder), Outcome.APPLIED, null));
@@ -101,6 +105,7 @@ final class HttpHistoryFixture {
         List<Call> calls = new ArrayList<>(history);
         calls.sort(Comparator.comparingLong(Call::start));
         assertEquals(events.get(), 2L * calls.size(), "a call is missing its result");
+        LOG.info("Recorded HTTP history for {} ({} calls) {}", catalog ? "catalog" : "KV", calls.size(), calls);
         assertTrue(LinearHistoryHelper.admits(calls), () -> "No legal order for " + calls);
     }
 
@@ -169,8 +174,11 @@ final class HttpHistoryFixture {
         } else {
             assertEquals(200, status, body);
             if (catalog) {
-                if (op.kind() == Kind.REMOVE) assertTrue(json.required("deregistered").asBoolean(), body);
-                else assertTrue(json.required("service").isObject(), body);
+                boolean removal = op.kind() == Kind.REMOVE;
+                JsonNode record = removal ? json : json.required("service");
+                assertEquals("web-1", record.required("serviceId").textValue(), body);
+                JsonNode changed = record.required(removal ? "deregistered" : "registered");
+                assertTrue(changed.isBoolean() && changed.booleanValue(), body);
                 result = Outcome.APPLIED;
             } else {
                 assertTrue(json.isBoolean(), body);
@@ -184,7 +192,7 @@ final class HttpHistoryFixture {
         if (catalog) {
             assertEquals("host-a", row.required("nodeId").asText());
             assertEquals("web-1", row.required("serviceId").asText());
-            return new View(row.required("port").asText(), row.required("modifyIndex").longValue(), null, 0);
+            return new View(Long.toString(number(row, "port")), number(row, "modifyIndex"), null, 0);
         }
         return keyView(row);
     }
@@ -192,7 +200,12 @@ final class HttpHistoryFixture {
     static View keyView(JsonNode row) {
         assertEquals("history", row.required("Key").asText());
         String value = new String(Base64.getDecoder().decode(row.required("Value").asText()), StandardCharsets.UTF_8);
-        return new View(value, row.required("ModifyIndex").longValue(), row.path("Session").asText(null),
-                row.required("LockIndex").longValue());
+        return new View(value, number(row, "ModifyIndex"), row.path("Session").asText(null), number(row, "LockIndex"));
+    }
+
+    private static long number(JsonNode row, String field) {
+        JsonNode value = row.required(field);
+        assertTrue(value.isIntegralNumber() && value.canConvertToLong(), () -> field + " in " + row);
+        return value.longValue();
     }
 }

@@ -165,6 +165,14 @@ class HttpApiServerAclEnforcementTest {
                 new Route("GET", "/v1/internal/ui/services", "", Map.of()),
                 new Route("GET", "/v1/health/state/any", "", Map.of()),
                 new Route("GET", "/v1/operator/raft/configuration", "", Map.of()),
+                new Route("GET", "/v1/operator/raft/members", "", Map.of()),
+                new Route("GET", "/v1/operator/raft/storage", "", Map.of()),
+                new Route("GET", "/v1/operator/autopilot/health", "", Map.of()),
+                new Route("GET", "/v1/operator/configuration", "", Map.of()),
+                new Route("GET", "/v1/tenants", "", Map.of()),
+                new Route("GET", "/v1/session/list", "", Map.of()),
+                new Route("GET", "/v1/internal/ui/sessions", "", Map.of()),
+                new Route("GET", "/v1/internal/ui/locks", "", Map.of()),
                 new Route("GET", "/raft/status", "", Map.of()));
 
         for (Route route : routes) {
@@ -612,6 +620,12 @@ class HttpApiServerAclEnforcementTest {
                 InMemoryTransportSimulatorFixture.getAllTransports().get("a"), AclRemovalAuthorizer.of(leaders)));
         String reader = token("{\"operator\":\"read\"}");
         String writer = token("{\"operator\":\"write\"}");
+
+        HttpResponse<String> unknown = send("DELETE", "/v1/operator/raft/peer?name=c", "",
+                Map.of("X-Qraft-Token", secret()));
+        assertEquals(403, unknown.statusCode());
+        assertEquals("token_not_found", code(unknown));
+        assertTrue(leader.getConfiguration().orElseThrow().serverNamed("c").isPresent());
 
         HttpResponse<String> refused = send("DELETE", "/v1/operator/raft/peer?name=c", "",
                 Map.of("X-Qraft-Token", reader));

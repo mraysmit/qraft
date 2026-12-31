@@ -74,7 +74,11 @@ class HttpApiServerKvTest {
         for (String option : List.of("acquire=", "release=", "cas=abc")) {
             assertRefused(send("PUT", "/v1/kv/empty?" + option, bytes("changed")), 400, "invalid_query");
         }
+        long before = node.getLastLogIndex();
         assertRefused(send("DELETE", "/v1/kv/empty?cas=bad", null), 400, "invalid_query");
+        assertRefused(send("DELETE", "/v1/kv/empty?cas=" + before + "&recurse", null), 400, "invalid_query");
+        assertRefused(send("DELETE", "/v1/kv-other/empty", null), 404, "not_found");
+        assertEquals(before, node.getLastLogIndex());
         assertRefused(send("GET", "/v1/kv/empty?raw&keys", null), 400, "invalid_query");
         assertRefused(send("GET", "/v1/kv/empty?separator=/", null), 400, "invalid_query");
         assertRefused(send("GET", "/v1/kv/", null), 400, "key_required");
@@ -261,6 +265,8 @@ class HttpApiServerKvTest {
         assertEquals(200, send("GET", "/v1/kv/app/a", null, "X-Qraft-Token", reader).statusCode());
         assertRefused(send("GET", "/v1/kv/app/secret", null, "X-Qraft-Token", reader), 403, "permission_denied");
         assertRefused(send("PUT", "/v1/kv/app/a", bytes("x"), "X-Qraft-Token", reader), 403, "permission_denied");
+        assertRefused(send("DELETE", "/v1/kv/app/a", null, "X-Qraft-Token", reader), 403, "permission_denied");
+        assertEquals("app/a", text(send("GET", "/v1/kv/app/a?raw", null, "X-Qraft-Token", reader)));
         assertRefused(send("GET", "/v1/kv/other", null), 403, "permission_denied");
 
         HttpResponse<byte[]> recursed = send("GET", "/v1/kv/app/?recurse", null, "X-Qraft-Token", reader);

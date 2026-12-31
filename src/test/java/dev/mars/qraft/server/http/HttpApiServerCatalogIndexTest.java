@@ -193,6 +193,11 @@ class HttpApiServerCatalogIndexTest {
         }
         String combined = "{\"node\":{\"address\":\"10.0.0.5\"}," + registration(8082).substring(1);
         assertEquals(400, write("register", atIndex(combined, 0)).statusCode());
+        long current = initial.required("modifyIndex").longValue();
+        assertTrue(current > 0);
+        assertEquals(400, write("deregister", atIndex("{}", current)).statusCode());
+        assertEquals(400, write("deregister", atIndex("{\"serviceId\":\"web-1\",\"node\":\"host-a\"}",
+                current)).statusCode());
         assertEquals(400, write("deregister", "{\"expectedModifyIndex\":0}").statusCode());
         assertEquals(400, write("deregister", "{\"serviceId\":\"web-1\",\"expectedModifyIndex\":0}").statusCode());
         assertEquals(initial, instances().required(0));

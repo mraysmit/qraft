@@ -122,6 +122,25 @@ class HttpApiServerTest {
     }
 
     @Test
+    void aStatusOnlyListenerDoesNotClaimToHaveRaftState() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> new HttpApiServer(0, null, new QraftStateStore()));
+        server = new HttpApiServer(0);
+        server.useAuditScanLimit(1024);
+        assertThrows(IllegalArgumentException.class, () -> server.useAuditScanLimit(0));
+        assertEquals(1024, server.auditScanLimit());
+        server.start().join();
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            var status = request(client, "/raft/status?", "GET");
+            assertEquals(503, status.statusCode(), status.body());
+            assertErrorEnvelope(status, "catalog_unavailable", true);
+            var refused = request(client, "/raft/status", "POST");
+            assertEquals(405, refused.statusCode());
+            assertErrorEnvelope(refused, "method_not_allowed", false);
+            assertEquals(200, request(client, "/health/live", "GET").statusCode());
+        }
+    }
+
+    @Test
     void rejectsUnsupportedMethods() throws Exception {
         server = new HttpApiServer(0);
         server.start().join();

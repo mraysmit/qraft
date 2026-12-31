@@ -24,6 +24,8 @@ import dev.mars.qraft.raft.RaftConfiguration;
 import dev.mars.qraft.raft.RaftConfiguration.Server;
 import dev.mars.qraft.raft.RaftNode;
 import dev.mars.qraft.raft.RaftNodeMode;
+import dev.mars.qraft.raft.SnapshotEnvelope;
+import dev.mars.qraft.raft.api.SnapshotStore.SnapshotData;
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
@@ -120,6 +122,44 @@ class OfflineRecoveryTest {
         Path source = SurvivorDirectoryFixture.survivor(directory.resolve("survivors").resolve("a"));
         Path output = output();
         RecoveryResult result = OfflineRecovery.recover(plan(source, output));
+        assertStartsWithBothValues(output, result);
+    }
+
+    @Test
+    void recoveryFromACompactedLogPreservesTheSnapshotAndAppendsAtItsBoundary() throws Exception {
+        Path source = SurvivorDirectoryFixture.survivor(directory.resolve("survivors").resolve("a"));
+        RaftConfiguration voters = ManualRaftClusterFixture.configurationOf(MEMBERS);
+        QraftStateStore state = new QraftStateStore();
+        state.setLastAppliedIndex(1);
+        state.apply(RaftTestCommandsHelper.put("k1", "v1"));
+        state.setLastAppliedIndex(2);
+        state.apply(RaftTestCommandsHelper.put("k2", "v2"));
+        state.setLastAppliedIndex(3);
+        RaftStorageFactory.DurableStorage storage = await(RaftStorageFactory.createDurable(source, true));
+        try {
+            byte[] snapshot = SnapshotEnvelope.wrap(voters, state.takeSnapshot());
+            await(storage.snapshots().saveAtomically(new SnapshotData(snapshot, 3, 1)));
+            await(storage.wal().truncatePrefix(3));
+            await(storage.wal().sync());
+        } finally {
+            await(storage.snapshots().closeAsync());
+            await(storage.wal().closeAsync());
+        }
+        assertTrue(replay(source).isEmpty());
+        Map<String, String> before = digest(source);
+        assertEquals(new DirectoryReport(serverIdOf("a"), 1, Optional.of("a"), 3, 1, 3, 1, 3,
+                Optional.of(voters), DirectoryReport.ConfigurationSource.SNAPSHOT, Optional.empty()),
+                OfflineRecovery.inspect(source));
+
+        RecoveryResult result = OfflineRecovery.recover(plan(source, output()));
+        assertEquals(4, result.recoveryIndex());
+        assertEquals(2, result.recoveryTerm());
+        assertEquals(1, replay(output()).size());
+        assertStartsWithBothValues(output(), result);
+        assertEquals(before, digest(source));
+    }
+
+    private static void assertStartsWithBothValues(Path output, RecoveryResult result) throws Exception {
         InMemoryTransportSimulatorFixture.clearAllTransports();
         RaftExecutorsFixture runtime = RaftExecutorsFixture.create();
         try (ManualRaftClusterFixture cluster = new ManualRaftClusterFixture(runtime)) {
@@ -171,6 +211,43 @@ class OfflineRecoveryTest {
         assertTrue(report.startupRefusal().orElseThrow().contains("no cluster configuration"),
                 report.startupRefusal().orElseThrow());
         assertEquals(before, digest(source));
+    }
+
+    @Test
+    void metadataWithoutAConfigurationOrSnapshotCannotSeedANewCluster() throws Exception {
+        Path source = directory.resolve("a");
+        SurvivorDirectoryFixture.write(source, serverIdOf("a"), 7, Optional.of("a"), List.of());
+        var before = digest(source);
+        var failure = assertThrows(RecoveryRefusedException.class, () -> OfflineRecovery.inspect(source));
+        assertTrue(failure.getMessage().contains("no Raft state"), failure::getMessage);
+        assertRefused(source, plan(source, output()), "no Raft state");
+        assertEquals(before, digest(source));
+        assertFalse(Files.exists(claim(source)));
+    }
+
+    @Test
+    void anOutputBelongingToAnotherServerCannotCompleteAnInterruptedRecovery() throws Exception {
+        Path source = SurvivorDirectoryFixture.survivor(directory.resolve("survivors").resolve("a"));
+        Path output = Files.createDirectories(output());
+        Files.writeString(output.resolve("server-id"), serverIdOf("b"));
+        RecoveryClaim initial = RecoveryClaim.claimed(source, serverIdOf("a"), output);
+        initial.create();
+        for (var expected : List.of(initial, initial.prepared(serverIdOf("c"), 4, 2))) {
+            expected.replace();
+            assertRefused(source, plan(source, output), "the one the recovery claim");
+            assertEquals(expected, RecoveryClaim.read(source).orElseThrow());
+        }
+    }
+
+    @Test
+    void aMissingSourceIsNeverInitialisedByInspectionOrRecovery() {
+        Path source = directory.resolve("missing");
+        var failure = assertThrows(RecoveryRefusedException.class, () -> OfflineRecovery.inspect(source));
+        assertTrue(failure.getMessage().contains("is not a directory"), failure::getMessage);
+        assertThrows(RecoveryRefusedException.class, () -> OfflineRecovery.recover(plan(source, output())));
+        assertFalse(Files.exists(source));
+        assertFalse(Files.exists(output()));
+        assertFalse(Files.exists(claim(source)));
     }
 
     @Test

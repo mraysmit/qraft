@@ -124,6 +124,43 @@ class DnsCodecTest {
     }
 
     @Test
+    void skipsCompressedRecordsAndTakesTheUdpSizeOnlyFromARootOpt() throws Exception {
+        var extra = new ByteArrayOutputStream();
+        for (int type : new int[]{DnsCodec.TYPE_A, DnsCodec.TYPE_OPT, DnsCodec.TYPE_A}) {
+            writeShort(extra, 0xc00c); // Owner is the name in the question.
+            writeShort(extra, type);
+            writeShort(extra, type == DnsCodec.TYPE_OPT ? 2048 : DnsCodec.CLASS_IN);
+            extra.writeBytes(new byte[4]);
+            writeShort(extra, 4);
+            extra.writeBytes(new byte[] {10, 0, 0, 1});
+        }
+        byte[] named = query(42, 0, 1, "web.service.qraft", DnsCodec.TYPE_A, 2, extra.toByteArray());
+        named[7] = 1; // One answer before the two additional records.
+        assertEquals(0, parse(named).ednsUdpSize());
+        extra.writeBytes(opt(1232));
+        byte[] rooted = query(42, 0, 1, "web.service.qraft", DnsCodec.TYPE_A, 3, extra.toByteArray());
+        rooted[7] = 1;
+        assertEquals(1232, parse(rooted).ednsUdpSize());
+    }
+
+    @Test
+    void rejectsImpossiblePacketLengthsAndNamesWithoutInventingAnswers() throws Exception {
+        byte[] regular = query("web.qraft", DnsCodec.TYPE_A);
+        var dropped = assertThrows(DnsFormatException.class, () -> DnsCodec.parse(regular, regular.length + 1));
+        assertFalse(dropped.answerable());
+        assertThrows(IllegalArgumentException.class, () -> DnsCodec.encodeError(dropped));
+        String label = "x".repeat(63);
+        for (String name : List.of("x".repeat(64), String.join(".", label, label, label, label))) {
+            var failure = assertThrows(DnsFormatException.class, () -> parse(query(name, DnsCodec.TYPE_A)));
+            assertEquals(DnsCodec.FORMERR, failure.rcode());
+        }
+        for (String owner : List.of("missing..label", "x".repeat(64))) {
+            var invalid = new DnsAnswer(DnsCodec.NOERROR, true, List.of(a(owner, "10.0.0.1")), List.of(), List.of());
+            assertThrows(IllegalArgumentException.class, () -> DnsCodec.encode(parse(regular), invalid, DnsCodec.UDP_SIZE));
+        }
+    }
+
+    @Test
     void readsTheUdpSizeOfAnEdnsRecord() throws Exception {
         DnsQuery query = parse(query(7, 0, 1, "web.service.qraft", DnsCodec.TYPE_A, 1, opt(1232)));
 

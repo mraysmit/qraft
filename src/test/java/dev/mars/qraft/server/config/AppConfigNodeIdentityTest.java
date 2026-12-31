@@ -35,6 +35,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @version 1.0
  */
 class AppConfigNodeIdentityTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"\" \":\"b:9081\"", "\"b\":9081", "\"b\":\"  \"", "\"b\":null"})
+    void aMalformedMemberCannotBeDroppedFromAnOtherwiseValidBootstrapList(String member) {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> AppConfig.fromJson("""
+                {"version":1,"server":{"id":"east","raft":{"nodes":{"east":"a:9080",%s}}}}
+                """.formatted(member)));
+        assertTrue(error.getMessage().contains("server.raft.nodes"), error::getMessage);
+    }
+
     @Test
     void trimmingMemberNamesCannotSilentlyTurnTwoServersIntoOne() {
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> AppConfig.fromJson("""

@@ -123,6 +123,24 @@ class ClientAclResolverTest {
     }
 
     @Test
+    void serviceIdentityWritesStayInScopeEvenWithAnUnresolvedPolicyLink() {
+        answers.put("scoped", """
+                {"token":{"accessorId":"22222222-2222-4222-8222-222222222222",
+                          "policies":[{"id":"33333333-3333-4333-8333-333333333333"}],
+                          "serviceIdentities":[{"serviceName":"web","tenant":"acme","namespace":"prod"},
+                                               {"serviceName":"db","namespace":null}]},
+                 "policies":[],"roles":[]}""");
+        ClientPrincipal principal = resolver(DownPolicy.DENY, ClientTokens.none()).resolve("scoped").orElseThrow();
+
+        assertTrue(principal.allows(AclRequest.service("web", "acme", "prod", AclAccess.WRITE)));
+        assertFalse(principal.allows(AclRequest.service("web", "acme", "test", AclAccess.WRITE)));
+        assertFalse(principal.allows(AclRequest.service("web", "other", "prod", AclAccess.WRITE)));
+        assertTrue(principal.allows(DB_WRITE));
+        assertFalse(principal.allows(AclRequest.service("db", "acme", "prod", AclAccess.WRITE)));
+        assertFalse(principal.allows(OPERATOR_READ));
+    }
+
+    @Test
     void aResolutionIsCachedForTheShortestTimeToLiveOfWhatItHolds() {
         answers.put("writer", WRITER);
         answers.put("identity", IDENTITY);

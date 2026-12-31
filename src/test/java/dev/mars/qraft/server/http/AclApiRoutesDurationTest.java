@@ -42,5 +42,13 @@ class AclApiRoutesDurationTest {
         assertEquals(Duration.ofMinutes(5), AclApiRoutes.duration("PT5M"));
         assertThrows(IllegalArgumentException.class, () -> AclApiRoutes.duration("10x"));
         assertThrows(IllegalArgumentException.class, () -> AclApiRoutes.duration("ms"));
+        assertEquals(Duration.ofSeconds(90), AclApiRoutes.duration("pt1m30s"));
+    }
+
+    @Test
+    void aValidPartOfAnInvalidDurationCannotBecomeTheLifetime() {
+        for (String invalid : new String[]{"", "1h_20m", "1h30", "1h ", "PT", "PT5M!"}) {
+            assertThrows(IllegalArgumentException.class, () -> AclApiRoutes.duration(invalid), invalid);
+        }
     }
 }

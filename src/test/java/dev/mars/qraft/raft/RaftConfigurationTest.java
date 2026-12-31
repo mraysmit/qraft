@@ -80,6 +80,18 @@ class RaftConfigurationTest {
     }
 
     @Test
+    void dockerMembersShareTheConfiguredPortButHaveDistinctDialAddresses() {
+        assertThrows(IllegalStateException.class, () -> RaftClusterConfig.createDockerCluster(0, 9400));
+        var cluster = RaftClusterConfig.createDockerCluster(3, 9400);
+        var expected = java.util.Map.of("server1", "server1:9400", "server2", "server2:9400",
+                "server3", "server3:9400");
+        assertEquals(expected, cluster.getClusterAddresses());
+        assertEquals(expected.keySet(), cluster.getNodeIds());
+        expected.forEach((id, address) -> assertEquals(address, cluster.getNodeConfig(id).getAddress()));
+        assertTrue(cluster.getHeartbeatIntervalMs() < cluster.getElectionTimeoutMs());
+    }
+
+    @Test
     void anInvalidSetOfServersIsRefusedWithTheReason() {
         assertRefused(List.of(), "a configuration needs at least one voter");
         assertRefused(List.of(LEARNER), "a configuration needs at least one voter");

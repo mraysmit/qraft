@@ -246,6 +246,26 @@ class LocalRegistrationRoutesTest {
     }
 
     @Test
+    void aReassignedCheckBelongsToOnlyOneServiceAndSurvivesRemovalOfThePreviousService() throws Exception {
+        assertEquals(200, send("PUT", "/v1/client/service/register", WEB).statusCode());
+        String path = "/v1/client/check/register";
+        for (String service : List.of("web-1", "web-1", "file")) {
+            var result = send("PUT", path, """
+                    {"id":"ready","serviceId":"%s","type":"ttl","ttlMs":15000}
+                    """.formatted(service));
+            assertEquals(200, result.statusCode(), result.body());
+            assertEquals(service, json(result).required("serviceId").asText());
+            assertEquals(1, definitions.service(service).orElseThrow().checkIds().stream()
+                    .filter("ready"::equals).count());
+        }
+        assertTrue(definitions.service("web-1").orElseThrow().checkIds().isEmpty());
+        assertEquals(200, send("PUT", "/v1/client/service/deregister/web-1", null).statusCode());
+        JsonNode checks = json(send("GET", "/v1/client/checks", null));
+        assertEquals("file", checks.at("/ready/serviceId").asText());
+        assertEquals("file", checks.at("/file-check/serviceId").asText());
+    }
+
+    @Test
     void aCheckForAnUnknownServiceIsNotFoundAsConsulAnswers() throws Exception {
         assertRefused(send("PUT", "/v1/client/check/register",
                 "{\"id\":\"ttl\",\"serviceId\":\"nobody\",\"type\":\"ttl\",\"ttlMs\":15000}"), 404,

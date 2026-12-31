@@ -54,6 +54,7 @@ class HttpApiServerConsistencyTest {
 
     private RaftExecutorsFixture runtime;
     private RaftNode node;
+    private QraftStateStore state;
     private HttpApiServer server;
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -70,17 +71,17 @@ class HttpApiServerConsistencyTest {
 
     private void start(Set<String> members) throws Exception {
         runtime = RaftExecutorsFixture.create();
-        QraftStateStore store = new QraftStateStore();
+        state = new QraftStateStore();
         node = RaftNode.builder().stateLoop(runtime.stateLoop()).blockingTasks(runtime.blockingTasks())
                 .nodeId("c-node").clusterNodes(members).transport(new PeerlessTransportFixture())
-                .stateMachine(store).commandCodec(new ProtobufRaftCommandCodec()).mode(RaftNodeMode.volatileMode())
+                .stateMachine(state).commandCodec(new ProtobufRaftCommandCodec()).mode(RaftNodeMode.volatileMode())
                 .electionTimeout(25).heartbeatInterval(10_000).build();
         node.start().get(10, TimeUnit.SECONDS);
         if (members.size() == 1) {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             while (!node.isLeader() && System.nanoTime() < deadline) Thread.sleep(10);
         }
-        server = new HttpApiServer(0, node, store);
+        server = new HttpApiServer(0, node, state);
         server.start().get(10, TimeUnit.SECONDS);
     }
 
@@ -190,7 +191,7 @@ class HttpApiServerConsistencyTest {
                 throw new IllegalStateException(e);
             }
         });
-        Thread.sleep(200);
+        awaitIndexWait(blocked);
         assertFalse(blocked.isDone(), "nothing changed yet");
         send("PUT", "/v1/kv/a", "2");
 
@@ -210,7 +211,7 @@ class HttpApiServerConsistencyTest {
                 throw new IllegalStateException(e);
             }
         });
-        Thread.sleep(200);
+        awaitIndexWait(blocked);
         assertFalse(blocked.isDone());
 
         HttpResponse<String> registered = send("PUT", "/v1/catalog/register",
@@ -220,6 +221,47 @@ class HttpApiServerConsistencyTest {
         HttpResponse<String> woken = blocked.get(10, TimeUnit.SECONDS);
         assertTrue(Long.parseLong(header(woken, "X-Qraft-Index")) > index);
         assertTrue(woken.body().contains("web-1"), woken.body());
+    }
+
+    private void awaitIndexWait(CompletableFuture<?> result) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!dev.mars.qraft.server.IndexWaitHelper.waiting(state) && !result.isDone()
+                && System.nanoTime() < deadline) Thread.sleep(5);
+        assertTrue(dev.mars.qraft.server.IndexWaitHelper.waiting(state), "the read must reach the index wait");
+    }
+
+    @Test
+    void everyConsistentReadRefusesAnUnconfirmedLeaderWithoutLeakingASuccessHeader() throws Exception {
+        start(Set.of("c-node", "absent-peer"));
+        for (String path : new String[] {"/v1/catalog/nodes", "/v1/catalog/services", "/v1/catalog/service/web",
+                "/v1/catalog/node-services/host", "/v1/health/state/any", "/v1/health/service/web",
+                "/v1/session/list", "/v1/kv/a", "/v1/internal/ui/locks", "/v1/internal/ui/sessions",
+                "/v1/internal/ui/services", "/v1/tenants", "/v1/tenant/default",
+                "/v1/namespaces", "/v1/namespace/default"}) {
+            var refused = send("GET", path + "?consistent", null);
+            assertEquals(503, refused.statusCode(), path + " " + refused.body());
+            assertEquals("leader_unavailable", code(refused), path);
+            assertEquals(null, header(refused, "X-Qraft-Consistency"), path);
+        }
+    }
+
+    @Test
+    void invalidScopesAndMethodsAreRejectedBeforeSelectingAnyRecords() throws Exception {
+        start(Set.of("c-node"));
+        for (String path : new String[] {"/v1/catalog/services", "/v1/catalog/service/web",
+                "/v1/catalog/node-services/host", "/v1/health/state/any", "/v1/health/service/web",
+                "/v1/internal/ui/services"}) {
+            var wrongVerb = send("POST", path, "{}");
+            assertEquals(405, wrongVerb.statusCode(), path);
+            assertEquals("method_not_allowed", code(wrongVerb), path);
+            var wrongScope = send("GET", path, null, "X-Qraft-Namespace", "bad_scope");
+            assertEquals(400, wrongScope.statusCode(), path + " " + wrongScope.body());
+            assertEquals("invalid_scope", code(wrongScope), path);
+            assertEquals(null, header(wrongScope, "X-Qraft-Index"), path);
+            var stale = send("GET", path + "?&stale&&index=1&wait=1ms", null);
+            assertEquals(200, stale.statusCode(), path + " " + stale.body());
+            assertEquals("stale", header(stale, "X-Qraft-Consistency"), path);
+        }
     }
 
     @Test
@@ -233,6 +275,24 @@ class HttpApiServerConsistencyTest {
             assertEquals("invalid_query", code(nodes), query);
             assertEquals(400, send("GET", "/v1/kv/a" + query, null).statusCode(), "kv " + query);
         }
+    }
+
+    @Test
+    void anUnrecognisedSuffixCannotExposeAnOperatorsView() throws Exception {
+        start(Set.of("c-node"));
+        for (String path : new String[]{"/v1/internal/ui/locks", "/v1/internal/ui/sessions",
+                "/v1/operator/configuration"}) {
+            var answer = send("GET", path + "/other", null);
+            assertEquals(404, answer.statusCode(), path);
+            assertEquals("not_found", code(answer));
+        }
+        for (String path : new String[]{"/v1/internal/ui/sessions", "/v1/operator/autopilot/health",
+                "/v1/operator/raft/members", "/v1/operator/raft/storage"}) {
+            assertEquals(405, send("POST", path, "{}").statusCode(), path);
+        }
+        var current = send("GET", "/v1/internal/ui/sessions?&consistent&&", null);
+        assertEquals(200, current.statusCode(), current.body());
+        assertEquals("consistent", header(current, "X-Qraft-Consistency"));
     }
 
     @Test

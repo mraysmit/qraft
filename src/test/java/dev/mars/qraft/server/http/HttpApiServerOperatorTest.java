@@ -33,6 +33,8 @@ import dev.mars.qraft.testing.RaftTestCommandsHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -46,6 +48,7 @@ import java.util.concurrent.TimeUnit;
 
 import static dev.mars.qraft.raft.ManualRaftClusterFixture.await;
 import static dev.mars.qraft.raft.ManualRaftClusterFixture.serverIdOf;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -120,6 +123,37 @@ class HttpApiServerOperatorTest {
         assertEquals("invalid_query", JSON.readTree(unknown.body()).path("code").asText());
         assertEquals(200, send("GET", "/v1/operator/raft/configuration?stale", Map.of()).statusCode(),
                 "the read options are taken, as Consul's ?stale");
+    }
+
+    @Test
+    void aRemovalMustUnambiguouslyNameOnePeerAndBeAuthorised() throws Exception {
+        serve(TOKEN);
+        var original = leader.getConfiguration();
+        for (String query : new String[]{"?name", "?&id&&name", "?name=b&id=" + serverIdOf("c"),
+                "?name=c&other=value"}) {
+            var refused = send("DELETE", "/v1/operator/raft/peer" + query, Map.of("X-Qraft-Token", TOKEN));
+            assertEquals(400, refused.statusCode(), query + " " + refused.body());
+            assertEquals("invalid_request", JSON.readTree(refused.body()).required("code").asText());
+            assertEquals(original, leader.getConfiguration());
+        }
+        var wrongScheme = send("DELETE", "/v1/operator/raft/peer?name=c", Map.of("Authorization", "Basic " + TOKEN));
+        assertEquals(403, wrongScheme.statusCode());
+        assertEquals(original, leader.getConfiguration());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"name=b&name=c", "name=b&%6Eame=c", "name=c&name=c", "name=c&id=", "id=&name=b", "ids"})
+    void moreThanOneRemovalSelectorCannotChangeMembership(String query) throws Exception {
+        serve(TOKEN);
+        String selectors = query.equals("ids") ? "id=" + serverIdOf("b") + "&id=" + serverIdOf("c") : query;
+        var original = leader.getConfiguration().orElseThrow();
+        long index = leader.getLastLogIndex();
+        var reply = send("DELETE", "/v1/operator/raft/peer?" + selectors, Map.of("X-Qraft-Token", TOKEN));
+        assertAll(
+                () -> assertEquals(400, reply.statusCode(), reply.body()),
+                () -> assertEquals("invalid_request", JSON.readTree(reply.body()).path("code").asText()),
+                () -> assertEquals(original, leader.getConfiguration().orElseThrow(), "voter set changed"),
+                () -> assertEquals(index, leader.getLastLogIndex(), "a removal was appended"));
     }
 
     @Test

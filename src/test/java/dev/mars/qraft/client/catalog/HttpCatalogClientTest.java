@@ -602,6 +602,14 @@ class HttpCatalogClientTest {
                 + "\"retryable\":false}"});
         assertInstanceOf(ObservationOutcome.Rejected.class, client.observe(observation(7)).get(10, TimeUnit.SECONDS));
 
+        reply.set(new String[] {"409", "{\"currentSequenceNumber\":9}"});
+        assertEquals(new ObservationOutcome.Rejected("http_409", "HTTP 409 returned a malformed error response", null),
+                client.observe(observation(7)).get(10, TimeUnit.SECONDS));
+        reply.set(new String[] {"409", "{\"code\":\"conflict\",\"message\":\"different check\","
+                + "\"retryable\":false,\"currentSequenceNumber\":9}"});
+        assertEquals(new ObservationOutcome.Rejected("conflict", "different check", null),
+                client.observe(observation(7)).get(10, TimeUnit.SECONDS));
+
         reply.set(new String[] {"200", "{\"accepted\":true}"});
         ObservationOutcome malformed = client.observe(observation(7)).get(10, TimeUnit.SECONDS);
         assertEquals("invalid_response", ((ObservationOutcome.Retryable) malformed).code());

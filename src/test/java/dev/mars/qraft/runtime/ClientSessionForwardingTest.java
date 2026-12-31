@@ -133,6 +133,19 @@ class ClientSessionForwardingTest {
     }
 
     @Test
+    void onlyAnEmptyOrNullNodeCanBeReplacedWithTheClientIdentity() throws Exception {
+        start();
+        String path = "/v1/session/create";
+        for (String body : new String[]{"{\"Node\":null}", "{\"Node\":\"\"}"}) {
+            String id = ok(local("PUT", path, body)).required("ID").asText();
+            assertEquals("session-client", store.getSessions().get(id).orElseThrow().node());
+        }
+        assertEquals(400, local("PUT", path, "{\"Node\":42}").statusCode());
+        assertEquals(405, local("POST", path, "{}").statusCode());
+        assertEquals(2, ok(local("GET", "/v1/session/list", null)).size());
+    }
+
+    @Test
     void aSessionWithoutANodeIsTheClientsAndTheOtherRoutesAreForwarded() throws Exception {
         start();
 

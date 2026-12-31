@@ -138,6 +138,31 @@ class HttpApiServerAclBootstrapTest {
     }
 
     @Test
+    void invalidInputCannotConsumeBootstrapOrEraseTheOperatorsResetFile() throws Exception {
+        serve("a", enabled());
+        var empty = bootstrap("null");
+        assertEquals(400, empty.statusCode());
+        assertEquals("invalid_bootstrap", JSON.readTree(empty.body()).required("code").asText());
+        Path reset = dataDirectory.resolve(AclHttpSettings.BOOTSTRAP_RESET_FILE);
+        for (String invalid : List.of("0", "-1")) {
+            Files.writeString(reset, invalid);
+            var rejected = bootstrap("{}");
+            assertEquals(400, rejected.statusCode());
+            assertEquals("invalid_bootstrap", JSON.readTree(rejected.body()).required("code").asText());
+            assertEquals(invalid, Files.readString(reset));
+        }
+        Files.delete(reset);
+        var first = bootstrap("{}");
+        assertEquals(200, first.statusCode());
+        String secret = JSON.readTree(first.body()).required("secretId").asText();
+        secretsUsed.add(secret);
+        assertTrue(AclSecrets.isUuid(secret));
+        assertEquals(403, bootstrap("{}").statusCode());
+        assertFalse(new AclBootstrapRequest(secret).toString().contains(secret));
+        assertTrue(new AclBootstrapRequest(null).toString().contains("none"));
+    }
+
+    @Test
     void theFirstBootstrapCreatesAManagementTokenAndReturnsItsSecretOnce() throws Exception {
         serve("a", enabled());
 

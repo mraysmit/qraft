@@ -173,6 +173,44 @@ class RaftNodeInstalledSnapshotSequencingTest {
     }
 
     @Test
+    void anOlderBoundaryOrADifferentTermIsNotADuplicateOfAnInstalledSnapshot() {
+        var installed = installRequest(4, 5, 3, 0, 1, snapshotBytes(5, "key", "current"), true);
+        assertTrue(await(node.handleInstallSnapshot(installed)).getSuccess());
+
+        for (int index : new int[]{4, 5}) {
+            var stale = installRequest(4, index, 2, 0, 1, snapshotBytes(index, "key", "stale"), true);
+            assertFalse(await(node.handleInstallSnapshot(stale)).getSuccess());
+            assertEquals("current", stateMachine.valueOf("key"));
+            assertEquals(5, node.getSnapshotLastIndex());
+            assertEquals(1, storage.saveCount());
+            assertEquals(1, storage.prefixTruncateCount());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"6,3,3", "5,2,3", "5,3,4"})
+    void aMiddleChunkFromAnotherTransferRequiresARestart(int index, int term, int total) {
+        byte[][] chunks = thirds(snapshotBytes(5, "key", "intact"));
+        var first = installRequest(4, 5, 3, 0, 3, chunks[0], false);
+        assertTrue(await(node.handleInstallSnapshot(first)).getSuccess());
+        var other = installRequest(4, index, term, 1, total, chunks[1], false);
+        var refused = await(node.handleInstallSnapshot(other));
+        assertFalse(refused.getSuccess());
+        assertEquals(InstallSnapshotResponse.RejectionReason.ASSEMBLER_STATE_LOST, refused.getRejectionReason());
+        assertEquals(0, refused.getNextChunkIndex());
+        assertEquals(0, storage.saveCount());
+        assertEquals(0, storage.prefixTruncateCount());
+        assertNull(stateMachine.valueOf("key"));
+
+        for (int i = 0; i < chunks.length; i++) {
+            var request = installRequest(4, 5, 3, i, 3, chunks[i], i == 2);
+            assertTrue(await(node.handleInstallSnapshot(request)).getSuccess());
+        }
+        assertEquals(1, storage.saveCount());
+        assertEquals("intact", stateMachine.valueOf("key"));
+    }
+
+    @Test
     void aTransferInThreeChunksInstallsTheWholeSnapshotOnlyAtTheLastChunk() {
         byte[][] chunks = thirds(snapshotBytes(5, "chunked", "whole"));
 
