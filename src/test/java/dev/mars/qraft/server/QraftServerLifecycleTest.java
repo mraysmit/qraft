@@ -24,9 +24,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.mars.qraft.common.async.BlockingTaskExecutor;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
 import dev.mars.qraft.common.async.RaftStateLoop;
+import dev.mars.qraft.raft.GrpcRaftTransport;
+import dev.mars.qraft.raft.api.SnapshotStore.SnapshotData;
+import dev.mars.qraft.raft.metrics.RaftMetrics;
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.qraft.raft.RaftMembershipPolicy;
 import dev.mars.qraft.server.config.AppConfig;
+import dev.mars.raftlog.storage.RaftStorage.LogEntryData;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,8 +43,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -50,14 +56,19 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -239,6 +250,95 @@ class QraftServerLifecycleTest {
 
         assertSame(expected, actual.getCause());
         assertEquals(1, resource.shutdowns.get());
+    }
+
+    @Test
+    void aRefusedIdentityClosesTheUnclaimedStoresAndTransportBeforeLaunchReturns() throws Exception {
+        Path directory = Files.createDirectory(temporaryDirectory.resolve("raft"));
+        Path identity = Files.writeString(directory.resolve("server-id"), "broken-identity");
+        byte[] previousIdentity = Files.readAllBytes(identity);
+        byte[] previousEntry = {7, 8, 9};
+        byte[] previousSnapshot = {1, 2, 3};
+        var seed = RaftStorageFactory.createDurable(directory, true).get(10, TimeUnit.SECONDS);
+        try {
+            seed.wal().appendEntries(List.of(new LogEntryData(1, 1, previousEntry))).get(10, TimeUnit.SECONDS);
+            seed.wal().sync().get(10, TimeUnit.SECONDS);
+            seed.snapshots().saveAtomically(new SnapshotData(previousSnapshot, 1, 1)).get(10, TimeUnit.SECONDS);
+        } finally {
+            closeStores(seed);
+        }
+        Path configuration = temporaryDirectory.resolve("invalid-identity.json");
+        JSON.writeValue(configuration.toFile(), Map.of("version", 1, "server", Map.of(
+                "id", "refused-identity", "http", Map.of("port", 0),
+                "raft", Map.of("port", 0, "storage", Map.of("path", directory.toString())),
+                "telemetry", Map.of("enabled", false))));
+        RaftExecutorsFixture executors = RaftExecutorsFixture.create();
+        AtomicReference<QraftServerService> acquired = new AtomicReference<>();
+        try {
+            CompletableFuture<Void> attempt = CompletableFuture.runAsync(() ->
+                    QraftServerApplication.launch(configuration, config -> {
+                        var service = new QraftServerService(executors.stateLoop(), executors.blockingTasks(), config);
+                        acquired.set(service);
+                        return service;
+                    }, QraftServerService::start, QraftServerService::stop));
+            ExecutionException refusal = assertThrows(ExecutionException.class,
+                    () -> attempt.get(30, TimeUnit.SECONDS));
+            IllegalStateException cause = assertInstanceOf(IllegalStateException.class, refusal.getCause());
+            assertTrue(cause.getMessage().contains("The server ID in " + identity + " cannot be read"),
+                    cause::getMessage);
+            assertArrayEquals(previousIdentity, Files.readAllBytes(identity));
+            // Keep handles to the resources the failed launcher cannot return, including for teardown on failure.
+            var stores = (RaftStorageFactory.DurableStorage) ownedField(acquired.get(), "raftStorage");
+            var transport = (GrpcRaftTransport) ownedField(acquired.get(), "transport");
+            try {
+                assertAll(
+                        () -> assertThrows(RejectedExecutionException.class, stores.snapshots()::loadLatest,
+                                "the original snapshot worker must have stopped"),
+                        () -> assertNull(((AtomicReference<?>) ownedField(RaftMetrics.getInstance(),
+                                "threadPoolRef")).get(), "transport must unregister its executor"),
+                        () -> assertTrue(((java.util.concurrent.ExecutorService) ownedField(transport, "executor"))
+                                .isTerminated(), "transport executor must have stopped"),
+                        () -> {
+                            // Check the lock first so a leak fails here before a second WAL logs a lock conflict.
+                            try (var channel = FileChannel.open(directory.resolve("raft.lock"), StandardOpenOption.WRITE);
+                                 var lock = channel.tryLock()) {
+                                assertTrue(lock != null && lock.isValid(), "startup kept the WAL directory locked");
+                            }
+                            var reopened = RaftStorageFactory.createDurable(directory, true).get(10, TimeUnit.SECONDS);
+                            try {
+                                var entries = reopened.wal().replayLog().get(10, TimeUnit.SECONDS);
+                                assertEquals(1, entries.size());
+                                assertArrayEquals(previousEntry, entries.getFirst().payload());
+                                assertArrayEquals(previousSnapshot, reopened.snapshots().loadLatest()
+                                        .get(10, TimeUnit.SECONDS).orElseThrow().data());
+                            } finally {
+                                closeStores(reopened);
+                            }
+                        });
+            } finally {
+                try {
+                    transport.stop();
+                } finally {
+                    closeStores(stores);
+                }
+            }
+        } finally {
+            executors.close().get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    private static Object ownedField(Object owner, String name) throws ReflectiveOperationException {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+
+    private static void closeStores(RaftStorageFactory.DurableStorage stores) throws Exception {
+        try {
+            stores.snapshots().closeAsync().get(10, TimeUnit.SECONDS);
+        } finally {
+            stores.wal().closeAsync().get(10, TimeUnit.SECONDS);
+        }
     }
 
     @Test

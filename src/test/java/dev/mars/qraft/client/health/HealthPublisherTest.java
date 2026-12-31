@@ -249,11 +249,22 @@ class HealthPublisherTest {
         return new CheckResult(status, output, time.instant());
     }
 
-    /**
-     * Test observation client fixture that supplies scripted responses for health-publication assertions.
-     *
-     * <p>Records observations and lets the test decide each outcome.
-     */
+    @Test
+    void aRetryDispatchedBeforeRemovalCannotSendAfterItsCheckIsForgotten() {
+        // Once the scheduler has dispatched the task, cancelling its timer cannot withdraw it.
+        CompletableFuture<Runnable> dispatched = new CompletableFuture<>();
+        CheckScheduler scheduler = (task, delay) -> time.schedule(() -> dispatched.complete(task), delay);
+        HealthPublisher publishing = new HealthPublisher(client, scheduler, time, attempt -> 1_000);
+        publishing.onResult(HTTP, result(CheckStatus.PASSING, "HTTP 200"));
+        client.retryable(0);
+        time.advance(Duration.ofSeconds(1));
+        assertTrue(dispatched.isDone(), "the retry has left the scheduler");
+        publishing.forget(HTTP);
+        dispatched.resultNow().run();
+        assertEquals(1, client.sent().size(), "a dispatched retry must respect removal");
+        assertTrue(publishing.stop().isDone());
+    }
+
     @Test
     void aForgottenCheckIsNoLongerRetried() {
         publisher.onResult(HTTP, result(CheckStatus.PASSING, "HTTP 200"));
@@ -326,6 +337,7 @@ class HealthPublisherTest {
                 "nothing was accepted before the first, and the last is sent after the check's time has run out");
     }
 
+    /** Test observation client fixture that records observations and lets the test decide each outcome. */
     private static final class ScriptedClientFixture implements ObservationClient {
         private final List<CheckObservation> sent = new CopyOnWriteArrayList<>();
         private final List<Instant> landBy = java.util.Collections.synchronizedList(new java.util.ArrayList<>());

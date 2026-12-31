@@ -16,7 +16,21 @@
 
 package dev.mars.qraft.raft;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.ByteString;
+import dev.mars.qraft.common.Node;
+import dev.mars.qraft.server.http.HttpApiServer;
+import dev.mars.qraft.server.session.SessionTtlExpiry;
+import dev.mars.qraft.state.NodeCommand;
+import dev.mars.qraft.state.session.SessionCommand;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
 import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
 import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
 import dev.mars.qraft.raft.grpc.InstallSnapshotRequest;
@@ -82,7 +96,8 @@ class RaftNodeApplyFailureTest {
         ExecutionException failed = assertThrows(ExecutionException.class,
                 () -> submit(PoisonedStateMachineFixture.POISON).get(10, TimeUnit.SECONDS));
 
-        assertSame(PoisonedStateMachineFixture.FAILURE, failed.getCause(), "the client learns why the entry failed");
+        assertSame(PoisonedStateMachineFixture.FAILURE,
+                assertInstanceOf(CommandOutcomeUnknownException.class, failed.getCause()).getCause());
         RaftStatus status = status();
         assertTrue(status.fenced(), "a node that cannot apply a committed entry must not keep serving");
         assertEquals(PoisonedStateMachineFixture.FAILURE.toString(), status.fenceReason());
@@ -119,6 +134,91 @@ class RaftNodeApplyFailureTest {
                 .get(10, TimeUnit.SECONDS);
         assertEquals(false, later.getSuccess(), "a fenced follower accepts no further appends");
         assertEquals(2, status().lastApplied());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void aCommittedSessionCreationCannotInviteAnotherAttempt(boolean forwarded) throws Exception {
+        runtime = RaftExecutorsFixture.create();
+        InMemoryTransportSimulatorFixture.clearAllTransports();
+        try (var cluster = new ManualRaftClusterFixture(runtime); var http = HttpClient.newHttpClient()) {
+            Set<String> members = Set.of("one", "two", "three");
+            var poisoned = new PoisonedStateMachineFixture();
+            var second = new QraftStateStore();
+            var third = new QraftStateStore();
+            var firstNode = cluster.add(cluster.builder("one", members, new InMemoryTransportSimulatorFixture("one"),
+                    poisoned.store, RaftNodeMode.volatileMode()).stateMachine(poisoned));
+            var secondNode = cluster.add(cluster.builder("two", members, new InMemoryTransportSimulatorFixture("two"),
+                    second, RaftNodeMode.volatileMode()));
+            var thirdNode = cluster.add(cluster.builder("three", members, new InMemoryTransportSimulatorFixture("three"),
+                    third, RaftNodeMode.volatileMode()));
+            ManualRaftClusterFixture.startAll(firstNode, secondNode, thirdNode);
+            cluster.elect(firstNode);
+            registerHost(firstNode);
+            cluster.heartbeatUntil(firstNode, () -> second.getLastAppliedIndex() == poisoned.getLastAppliedIndex()
+                    && third.getLastAppliedIndex() == poisoned.getLastAppliedIndex(), "host registration applied");
+            try (var leader = new HttpApiServer(0, firstNode, poisoned.store);
+                 var follower = new HttpApiServer(0, secondNode, second)) {
+                follower.useWriteForwarding((target, request) -> leader.forwardTarget().apply(request));
+                leader.start().join();
+                follower.start().join();
+                var reply = put(http, forwarded ? follower : leader, "/v1/session/create",
+                        "{\"Node\":\"host-a\",\"Name\":\"poison\"}");
+                cluster.settle();
+                assertTrue(firstNode.isFenced(), reply.body());
+                assertEquals(503, reply.statusCode(), reply.body());
+                var answer = new ObjectMapper().readTree(reply.body());
+                assertEquals("outcome_unknown", answer.required("code").asText());
+                assertEquals(false, answer.required("retryable").booleanValue());
+                assertEquals(forwarded, reply.headers().firstValue("X-Qraft-Forwarded-To").isPresent());
+                // The follower has the committed entry even if the leader failed before a commit heartbeat.
+                long index = firstNode.status().join().commitIndex();
+                assertEquals(index, secondNode.getLastLogIndex());
+                var confirm = AppendEntriesRequest.newBuilder().setLeaderId("one")
+                        .setTerm(firstNode.getCurrentTerm()).setPrevLogTerm(firstNode.getCurrentTerm())
+                        .setPrevLogIndex(index).setLeaderCommit(index).build();
+                assertTrue(secondNode.handleAppendEntries(confirm).join().getSuccess());
+                assertEquals(1, second.getSessions().list().size());
+                assertEquals("poison", second.getSessions().list().get(0).name());
+            }
+        } finally {
+            InMemoryTransportSimulatorFixture.clearAllTransports();
+        }
+    }
+
+    @Test
+    void aFencedServerCannotRenewAnExistingSession() throws Exception {
+        start(Set.of("node-1"));
+        awaitLeader();
+        registerHost(node);
+        try (var http = HttpClient.newHttpClient(); var api = new HttpApiServer(0, node, state.store);
+             var ttl = SessionTtlExpiry.attach(node, state.store.getSessions(), node::submitCommand,
+                     (task, delay) -> () -> { }, Clock.systemUTC(), Duration.ofSeconds(1))) {
+            api.useSessionTtl(ttl);
+            api.start().join();
+            var created = put(http, api, "/v1/session/create", "{\"Node\":\"host-a\",\"TTL\":\"10s\"}");
+            assertEquals(200, created.statusCode(), created.body());
+            var path = "/v1/session/renew/" + new ObjectMapper().readTree(created.body()).required("ID").asText();
+            assertEquals(200, put(http, api, path, "").statusCode());
+            assertThrows(ExecutionException.class,
+                    () -> submit(PoisonedStateMachineFixture.POISON).get(10, TimeUnit.SECONDS));
+            assertTrue(status().fenced());
+            var refused = put(http, api, path, "");
+            assertEquals(503, refused.statusCode(), refused.body());
+            assertThrows(IllegalStateException.class, () -> ttl.renew("no-session"));
+        }
+    }
+
+    private static void registerHost(RaftNode target) throws Exception {
+        assertInstanceOf(RaftCommandResult.Success.class, target.submitCommand(NodeCommand.register(
+                Node.of("host-a", "10.0.0.1", null, null, Map.of()), Instant.now())).get(10, TimeUnit.SECONDS));
+    }
+
+    private static HttpResponse<String> put(HttpClient client, HttpApiServer api, String path, String body)
+            throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + api.port() + path))
+                .timeout(Duration.ofSeconds(15)).PUT(HttpRequest.BodyPublishers.ofString(body)).build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     private void start(Set<String> members) throws Exception {
@@ -167,6 +267,9 @@ class RaftNodeApplyFailureTest {
 
         @Override
         public RaftCommandResult<?> apply(RaftCommand command) {
+            if (command instanceof SessionCommand.Create create && POISON.equals(create.session().name())) {
+                throw FAILURE;
+            }
             if (RaftTestCommandsHelper.written(command).filter(put -> POISON.equals(put.key())).isPresent()) {
                 throw FAILURE;
             }

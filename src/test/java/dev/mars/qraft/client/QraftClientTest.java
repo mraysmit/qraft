@@ -22,9 +22,12 @@ import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import dev.mars.qraft.client.acl.ClientAclSettings;
 import dev.mars.qraft.client.catalog.ServerRetryPolicy;
 import dev.mars.qraft.client.config.ClientConfiguration;
+import dev.mars.qraft.client.service.LocalDefinitions;
 import dev.mars.qraft.client.service.RegistrationClient;
+import dev.mars.qraft.client.service.RegistrationStore;
 import dev.mars.qraft.common.Node;
 import dev.mars.qraft.common.QraftVersion;
 import dev.mars.qraft.common.ServiceDefinition;
@@ -34,9 +37,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -58,6 +67,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -716,6 +726,118 @@ class QraftClientTest {
     }
 
     @Test
+    void aBlockingDiscoveryReadDoesNotHoldShutdownPastItsDeadline() throws Exception {
+        CountDownLatch readStarted = new CountDownLatch(1);
+        CountDownLatch releaseRead = new CountDownLatch(1);
+        CountDownLatch deregistered = new CountDownLatch(1);
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor(); HttpClient local = HttpClient.newHttpClient()) {
+            server = HttpServer.create(new InetSocketAddress(0), 0);
+            server.setExecutor(workers);
+            server.createContext(NodeAnswerHelper.REGISTER, NodeAnswerHelper::accept);
+            server.createContext(NodeAnswerHelper.DEREGISTER, exchange -> {
+                NodeAnswerHelper.accept(exchange);
+                deregistered.countDown();
+            });
+            server.createContext("/v1/catalog/nodes", exchange -> {
+                try (exchange) {
+                    readStarted.countDown();
+                    awaitRelease(releaseRead);
+                }
+            });
+            server.start();
+            ClientConfiguration config = ClientConfiguration.builder().nodeName("reader")
+                    .dataDirectory(dataDirectory).clientPort(0).heartbeatInterval(60_000)
+                    .serverUrl("http://localhost:" + server.getAddress().getPort())
+                    .requestTimeoutMs(30_000).shutdownTimeoutMs(2_000).build();
+            QraftClient client = new QraftClient(config);
+            try {
+                assertTrue(client.start().get(10, TimeUnit.SECONDS));
+                URI uri = URI.create("http://127.0.0.1:" + client.localApi().port()
+                        + "/v1/catalog/nodes?index=1&wait=5m");
+                var read = local.sendAsync(HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(1)).build(),
+                        HttpResponse.BodyHandlers.discarding());
+                assertTrue(readStarted.await(10, TimeUnit.SECONDS));
+                // Include both the call and the completion it returns. Only cleanup lets the upstream read go.
+                var stopped = CompletableFuture.supplyAsync(client::shutdown, workers).thenCompose(result -> result);
+                assertTrue(deregistered.await(10, TimeUnit.SECONDS));
+                stopped.get(10, TimeUnit.SECONDS);
+                assertEquals(1, releaseRead.getCount());
+                read.handle((answer, failure) -> null).get(10, TimeUnit.SECONDS);
+                awaitTrue(client::isTerminated, "the local listener and its upstream client both stopped");
+                awaitDirectoryRelease(client);
+            } finally {
+                releaseRead.countDown();
+                client.shutdown().get(10, TimeUnit.SECONDS);
+                server.stop(0);
+                server = null;
+            }
+        }
+    }
+
+    @Test
+    void cancellingShutdownWhileDeregisteringCannotStrandTheDirectory() throws Exception {
+        CountDownLatch deregistering = new CountDownLatch(1);
+        CountDownLatch reply = new CountDownLatch(1);
+        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext(NodeAnswerHelper.REGISTER, NodeAnswerHelper::accept);
+        server.createContext(NodeAnswerHelper.DEREGISTER, exchange -> {
+            deregistering.countDown();
+            awaitRelease(reply);
+            NodeAnswerHelper.accept(exchange);
+        });
+        server.start();
+        ClientConfiguration config = ClientConfiguration.builder().nodeName("leaving")
+                .dataDirectory(dataDirectory).clientPort(0).heartbeatInterval(60_000)
+                .serverUrl("http://localhost:" + server.getAddress().getPort())
+                .requestTimeoutMs(60_000).shutdownTimeoutMs(60_000).build();
+        QraftClient first = new QraftClient(config);
+        try {
+            assertTrue(first.start().get(10, TimeUnit.SECONDS));
+            var shutdown = first.shutdown();
+            assertTrue(deregistering.await(10, TimeUnit.SECONDS));
+            assertTrue(shutdown.cancel(false));
+            assertDirectoryHeld();
+            reply.countDown();
+            awaitTrue(first::isTerminated, "cancellation must not interrupt resource cleanup");
+            awaitDirectoryRelease(first);
+            QraftClient second = new QraftClient(config);
+            try {
+                assertEquals(first.nodeId(), second.nodeId());
+                first.shutdown();
+                assertDirectoryHeld();
+            } finally {
+                second.shutdown().get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            reply.countDown();
+            first.shutdown().handle((value, failure) -> null).get(10, TimeUnit.SECONDS);
+            awaitTrue(first::isTerminated, "the first client must finish before test cleanup");
+            // A regression can leave the cancelled client holding its file even after every worker stopped.
+            var field = QraftClient.class.getDeclaredField("dataDirectory");
+            field.setAccessible(true);
+            ((ClientDataDirectory) field.get(first)).close();
+        }
+    }
+
+    private void assertDirectoryHeld() {
+        IllegalStateException held = assertThrows(IllegalStateException.class, () -> {
+            try (var ignored = ClientDataDirectory.open(dataDirectory)) {
+                // A successful open would violate exclusive ownership.
+            }
+        });
+        assertTrue(held.getCause() instanceof java.nio.channels.OverlappingFileLockException, held::getMessage);
+    }
+
+    private static void awaitRelease(CountDownLatch release) throws java.io.IOException {
+        try {
+            if (!release.await(60, TimeUnit.SECONDS)) throw new java.io.IOException("Test did not release the reply");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new java.io.IOException(interrupted);
+        }
+    }
+
+    @Test
     void aTimedOutWorkerRetainsTheDirectoryUntilItActuallyStops() throws Exception {
         var worker = Executors.newSingleThreadScheduledExecutor();
         ClientConfiguration config = ClientConfiguration.builder().nodeName("held")
@@ -743,6 +865,10 @@ class QraftClientTest {
             client.shutdown().get(10, TimeUnit.SECONDS);
             assertTrue(worker.awaitTermination(10, TimeUnit.SECONDS));
         }
+        awaitDirectoryRelease(client);
+    }
+
+    private void awaitDirectoryRelease(QraftClient client) throws InterruptedException {
         awaitTrue(() -> {
             try (var reopened = ClientDataDirectory.open(dataDirectory)) {
                 return client.nodeId().equals(reopened.nodeId());
@@ -924,6 +1050,33 @@ class QraftClientTest {
         assertTrue(refused.getMessage().contains(kept.toString()), refused.getMessage());
         assertEquals("{ not json", Files.readString(kept), "what cannot be read is not replaced");
         ClientDataDirectory.open(dataDirectory).close();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aMissingTokenFileCannotPurgeThePreviouslyKeptRegistration(boolean serviceToken) throws Exception {
+        ServiceDefinition saved = new ServiceDefinition("web", "web", "127.0.0.1", 8080, List.of(), Map.of(), true);
+        RegistrationStore store = new RegistrationStore(dataDirectory);
+        store.write(new RegistrationStore.Kept(List.of(saved), List.of(), null, Map.of(), Map.of("web", "saved")));
+        Path kept = dataDirectory.resolve("registrations.json");
+        byte[] before = Files.readAllBytes(kept);
+        Path missing = dataDirectory.resolve("missing.token");
+        var builder = ClientConfiguration.builder().nodeName("client-1").dataDirectory(dataDirectory)
+                .clientPort(0).serverUrl("http://localhost:1")
+                .services(List.of(new ServiceDefinition("web", "web", "127.0.0.1", 9090, List.of(), Map.of(), true)));
+        if (serviceToken) builder.serviceTokenFiles(Map.of("web", missing));
+        else builder.acl(ClientAclSettings.parse(new ObjectMapper().valueToTree(
+                Map.of("tokens", Map.of("clientFile", missing.toString())))));
+        ClientConfiguration config = builder.build();
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> new QraftClient(config));
+        assertTrue(refused.getMessage().contains(missing.toString()), refused::getMessage);
+        try (var reopened = ClientDataDirectory.open(dataDirectory)) {
+            LocalDefinitions previous = LocalDefinitions.load(List.of(), List.of(), new RegistrationStore(reopened.path()));
+            assertAll(
+                    () -> assertArrayEquals(before, Files.readAllBytes(kept), "refused startup changed registrations"),
+                    () -> assertEquals(List.of(saved), previous.services()),
+                    () -> assertTrue(previous.registrationToken("web").filter("saved"::equals).isPresent()));
+        }
     }
 
     @Test

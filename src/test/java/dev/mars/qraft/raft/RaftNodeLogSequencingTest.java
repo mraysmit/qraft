@@ -311,7 +311,8 @@ class RaftNodeLogSequencingTest {
 
         CompletionException failedSync = assertThrows(CompletionException.class,
                 () -> await(node.submitCommand(put("first", "uncertain"))));
-        assertSame(storage.syncFailure, failedSync.getCause());
+        assertSame(storage.syncFailure,
+                assertInstanceOf(CommandOutcomeUnknownException.class, failedSync.getCause()).getCause());
         assertEquals(3, node.getLogSize(), "the log holds only the sentinel, bootstrap configuration and leadership no-op");
         storage.assertAppendCount(LEADERSHIP_WRITES + 1);
         storage.assertSyncCount(LEADERSHIP_WRITES + 1);

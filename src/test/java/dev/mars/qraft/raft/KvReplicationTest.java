@@ -17,6 +17,13 @@
 package dev.mars.qraft.raft;
 
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
+import dev.mars.qraft.raft.grpc.AppendEntriesRequest;
+import dev.mars.qraft.raft.grpc.AppendEntriesResponse;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.state.kv.KvCommand;
@@ -98,6 +105,70 @@ class KvReplicationTest {
         cluster.heartbeatUntil(leader, () -> List.of(stores).stream()
                 .allMatch(store -> store.getKv().get(SCOPE, "app/a").map(written::equals).orElse(false)),
                 "every server holds the entry at the leader's indexes");
+    }
+
+    @Test
+    void aLaggingFollowerRecoversMaximumSizedValuesOverGrpcWithoutCompaction() throws Exception {
+        record Batch(AppendEntriesRequest request, CompletableFuture<AppendEntriesResponse> result) {}
+        var batches = new LinkedBlockingQueue<Batch>();
+        var gated = new java.util.concurrent.atomic.AtomicBoolean();
+        var sender = new InMemoryTransportSimulatorFixture("kv1") {
+            @Override public CompletableFuture<AppendEntriesResponse> sendAppendEntries(
+                    String peer, AppendEntriesRequest request) {
+                if (!gated.get() || !peer.equals("kv3")) return super.sendAppendEntries(peer, request);
+                var answer = new CompletableFuture<AppendEntriesResponse>();
+                batches.add(new Batch(request, answer));
+                return answer;
+            }
+        };
+        QraftStateStore first = new QraftStateStore();
+        QraftStateStore lagging = new QraftStateStore();
+        RaftNode leader = cluster.add(cluster.builder("kv1", MEMBERS, sender, first, RaftNodeMode.volatileMode()));
+        RaftNode other = cluster.add(cluster.builder("kv2", MEMBERS, new InMemoryTransportSimulatorFixture("kv2"),
+                new QraftStateStore(), RaftNodeMode.volatileMode()));
+        RaftNode follower = cluster.add(cluster.builder("kv3", MEMBERS, new InMemoryTransportSimulatorFixture("kv3"),
+                lagging, RaftNodeMode.volatileMode()));
+        ManualRaftClusterFixture.startAll(leader, other, follower);
+        cluster.elect(leader);
+        cluster.heartbeatUntil(leader, () -> lagging.getLastAppliedIndex() == first.getLastAppliedIndex(),
+                "all voters at the initial commit");
+        long term = leader.getCurrentTerm();
+        gated.set(true);
+        for (int i = 0; i < 8; i++) {
+            byte[] value = new byte[dev.mars.qraft.common.http.JsonApi.MAX_BODY_BYTES];
+            value[0] = (byte) i;
+            assertInstanceOf(RaftCommandResult.Success.class,
+                    await(leader.submitCommand(KvCommand.set(SCOPE, "bulk/" + i, value, 0, null))));
+        }
+        cluster.settle();
+        batches.clear(); // The data packets lost before connectivity returned cannot advance the follower.
+        assertEquals(8L, first.getLastAppliedIndex() - lagging.getLastAppliedIndex());
+        var receiver = new GrpcRaftServer(runtime.blockingTasks(), 0, follower);
+        await(receiver.start());
+        var grpc = new GrpcRaftTransport(runtime.stateLoop(), "kv1", Map.of("kv3", "127.0.0.1:" + receiver.port()));
+        try {
+            grpc.start(message -> { });
+            for (int round = 0; round < 10 && lagging.getLastAppliedIndex() < first.getLastAppliedIndex(); round++) {
+                if (batches.isEmpty()) cluster.timers(leader).firePeriodic(ManualRaftClusterFixture.HEARTBEAT_MS);
+                Batch batch = batches.poll(5, TimeUnit.SECONDS);
+                assertNotNull(batch, "the leader must resume sending the missing suffix");
+                int size = batch.request().getSerializedSize();
+                assertTrue(size <= 4 * 1024 * 1024, "AppendEntries exceeds gRPC's inbound limit: " + size);
+                var reply = await(grpc.sendAppendEntries("kv3", batch.request()));
+                assertTrue(reply.getSuccess(), reply.toString());
+                batch.result().complete(reply);
+                cluster.settle();
+            }
+            assertEquals(term, leader.getCurrentTerm());
+            assertEquals(first.getLastAppliedIndex(), lagging.getLastAppliedIndex());
+            for (int i = 0; i < 8; i++) {
+                assertEquals(first.getKv().get(SCOPE, "bulk/" + i).orElseThrow(),
+                        lagging.getKv().get(SCOPE, "bulk/" + i).orElseThrow());
+            }
+        } finally {
+            grpc.stop();
+            await(receiver.stop());
+        }
     }
 
     @Test

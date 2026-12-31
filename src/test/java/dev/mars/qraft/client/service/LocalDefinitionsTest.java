@@ -130,6 +130,21 @@ class LocalDefinitionsTest {
     }
 
     @Test
+    void restartRefusesConflictingPersistedChecksWithoutRewritingTheFile() throws Exception {
+        store.write(new RegistrationStore.Kept(List.of(FILE_WEB),
+                List.of(check("web", "app", 30), check("web", "app", 90))));
+        Path file = directory.resolve(RegistrationStore.FILE_NAME);
+        byte[] before = Files.readAllBytes(file);
+        assertAll(
+                () -> {
+                    IllegalStateException refusal = assertThrows(IllegalStateException.class,
+                            () -> open(List.of(), List.of()));
+                    assertTrue(refusal.getMessage().contains("Repeated check ID app"), refusal::getMessage);
+                },
+                () -> assertArrayEquals(before, Files.readAllBytes(file), "keep both checks for recovery"));
+    }
+
+    @Test
     void theFilesDefinitionsAreTheStartAndDeclareTheirChecks() throws Exception {
         LocalDefinitions definitions = open(List.of(FILE_WEB), List.of(FILE_APP));
 
