@@ -45,13 +45,21 @@ public final class DockerLogExtensionHelper implements BeforeAllCallback, AfterA
     @Override
     public void afterAll(ExtensionContext context) {
         if (!context.getTags().contains("docker")) return;
-        SharedDockerClusterFixture.captureRunningLogs();
+        RuntimeException stopFailure = null;
+        try {
+            SharedDockerClusterFixture.stopRemainingClusters();
+        } catch (RuntimeException failure) {
+            stopFailure = failure;
+        }
         String configured = System.getProperty("qraft.test.log.dir", Path.of("logs").toString());
         var problems = DockerLogCaptureHelper.finishClass(Path.of(configured).resolve("docker"));
         if (!problems.isEmpty()) {
-            throw new AssertionError(context.getRequiredTestClass().getSimpleName()
+            var failure = new AssertionError(context.getRequiredTestClass().getSimpleName()
                     + " found " + problems.size() + " unrecognised Docker log error(s):\n  "
                     + String.join("\n  ", problems));
+            if (stopFailure != null) failure.addSuppressed(stopFailure);
+            throw failure;
         }
+        if (stopFailure != null) throw stopFailure;
     }
 }

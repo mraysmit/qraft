@@ -476,8 +476,6 @@ public final class HttpCatalogClient implements CatalogClient, ObservationClient
     /** One server's answer to a forwarded read, if it gave one, and what it answered, for the log. */
     private record ReadAttempt(Optional<ForwardedRead> read, String answer) { }
 
-    private static final java.util.regex.Pattern WAIT = java.util.regex.Pattern.compile("(\\d+)(ms|s|m|h)");
-
     /**
      * How long a server may hold a blocking read that {@code pathAndQuery} asks for, beyond answering it: its
      * {@code wait}, 5 minutes by default, and the sixteenth the server may add, when {@code index} is above 0; zero
@@ -487,7 +485,7 @@ public final class HttpCatalogClient implements CatalogClient, ObservationClient
         int query = pathAndQuery.indexOf('?');
         if (query < 0) return Duration.ZERO;
         boolean blocking = false;
-        Duration wait = Duration.ofMinutes(5);
+        Duration wait = dev.mars.qraft.common.http.JsonApi.DEFAULT_WAIT;
         for (String parameter : pathAndQuery.substring(query + 1).split("&")) {
             int equals = parameter.indexOf('=');
             String name = equals < 0 ? parameter : parameter.substring(0, equals);
@@ -499,15 +497,11 @@ public final class HttpCatalogClient implements CatalogClient, ObservationClient
                     blocking = false;
                 }
             } else if (name.equals("wait")) {
-                java.util.regex.Matcher given = WAIT.matcher(value);
-                if (given.matches()) {
-                    long amount = Long.parseLong(given.group(1));
-                    wait = switch (given.group(2)) {
-                        case "ms" -> Duration.ofMillis(amount);
-                        case "s" -> Duration.ofSeconds(amount);
-                        case "m" -> Duration.ofMinutes(amount);
-                        default -> Duration.ofHours(amount);
-                    };
+                try {
+                    wait = dev.mars.qraft.common.http.JsonApi.parseWait(value);
+                } catch (IllegalArgumentException invalid) {
+                    // Leave invalid input intact for the server to answer with invalid_query.
+                    return Duration.ZERO;
                 }
             }
         }
@@ -516,7 +510,7 @@ public final class HttpCatalogClient implements CatalogClient, ObservationClient
 
     /** The headers of a server's answer that a forwarded request passes on to the application. */
     private static final java.util.List<String> PASSED_ON = java.util.List.of("Content-Type", "X-Qraft-Index",
-            LEADER_ID_HEADER, FILTERED_BY_ACLS_HEADER);
+            LEADER_ID_HEADER, FILTERED_BY_ACLS_HEADER, "X-Qraft-Local-Apply-Pending", "X-Qraft-Forwarded-To");
 
     /**
      * Forwards an application's request across the server seeds and keeps the answer as it came (key/value list,

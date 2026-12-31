@@ -31,7 +31,7 @@ case "$service" in
     ;;
   stop)
     for file in docker-compose-single-server.yml docker-compose-cluster.yml docker-compose-5node.yml docker-compose-network-test.yml; do
-      docker compose -f "compose/$file" down >/dev/null 2>&1 || true
+      docker compose -f "compose/$file" down
     done
     echo "Services stopped."
     ;;

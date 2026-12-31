@@ -102,7 +102,8 @@ public final class DockerLogCaptureHelper {
     /** Captures only output not already drained from this container or detached process. */
     public static void capture(String sourceId, String sourceName, String completeOutput) {
         synchronized (LOCK) {
-            if (owner == null || completeOutput == null) return;
+            if (owner == null) throw new IllegalStateException("No Docker class owns output from " + sourceName);
+            if (completeOutput == null) throw new IllegalStateException("No Docker output for " + sourceName);
             String previous = PREVIOUS_OUTPUT.getOrDefault(sourceId, "");
             boolean continued = completeOutput.startsWith(previous);
             String addition = continued

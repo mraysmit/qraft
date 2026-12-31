@@ -31,10 +31,14 @@ switch ($Service) {
     }
     "stop" {
         Write-Host "Stopping services..." -ForegroundColor Yellow
-        docker compose -f "$PSScriptRoot/compose/docker-compose-single-server.yml" down 2>$null
-        docker compose -f "$PSScriptRoot/compose/docker-compose-cluster.yml" down 2>$null
-        docker compose -f "$PSScriptRoot/compose/docker-compose-5node.yml" down 2>$null
-        docker compose -f "$PSScriptRoot/compose/docker-compose-network-test.yml" down 2>$null
+        docker compose -f "$PSScriptRoot/compose/docker-compose-single-server.yml" down
+        if ($LASTEXITCODE -ne 0) { throw "Failed to stop the Compose project" }
+        docker compose -f "$PSScriptRoot/compose/docker-compose-cluster.yml" down
+        if ($LASTEXITCODE -ne 0) { throw "Failed to stop the Compose project" }
+        docker compose -f "$PSScriptRoot/compose/docker-compose-5node.yml" down
+        if ($LASTEXITCODE -ne 0) { throw "Failed to stop the Compose project" }
+        docker compose -f "$PSScriptRoot/compose/docker-compose-network-test.yml" down
+        if ($LASTEXITCODE -ne 0) { throw "Failed to stop the Compose project" }
         Write-Host "Services stopped." -ForegroundColor Green
     }
     "status" {

@@ -48,6 +48,29 @@ import java.util.UUID;
 public final class JsonApi {
     /** The longest request body accepted, in bytes: 512 KiB, as Consul limits its request bodies. */
     public static final int MAX_BODY_BYTES = 512 * 1024;
+    public static final java.time.Duration DEFAULT_WAIT = java.time.Duration.ofMinutes(5);
+    private static final java.time.Duration MAX_WAIT = java.time.Duration.ofMinutes(10);
+    private static final java.util.regex.Pattern WAIT = java.util.regex.Pattern.compile("(\\d+)(ms|s|m|h)");
+
+    /** Shared by the server's query validation and the client's HTTP deadline calculation. */
+    public static java.time.Duration parseWait(String text) {
+        var given = WAIT.matcher(text);
+        if (!given.matches()) throw new IllegalArgumentException("wait must be a duration such as 10s or 5m: " + text);
+        try {
+            long amount = Long.parseLong(given.group(1));
+            var wait = switch (given.group(2)) {
+                case "ms" -> java.time.Duration.ofMillis(amount);
+                case "s" -> java.time.Duration.ofSeconds(amount);
+                case "m" -> java.time.Duration.ofMinutes(amount);
+                default -> java.time.Duration.ofHours(amount);
+            };
+            if (wait.compareTo(MAX_WAIT) <= 0) return wait;
+        } catch (NumberFormatException | ArithmeticException overflow) {
+            throw new IllegalArgumentException("wait is at most 10m: " + text, overflow);
+        }
+        throw new IllegalArgumentException("wait is at most 10m: " + text);
+    }
+
     public static final String REQUEST_ID_HEADER = "X-Request-Id";
     private static final String REQUEST_ID = "requestId";
 

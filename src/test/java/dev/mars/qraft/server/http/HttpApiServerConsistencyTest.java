@@ -127,8 +127,8 @@ class HttpApiServerConsistencyTest {
                 + "/v1/catalog/nodes?consistent&index=" + index + "&wait=10s")).build(),
                 HttpResponse.BodyHandlers.ofString());
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (!waitingForIndex(store) && !read.isDone() && System.nanoTime() < end) Thread.sleep(5);
-        assertTrue(waitingForIndex(store), "request did not reach the applied index wait");
+        while (!dev.mars.qraft.server.IndexWaitHelper.waiting(store) && !read.isDone() && System.nanoTime() < end) Thread.sleep(5);
+        assertTrue(dev.mars.qraft.server.IndexWaitHelper.waiting(store), "request did not reach the applied index wait");
         node.handleAppendEntriesRequest(dev.mars.qraft.raft.grpc.AppendEntriesRequest.newBuilder()
                 .setTerm(node.getCurrentTerm() + 1).setLeaderId("replacement")
                 .setPrevLogIndex(node.getLastLogIndex()).setPrevLogTerm(node.getLastLogTerm())
@@ -138,20 +138,6 @@ class HttpApiServerConsistencyTest {
         var reply = read.get(5, TimeUnit.SECONDS);
         assertEquals(503, reply.statusCode(), reply.body());
         assertEquals("leader_unavailable", code(reply));
-    }
-
-    private static boolean waitingForIndex(QraftStateStore store) throws Exception {
-        var mutex = QraftStateStore.class.getDeclaredField("indexLock");
-        var condition = QraftStateStore.class.getDeclaredField("indexChanged");
-        mutex.setAccessible(true);
-        condition.setAccessible(true);
-        var lock = (java.util.concurrent.locks.ReentrantLock) mutex.get(store);
-        lock.lock();
-        try {
-            return lock.hasWaiters((java.util.concurrent.locks.Condition) condition.get(store));
-        } finally {
-            lock.unlock();
-        }
     }
 
     @Test

@@ -103,7 +103,8 @@ class ConsistencyEndToEndTest {
                 .firstValue("X-Qraft-Index").orElseThrow());
         CompletableFuture<HttpResponse<byte[]>> blocked = CompletableFuture.supplyAsync(
                 () -> local(hostB, "GET", "/v1/kv/flag?index=" + index + "&wait=30s", null));
-        Thread.sleep(300);
+        waitUntil(() -> servers.stream().anyMatch(dev.mars.qraft.server.IndexWaitHelper::waiting),
+                "the forwarded query must reach a server's index wait before the write");
         assertFalse(blocked.isDone(), "nothing has changed");
 
         assertEquals("true", text(local(hostA, "PUT", "/v1/kv/flag", "on")));

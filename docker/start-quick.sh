@@ -18,7 +18,7 @@ cluster_type=${2:-3node}
 # Takes down what Qraft's own compose files define, and with -v their data volumes too.
 down_services() {
   for file in docker-compose-single-server.yml docker-compose-cluster.yml docker-compose-5node.yml docker-compose-network-test.yml; do
-    docker compose -f "compose/$file" down "$@" >/dev/null 2>&1 || true
+    docker compose -f "compose/$file" down "$@"
   done
 }
 

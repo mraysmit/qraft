@@ -1683,9 +1683,6 @@ public final class HttpApiServer implements AutoCloseable {
      * them (defects before release, item 1).
      */
     static final Set<String> STALE_ONLY = Set.of("stale");
-    private static final Duration DEFAULT_WAIT = Duration.ofMinutes(5);
-    private static final Duration MAX_WAIT = Duration.ofMinutes(10);
-    private static final java.util.regex.Pattern WAIT = java.util.regex.Pattern.compile("(\\d+)(ms|s|m|h)");
 
     /** The index a read answers with, which its blocking query waits on (consistency list, decision 5). */
     enum ReadIndex { APPLIED, KV }
@@ -1740,23 +1737,12 @@ public final class HttpApiServer implements AutoCloseable {
                 return false;
             }
         }
-        Duration wait = DEFAULT_WAIT;
+        Duration wait = JsonApi.DEFAULT_WAIT;
         if (options.containsKey("wait")) {
-            java.util.regex.Matcher given = WAIT.matcher(options.get("wait"));
-            if (!given.matches()) {
-                respondError(exchange, 400, "invalid_query", "wait must be a duration such as 10s or 5m: "
-                        + options.get("wait"), false);
-                return false;
-            }
-            long amount = Long.parseLong(given.group(1));
-            wait = switch (given.group(2)) {
-                case "ms" -> Duration.ofMillis(amount);
-                case "s" -> Duration.ofSeconds(amount);
-                case "m" -> Duration.ofMinutes(amount);
-                default -> Duration.ofHours(amount);
-            };
-            if (wait.compareTo(MAX_WAIT) > 0) {
-                respondError(exchange, 400, "invalid_query", "wait is at most 10m: " + options.get("wait"), false);
+            try {
+                wait = JsonApi.parseWait(options.get("wait"));
+            } catch (IllegalArgumentException invalidWait) {
+                respondError(exchange, 400, "invalid_query", invalidWait.getMessage(), false);
                 return false;
             }
         }
@@ -1775,6 +1761,8 @@ public final class HttpApiServer implements AutoCloseable {
                 respondError(exchange, 503, "draining", "The server stopped while the read waited", true);
                 return false;
             }
+            // A blocking query may span an entire leadership term.
+            if (options.containsKey("consistent") && !confirmedLeadership(exchange)) return false;
         }
         String leader = raftNode.getLeaderId();
         boolean known = leader != null && !leader.isBlank();
@@ -2095,8 +2083,7 @@ public final class HttpApiServer implements AutoCloseable {
             if (!ForwardedExchange.HOP_BY_HOP.contains(lower)) exchange.getResponseHeaders().set(name, value);
         });
         exchange.getResponseHeaders().set(FORWARDED_TO, leader);
-        // Read-your-writes: this server answers once it has applied what the leader had when it answered, so a caller
-        // that reads from it next, as a client keeps to the server that answered it, sees its own write.
+        // Catch up before answering when possible. A local timeout cannot reverse the leader's result.
         String index = null;
         for (var header : answer.getHeadersMap().entrySet()) {
             // Header names are compared as HTTP compares them, whatever case the leader's server wrote them in.
@@ -2108,11 +2095,16 @@ public final class HttpApiServer implements AutoCloseable {
         if ((answer.getStatus() < 300 || catalogConflict) && index != null) {
             try {
                 // The wait answers once the applied index passes the one given, so one less waits for this one.
-                stateStore.awaitAppliedIndex(Long.parseLong(index) - 1, raftTimeout);
+                long target = Long.parseLong(index);
+                if (stateStore.awaitAppliedIndex(target - 1, raftTimeout) < target) {
+                    exchange.getResponseHeaders().set("X-Qraft-Local-Apply-Pending", "true");
+                }
             } catch (NumberFormatException notIndex) {
                 LOG.debug("The leader answered a forwarded write with an index that is not one: {}", index);
+                exchange.getResponseHeaders().set("X-Qraft-Local-Apply-Pending", "true");
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
+                exchange.getResponseHeaders().set("X-Qraft-Local-Apply-Pending", "true");
             }
         }
         byte[] body = answer.getBody().toByteArray();

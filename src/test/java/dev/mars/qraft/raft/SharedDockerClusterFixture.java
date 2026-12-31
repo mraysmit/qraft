@@ -77,11 +77,6 @@ public final class SharedDockerClusterFixture {
     private static final Map<String, Map<String, ContainerNetwork>> DISCONNECTED_NETWORKS =
             new ConcurrentHashMap<>();
 
-    static {
-        Runtime.getRuntime().addShutdownHook(
-                new Thread(SharedDockerClusterFixture::shutdown, "SharedDockerClusterFixture-shutdown"));
-    }
-
     private SharedDockerClusterFixture() {}
 
     /**
@@ -696,28 +691,63 @@ public final class SharedDockerClusterFixture {
         return output.toString();
     }
 
-    /** Captures every registered container's output without stopping it. */
-    public static synchronized void captureRunningLogs() {
-        ACTIVE_CLUSTERS.forEach(SharedDockerClusterFixture::captureClusterLogs);
+    /** The class that used a shared cluster owns its final shutdown and the resulting log audit. */
+    public static synchronized void stopRemainingClusters() {
+        RuntimeException problem = null;
+        for (var cluster : List.copyOf(ACTIVE_CLUSTERS.keySet())) {
+            try {
+                stopAndCapture(cluster);
+            } catch (RuntimeException failure) {
+                if (problem == null) problem = failure;
+                else problem.addSuppressed(failure);
+            }
+        }
+        if (problem != null) throw problem;
     }
 
-    /** Captures a disposable cluster before Testcontainers removes its containers, then stops it. */
+    /** Stop services together, read their final output, then let Testcontainers remove them. */
     public static synchronized void stopAndCapture(ComposeContainer cluster) {
-        captureClusterLogs(cluster, ACTIVE_CLUSTERS.getOrDefault(cluster, List.of()));
-        ACTIVE_CLUSTERS.remove(cluster);
-        cluster.stop();
+        var services = ACTIVE_CLUSTERS.remove(cluster);
+        if (services == null) return;
+        if (cluster == threeNodeCluster) threeNodeCluster = null;
+        java.util.List<Throwable> failures = new java.util.ArrayList<>();
+        var stop = new java.util.ArrayList<>(List.of("docker", "stop", "--timeout", "45"));
+        var captures = new java.util.ArrayList<Runnable>();
+        for (String service : services) {
+            try {
+                var container = cluster.getContainerByServiceName(service).orElseThrow(
+                        () -> new IllegalStateException("Missing service at shutdown: " + service));
+                String id = container.getContainerId();
+                stop.add(id);
+                captures.add(() -> DockerLogCaptureHelper.capture(id, service + "-" + id.substring(0, 12),
+                        container.getLogs()));
+            } catch (RuntimeException failure) {
+                failures.add(failure);
+            }
+        }
+        try {
+            if (!captures.isEmpty()) runCommand(stop);
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            failures.add(failure);
+        }
+        captures.add(cluster::stop);
+        for (Runnable action : captures) {
+            try {
+                action.run();
+            } catch (RuntimeException failure) {
+                failures.add(failure);
+            }
+        }
+        if (!failures.isEmpty()) {
+            var failure = new IllegalStateException("Failed to stop and audit Docker services", failures.getFirst());
+            failures.stream().skip(1).forEach(failure::addSuppressed);
+            throw failure;
+        }
     }
 
     private static void registerCluster(ComposeContainer cluster, List<String> services) {
         ACTIVE_CLUSTERS.put(cluster, List.copyOf(services));
-    }
-
-    private static void captureClusterLogs(ComposeContainer cluster, List<String> services) {
-        for (String service : services) {
-            cluster.getContainerByServiceName(service).ifPresent(container -> DockerLogCaptureHelper.capture(
-                    container.getContainerId(), service + "-" + container.getContainerId().substring(0, 12),
-                    container.getLogs()));
-        }
     }
 
     private static void captureDetachedContainer(String name) {
@@ -854,10 +884,4 @@ public final class SharedDockerClusterFixture {
         }
     }
 
-    private static void shutdown() {
-        logger.info("Shutting down shared Docker clusters...");
-        if (threeNodeCluster != null) {
-            try { stopAndCapture(threeNodeCluster); } catch (Exception e) { /* ignore */ }
-        }
-    }
 }

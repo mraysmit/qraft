@@ -234,8 +234,16 @@ class DockerDurableRestartTest {
         String oldLeaderService = "server" + (oldLeaderIndex + 1);
         String serviceName = "crash-retry-" + System.nanoTime();
         String serviceId = serviceName + "-1";
-        String body = registrationBody(serviceId, serviceName, 8501);
         DockerClusterApiHelper.ensureScope(endpoints, TEST_TENANT, TEST_NAMESPACE);
+        String acknowledged = serviceName + "-ack";
+        String oldLeader = endpoints.get(oldLeaderIndex);
+        var receipt = send(oldLeader + "/v1/catalog/register", "PUT",
+                registrationBody(acknowledged, acknowledged, 8500), REGISTRATION_HEADERS);
+        assertEquals(200, receipt.statusCode(), receipt.body());
+        JsonNode original = readInstance(oldLeader, acknowledged, acknowledged);
+        assertTrue(original.required("modifyIndex").asLong() > 0);
+        String body = registrationBody(serviceId, serviceName, 8501).replace("{\"service\":",
+                "{\"expectedModifyIndex\":0,\"service\":");
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(endpoints.get(oldLeaderIndex) + "/v1/catalog/register"))
                 .timeout(Duration.ofSeconds(5))
@@ -250,14 +258,31 @@ class DockerDurableRestartTest {
                 HTTP.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         SharedDockerClusterFixture.killContainer(CLUSTER, oldLeaderService);
         try {
+            boolean confirmed;
             try {
-                firstAttempt.get(6, TimeUnit.SECONDS);
-            } catch (Exception ignored) {
-                // A response is deliberately not guaranteed across the crash boundary.
+                var reply = firstAttempt.get(10, TimeUnit.SECONDS);
+                assertEquals(200, reply.statusCode(), reply.body());
+                confirmed = true;
+            } catch (java.util.concurrent.ExecutionException lostReply) {
+                assertTrue(lostReply.getCause() instanceof java.io.IOException, lostReply.toString());
+                confirmed = false;
             }
             await().atMost(Duration.ofSeconds(60))
                     .until(() -> oneLeaderAmongTwoReachable(endpoints));
-            registerOnLeader(endpoints, serviceId, serviceName, 8501);
+            List<String> survivors = endpoints.stream().filter(endpoint -> !endpoint.equals(oldLeader)).toList();
+            String successor = survivors.get(leaderIndex(survivors));
+            // Check the acknowledged version before even a conditional retry can change the evidence.
+            assertEquals(original, readInstance(successor, acknowledged, acknowledged));
+            var beforeRetry = send(successor + "/v1/catalog/service/" + serviceName + "?consistent",
+                    "GET", null, SCOPE_HEADERS);
+            assertEquals(200, beforeRetry.statusCode(), beforeRetry.body());
+            JsonNode records = JSON.readTree(beforeRetry.body());
+            assertTrue(records.isArray() && records.size() <= 1, beforeRetry.body());
+            if (confirmed) assertEquals(1, records.size(), "an acknowledged write must survive");
+            var retry = send(successor + "/v1/catalog/register", "PUT", body, REGISTRATION_HEADERS);
+            assertEquals(records.isEmpty() ? 200 : 409, retry.statusCode(), retry.body());
+            JsonNode after = readInstance(successor, serviceName, serviceId);
+            if (!records.isEmpty()) assertEquals(records.get(0), after, "retry must preserve the original version");
         } finally {
             SharedDockerClusterFixture.startContainer(CLUSTER, oldLeaderService);
         }
@@ -492,14 +517,34 @@ class DockerDurableRestartTest {
                 """.formatted(serviceId, serviceName, port);
     }
 
+    private static JsonNode readInstance(String endpoint, String service, String id) throws Exception {
+        var result = send(endpoint + "/v1/catalog/service/" + service + "?consistent", "GET", null, SCOPE_HEADERS);
+        assertEquals(200, result.statusCode(), result.body());
+        JsonNode rows = JSON.readTree(result.body());
+        assertEquals(1, rows.size(), result.body());
+        JsonNode row = rows.get(0);
+        assertEquals(id, row.required("serviceId").asText());
+        assertEquals(TEST_TENANT, row.required("tenantId").asText());
+        assertEquals(TEST_NAMESPACE, row.required("namespace").asText());
+        assertEquals(TEST_NODE, row.required("nodeId").asText());
+        return row;
+    }
+
     private static boolean everyNodeContains(
             List<String> endpoints, String serviceName, List<String> serviceIds) {
         return endpoints.stream().allMatch(endpoint -> {
             try {
                 HttpResponse<String> response = send(
                         endpoint + "/v1/catalog/service/" + serviceName, "GET", null, SCOPE_HEADERS);
-                return response.statusCode() == 200
-                        && serviceIds.stream().allMatch(response.body()::contains);
+                if (response.statusCode() != 200) return false;
+                var ids = new java.util.HashSet<String>();
+                for (var row : JSON.readTree(response.body())) {
+                    if (!TEST_TENANT.equals(row.path("tenantId").asText())
+                            || !TEST_NAMESPACE.equals(row.path("namespace").asText())
+                            || !TEST_NODE.equals(row.path("nodeId").asText())
+                            || !ids.add(row.required("serviceId").asText())) return false;
+                }
+                return ids.containsAll(serviceIds);
             } catch (Exception ignored) {
                 return false;
             }

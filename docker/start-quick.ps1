@@ -62,7 +62,7 @@ function Start-Cluster {
         $count = if ($Type -eq "3node") { 3 } else { 5 }
         foreach ($number in 1..$count) { Write-QraftServerUrl $composeFile "server$number" }
     } else {
-        Write-Host "Failed to start cluster!" -ForegroundColor Red
+        throw "Failed to start cluster!"
     }
 }
 
@@ -70,10 +70,14 @@ function Stop-Services {
     Write-Host "Stopping all Qraft services..." -ForegroundColor Yellow
     
     # Stop all possible compose configurations
-    docker compose -f "$PSScriptRoot/compose/docker-compose-single-server.yml" down 2>$null
-    docker compose -f "$PSScriptRoot/compose/docker-compose-cluster.yml" down 2>$null
-    docker compose -f "$PSScriptRoot/compose/docker-compose-5node.yml" down 2>$null
-    docker compose -f "$PSScriptRoot/compose/docker-compose-network-test.yml" down 2>$null
+    docker compose -f "$PSScriptRoot/compose/docker-compose-single-server.yml" down
+    if ($LASTEXITCODE -ne 0) { throw "Failed to stop the Compose project" }
+    docker compose -f "$PSScriptRoot/compose/docker-compose-cluster.yml" down
+    if ($LASTEXITCODE -ne 0) { throw "Failed to stop the Compose project" }
+    docker compose -f "$PSScriptRoot/compose/docker-compose-5node.yml" down
+    if ($LASTEXITCODE -ne 0) { throw "Failed to stop the Compose project" }
+    docker compose -f "$PSScriptRoot/compose/docker-compose-network-test.yml" down
+    if ($LASTEXITCODE -ne 0) { throw "Failed to stop the Compose project" }
     
     Write-Host "All services stopped." -ForegroundColor Green
 }
@@ -82,10 +86,14 @@ function Clean-Environment {
     Write-Host "Removing Qraft's containers, networks, and data volumes..." -ForegroundColor Yellow
 
     # Only what these compose files define. Other projects' volumes and networks are left alone.
-    docker compose -f "$PSScriptRoot/compose/docker-compose-single-server.yml" down -v 2>$null
-    docker compose -f "$PSScriptRoot/compose/docker-compose-cluster.yml" down -v 2>$null
-    docker compose -f "$PSScriptRoot/compose/docker-compose-5node.yml" down -v 2>$null
-    docker compose -f "$PSScriptRoot/compose/docker-compose-network-test.yml" down -v 2>$null
+    docker compose -f "$PSScriptRoot/compose/docker-compose-single-server.yml" down -v
+    if ($LASTEXITCODE -ne 0) { throw "Failed to clean the Compose project" }
+    docker compose -f "$PSScriptRoot/compose/docker-compose-cluster.yml" down -v
+    if ($LASTEXITCODE -ne 0) { throw "Failed to clean the Compose project" }
+    docker compose -f "$PSScriptRoot/compose/docker-compose-5node.yml" down -v
+    if ($LASTEXITCODE -ne 0) { throw "Failed to clean the Compose project" }
+    docker compose -f "$PSScriptRoot/compose/docker-compose-network-test.yml" down -v
+    if ($LASTEXITCODE -ne 0) { throw "Failed to clean the Compose project" }
 
     Write-Host "Environment cleaned." -ForegroundColor Green
 }

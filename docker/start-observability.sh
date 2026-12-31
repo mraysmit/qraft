@@ -27,8 +27,24 @@ while [ "$waited" -lt 60 ]; do
   echo "Waiting for Grafana... ($waited/60 seconds)"
 done
 
-echo "Grafana: http://localhost:3000 (admin/admin)"
-echo "Prometheus: http://localhost:9090"
-echo "Tempo: http://localhost:3200"
-echo "Loki: http://localhost:3100"
-echo "OTLP: localhost:4317 (gRPC), localhost:4318 (HTTP)"
+[ "$status" = healthy ] || { echo "Grafana did not become healthy in 60 seconds" >&2; exit 1; }
+
+published_port() {
+  mapping=$(docker compose -f "$COMPOSE_FILE" port "$1" "$2") || return 1
+  port=${mapping##*:}
+  case "$port" in
+    ''|*[!0-9]*|0) echo "No host port for $1/$2" >&2; return 1 ;;
+  esac
+  printf '%s' "$port"
+}
+grafana=$(published_port grafana 3000)
+prometheus=$(published_port prometheus 9090)
+tempo=$(published_port tempo 3200)
+loki=$(published_port loki 3100)
+grpc=$(published_port otel-collector 4317)
+http=$(published_port otel-collector 4318)
+echo "Grafana: http://localhost:$grafana (admin/admin)"
+echo "Prometheus: http://localhost:$prometheus"
+echo "Tempo: http://localhost:$tempo"
+echo "Loki: http://localhost:$loki"
+echo "OTLP: localhost:$grpc (gRPC), localhost:$http (HTTP)"

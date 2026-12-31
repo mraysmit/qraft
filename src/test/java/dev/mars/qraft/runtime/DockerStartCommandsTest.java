@@ -382,6 +382,7 @@ class DockerStartCommandsTest {
         builder.environment().put("COMPOSE_PROJECT_NAME", PROJECT);
         // Host port 0 lets Docker choose a free port, so a stack started by hand or another job is no obstacle.
         builder.environment().put("PUBLISHED_PORT", "0");
+        builder.environment().put("PUBLISHED_DNS_PORT", "0");
         return builder.start();
     }
 }
