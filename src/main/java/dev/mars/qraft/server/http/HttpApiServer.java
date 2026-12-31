@@ -872,7 +872,7 @@ public final class HttpApiServer implements AutoCloseable {
         return "";
     }
 
-    /** Parses {@code id} and {@code name}, the only parameters a removal takes. */
+    /** Accept a single removal selector, rejecting a second one before it can replace the first. */
     private static Map<String, String> operatorQuery(String rawQuery) {
         Map<String, String> parameters = new LinkedHashMap<>();
         if (rawQuery == null || rawQuery.isEmpty()) return parameters;
@@ -885,6 +885,9 @@ public final class HttpApiServer implements AutoCloseable {
                     StandardCharsets.UTF_8);
             if (!name.equals("id") && !name.equals("name")) {
                 throw new IllegalArgumentException("Unsupported query parameter: " + name);
+            }
+            if (!parameters.isEmpty()) {
+                throw new IllegalArgumentException("Specify exactly one peer selector, either id or name");
             }
             parameters.put(name, value);
         }

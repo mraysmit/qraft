@@ -513,7 +513,8 @@ Codes: 404 `auth_method_not_found` and `binding_rule_not_found`, 409 `auth_metho
   operator token configured, every removal is refused. Any server passes the removal to the leader. It answers 200
   `{"status": "REMOVED", "message": ...}`, 403 `permission_denied`, 404 `not_found`, 503 `leader_unavailable`, 409
   `refused`, 400 `invalid_request` for a bad query, or 503 `membership_unavailable` when the server does not serve
-  membership changes.
+  membership changes. Supply one non-blank `id` or `name` once. A repeated selector or a second selector with
+  an empty value returns 400 `invalid_request` before a membership change is submitted.
 - `/v1/operator/raft/members` answers `view` (`leader` or `follower`), `answeredBy`, `leaderId`, `term`,
   `commitIndex`, `lastLogIndex`, `quorum` (`voters`, `quorumSize`, `reachableVoters`, `failureTolerance`, `healthy`; the
   leader's view only) and `servers`, each with `serverId`, `name`, `address`, `voter`, `leader`, `self`, `matchIndex`,
