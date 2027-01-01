@@ -1,0 +1,31 @@
+# Dedicated, disposable soak deployment. Never attach existing storage.
+x-server: &server
+  image: ${QRAFT_SOAK_IMAGE:?Set the tested runtime image ID}
+  pull_policy: never
+  labels:
+    qraftsoak: disposable
+  command: ["server", "--config", "/etc/qraft/server.json"]
+  ports: ["127.0.0.1::8080"]
+  stop_grace_period: 45s
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health/ready"]
+    interval: 3s
+    timeout: 2s
+    retries: 30
+
+services:
+  server1:
+    <<: *server
+    hostname: server1
+    volumes:
+      - ../../../../docker/config/three-node-acceptance/server1.json:/etc/qraft/server.json:ro
+  server2:
+    <<: *server
+    hostname: server2
+    volumes:
+      - ../../../../docker/config/three-node-acceptance/server2.json:/etc/qraft/server.json:ro
+  server3:
+    <<: *server
+    hostname: server3
+    volumes:
+      - ../../../../docker/config/three-node-acceptance/server3.json:/etc/qraft/server.json:ro

@@ -4,7 +4,8 @@ The [stabilisation review](stabilisation-review-2026-12-31.md) closed 24 finding
 This programme asks what else could prevent a safe release. The first phase covers distributed
 correctness (P1) and the effectiveness of its tests (P13). The second covers network and process
 failure (P2) and disaster recovery (P7). The third covers [security and isolation](#p3-security-and-isolation)
-(P3). The [single-host results](#measurements-on-the-jenkins-host)
+(P3). The [local release rehearsals](#local-release-rehearsals) cover performance, resource
+pressure, compatibility, deployment, release integrity and monitoring. The [single-host results](#measurements-on-the-jenkins-host)
 need a [separate-host rehearsal](#rehearsal-on-separate-hosts) before a deployment decision.
 
 ## P1. Distributed correctness
@@ -309,8 +310,9 @@ and 355 XML and text report pairs. All twelve keyword matches were compiler help
 video event names or successful WAL recovery. The attributed Tempo startup failure was followed
 by completed WAL replay. No unexplained errors or stack traces remained. As in build 146, ten
 clients warned of incomplete deregistration during teardown. Each tried all three servers for
-both service and node deregistration and ended with a transport failure. Keep the client-first
-shutdown rehearsal in P10.
+both service and node deregistration. All ten final node requests and eight final service
+requests failed in transport. Two final service requests returned `draining`. The P10
+rehearsal tests both shutdown orders.
 
 A separate byte search across 1,930 retained files found none of 11 distinct fixture markers.
 These covered the test management and operator tokens, the durable ACL test secrets and a line
@@ -332,12 +334,257 @@ of arbitrary secrets in a deployment.
   server. Repeat [certificate renewal](../docs/OPERATIONS.md#certificate-renewal) and token revocation
   using the deployment's trust chain, cache policy and long-lived connections.
 
+## Local release rehearsals
+
+The [focused checks](../docs/TESTING.md#release-rehearsals) use the packaged application from
+`78c1ebe` on Docker Desktop, Linux containers, loopback HTTP and disposable data. They implement
+P4, P5, P8, P10, P11 and P9 and prepare P6 and P12. The local changes are tests, build checks
+and documentation. The [operator exercise](../docs/READINESS_REHEARSAL.md) and
+[deployment criteria](#verification-still-needed-for-a-release-decision) remain separate.
+
+### P4. Performance and capacity
+
+[DockerCapacityTest](../src/test/java/dev/mars/qraft/raft/DockerCapacityTest.java) warms up 16
+cycles on a three-voter cluster. A measured cycle issues a write, a consistent read, an indexed
+watch and a session renewal. The watch and renewal can overlap the write. Each response is checked
+for status and value or session identity. The test records the nearest-rank percentiles of
+individual HTTP calls, including scheduling and network time. It uses the acceptance configuration
+with a snapshot threshold of five entries and a one-second check interval.
+
+| Local window | Requests | Requests/s | Write p95 / p99 (ms) | Read p99 (ms) | Watch p99 (ms) | Renew p99 (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline | 400 | 147.8 | 25.745 / 30.089 | 18.128 | 38.780 | 5.803 |
+| One follower paused | 400 | 188.3 | 25.028 / 31.021 | 11.048 | 37.232 | 4.026 |
+| Follower returning | 400 | 183.4 | 26.102 / 32.974 | 9.954 | 36.145 | 5.515 |
+
+Server 1 had applied index 121 before the pause. The leader reached snapshot 211 and the
+last observed KV index was 221 before resumption. The final check required every voter to
+cross the snapshot boundary, return the last value locally and agree on a leader and term.
+Server 1 refused a stale transfer at its protected index of 162 and installed snapshot 246.
+The rejoin window begins on resumption and includes calls after convergence. These short
+sequential windows do not isolate the cost of a snapshot or prove a capacity improvement
+during an outage. Warmup, caching and host contention affect comparisons.
+
+The endurance smoke run increased concurrency to one, two and four writers on distinct keys.
+The 32, 64 and 128 completed cycles took 129, 291 and 579 requests at 141.1, 201.8 and
+344.2 requests/s respectively. The first multi-key trial exposed an incorrect test assumption.
+The index advances for the entire KV store. A watch can legally return the last receipt while
+another key changes. The driver now checks that intermediate value, requires a strictly advancing
+cursor and counts each new watch. It requires the expected new value before the next write.
+There is no retry of an uncertain write. Establish saturation and usable headroom with the
+deployment mix, target rate and latency objective.
+
+### P5. Resource limits and recovery
+
+- [Resource pressure](../src/test/java/dev/mars/qraft/raft/DockerResourceLimitsTest.java)
+  limited the CPU quota to half a core, memory to 640 MiB and descriptors to 128. A 192 MiB
+  allocation on a private tmpfs and 32 live HTTP connections increased server descriptors
+  from 24 to 56. The kernel recorded throttling in 59 of 92 periods since startup. The server
+  remained ready and accepted a write. After release, the descriptor count returned within
+  four of its initial value. A consistent read confirmed the receipt and a new write succeeded.
+  This bounds resource use and exercises pressure. It does not induce an out-of-memory kill
+  or consume every descriptor.
+- With one CPU, 640 MiB and 256 descriptors, a separate server accepted 13 writes and
+  refused the next at the 16-entry limit with `503 leader_unavailable`, `retryable=true` and
+  an explicit capacity message. The last acknowledged value remained readable. A snapshot at
+  index 15 freed space. The next write survived a graceful stop and restart at term 2.
+- [Disk exhaustion](../src/test/java/dev/mars/qraft/raft/DockerDiskFullTest.java) first
+  encountered the storage library's 64 MiB minimum at startup on a 16 MiB disk. The final
+  test fills a private 96 MiB tmpfs only after a confirmed write. The next append returned
+  `503 outcome_unknown` with `retryable=false`. The server fenced itself, answered 503
+  on readiness and still refused writes after space was freed. The last acknowledged
+  value remained available locally. The initiating I/O failure, sequencer fence, failed proposal
+  and later refusal are identified individually in the log audit. The stopped tmpfs is ephemeral.
+  The durable restart check above uses a separate persistent container layer.
+
+### P8 and P10. Compatibility and deployment
+
+There is no release tag for the older local JAR. The 20 December package has SHA-256
+`93b62007e18dda1f6f86e18f41ebbec6f0293bf00136c36119c26399323e7dd3` and lacks
+`PreciseLockTimeProto`. Its original source revision is unverified. Treat this as evidence about
+these two packages and the tested operations only.
+
+**A rolling downgrade across the lock time change is unsafe.** The initial mixed-version
+exercise retained all three identities while replacing the servers, but the earlier binary
+then fenced itself on field 11 of `RaftCommandMessage`. Client registration alone can produce
+`precise_lock_time`. Follow the [coordinated upgrade instructions](../docs/OPERATIONS.md#rolling-upgrade).
+The older reader must refuse the unknown command. Bypassing that refusal or rolling back
+the data directory would compromise recovery.
+
+[DockerRollingDeploymentTest](../src/test/java/dev/mars/qraft/raft/DockerRollingDeploymentTest.java)
+now verifies the supported procedure for this pair. It requires three matching voter sets in
+addition to readiness. During initial bootstrap, one observed follower already knew the leader
+while the configuration endpoint still returned `503 not_configured`.
+
+1. Start three older voters and the older client, commit eight edits and verify a snapshot on
+   every server. Stop the client and all three servers. Copy each complete stopped directory.
+2. Replace all three packages before starting any voter. Verify the latest receipt, original
+   identities and membership. Exercise the older client against the new servers. Pause scheduled
+   compaction for this part so the new command remains in the WAL.
+3. In isolation, try the previous reader on one stopped voter. Require the precise command
+   refusal, a fence and failed readiness. Reinstall the candidate on the same directory and
+   verify the same voter ID, membership, receipt and client. No backup is copied over live state.
+4. Roll the snapshot policy one server at a time, checking the digest, membership, local values,
+   readiness and client checks before continuing. The [replacement test](../src/test/java/dev/mars/qraft/raft/DockerServerReplacementTest.java)
+   separately verifies that a server rebuilt from empty storage acquires a different ID.
+5. Stop the client first and check removal and a single passing registration after restart.
+   Then stop all servers first. The client can exhaust its deadline waiting for outstanding
+   requests or finish with refused deregistrations. Both require an incomplete departure warning.
+   Verify expired checks after restart, eventual removal and a single passing registration on
+   every voter. The candidate-only repeat passed both shutdown orders with an eight-second
+   client deadline when the servers stopped first. Its audit covered 2,048 lines in eight
+   files, including four container logs, with no unexplained errors.
+
+### P11. Release integrity
+
+The [inventory verifier](../src/test/release/verify-candidate.mjs) checks the checkout, successful
+Maven logs, shaded coordinates, runtime UI lock entries and immutable local image. It compares the
+JAR, entrypoint, licence and notice bytes with the inspected image and compares the Alpine inventory
+with the test output. Separate negative controls changed the JAR digest, image ID and Alpine list
+in copies of the evidence. Each was refused before a manifest was written.
+
+| Local evidence | SHA-256 |
+|---|---|
+| Packaged JAR | `8a4fd5663e673407f0726e8a031ca8179d33b37b55b8910356eb33a37d4cc7e7` |
+| Docker image configuration | `d1cdf775f6e9642424b8ba9544097fb7646986b2eb3f4b57fa71e116795a2f8c` |
+| Initial local manifest, including log hashes | `7ac0161ad1d0cfc9108a91ef3314165ccec61bdada6e62f44d3d635434f49e81` |
+
+Build 156 and the local inventory agreed on all 72 Maven coordinates and 43 Alpine origins.
+The manifest also includes 73 runtime npm lock entries. The repeat advisory check returned
+no matches for 71 public Maven coordinates and 43 Alpine origins, and zero findings for the
+runtime and complete npm lockfile selections. The limitations of [the P3 inventory](#dependency-and-image-checks)
+apply. The build 156 JAR digest was `51beb7ce87ace46713f6898840bef6c1027fc6d021bcd95a86541ac86e1ce260`.
+Independent builds produced different bytes. Preserve the actual tested artifact. The local
+build contained 466 top-level Qraft classes with matching handwritten or generated sources. The eight staged UI resources matched the generated files by digest. The local inventory
+is unsigned and does not establish a published registry digest or reproducible packaging.
+
+### P9. Alert detection and delivery
+
+[DockerAlertRoutingTest](../src/test/java/dev/mars/qraft/raft/DockerAlertRoutingTest.java)
+takes measurements from a real deployment and publishes one probe series at a time.
+Prometheus evaluates [the test rules](../src/test/resources/readiness/rules.yml) at 500 ms
+intervals. An isolated HTTP receiver implements the Alertmanager v2 notification endpoint.
+Each receipt must carry the expected alert, routing label, affected node and diagnostic text.
+Each recovery must produce a resolved notification for the same alert.
+
+| Fault | Trigger and recovery | Route | First firing receipt (ms) | Resolution receipt (ms) |
+|---|---|---|---:|---:|
+| Lag | Pause a follower, make ten writes, observe lag on the leader, then resume and require zero lag | Operations | 790 | 637 |
+| Quorum | Pause both followers, require HTTP 503 with `no_leader`, then restore agreement | Operations | 2,467 | 640 |
+| Storage | Grow storage beyond 64 KiB, overwrite the value and wait for compaction below the threshold | Operations | 380 | 320 |
+| Expiry | Let a ten-second TTL lapse, confirm the session has disappeared, then verify a replacement | Operations | 20,666 | 523 |
+| TLS | Use the wrong root, require a failed handshake and verify a new connection with the correct root | Security | 5,364 | 418 |
+
+Firing times include the action that introduced the fault, waiting for the observed condition
+and notification delivery. Resolution times start after publishing the recovered sample. The
+TLS check waits for the packaged server to start and uses the published IPv4 loopback address.
+The test route labels do not page anyone. These probes are specific to the exercise. Test real scrape intervals, thresholds, routing,
+deduplication and operator receipt with the deployment monitoring system.
+
+### P6 and P12. Endurance and operator preparation
+
+The [extended driver](../docs/TESTING.md#extended-endurance-run) completed a dedicated 60-second
+trial with two workers, finishing the last window before exiting. It completed 3,072 cycles and
+15,049 workload requests. All voters reached applied and snapshot index 3,082. Each WAL ended
+at 31 bytes. The retained samples include heap and collection counters, thread counts, open
+descriptors and storage. A minute cannot establish long-term growth or stability.
+
+During the run a separate HTTP client followed the [operator checks](../docs/READINESS_REHEARSAL.md).
+Three distinct voters reported ready, term 1 and leader server2. A guarded write returned
+`200 true`. The duplicate returned `200 false`. Every local read returned the same original
+value at version 1,213. The audit read 4,997 lines in ten files including the combined container log.
+No unexplained errors remained. This was automated verification. An independent operator still
+needs to diagnose an undisclosed fault, time recovery and record gaps using only the published
+procedures.
+
+The second dedicated 60-second trial verified the JAR digest on all three containers and
+compared the three distinct server IDs with the voting configuration before writing. It
+completed six full windows, 6,144 cycles and 30,560 workload requests. All three servers
+reached applied and snapshot index 6,152, with a 31-byte WAL and a 4,272-byte snapshot each.
+All three completed graceful shutdown. The audit covered 8,399 lines in nine files with no
+unexplained errors.
+
+### Focused verification record
+
+The first combined run passed 12 tests from eight classes, including the pipeline contract and
+the previous-package drill. The Docker checks used the local package. The audit read 6,482
+lines in 37 files, including 19 captured container logs and eight pairs of reports. The six exception checks
+on reprinted headers corresponded to three full-disk events in each of the Maven and application
+logs. The matching Docker archive contained each original flagged exception and trace. The three
+other matches were the JSON `error` field of the verified capacity refusal. No unexplained
+errors remained. The client exhausted its eight-second deadline with the servers down. Every
+restored voter reported expired checks before removal.
+
+The final combined run verified the installed JARs, fresh shutdown records and log capture
+rules. It passed 68 tests across ten classes with no skips. The audit covered 6,843 lines in
+41 files, including 19 Docker logs and ten pairs of reports. The same nine matches were
+accounted for. The archive showed the original full-disk failure on append 4, the fence,
+the failed proposal and the subsequent refusal. The inventory verifier confirmed the same
+JAR and image digests and dependency counts. The manifest for this run has SHA-256
+`cd26d1820f197ee34df97917043aef80db62d8f3b6568597a2e8ac0e83e26de4`.
+
+Earlier focused runs exposed the following issues in the verification procedure.
+
+- The disposable disk had to exceed the storage startup minimum before testing a live failure.
+  Java's termination status on the container's SIGTERM was 143. Verify exit status, the absence
+  of an out-of-memory kill, the completed shutdown and the contents of reopened storage.
+- An initial bootstrap needs a complete membership check in addition to leader agreement.
+  A downgrade across the unknown command boundary needs a refusal check. Distinguish a client
+  deadline from a completed attempt against every stopped endpoint.
+- The Windows Docker CLI split the quoted shell expressions in the image inspection. The
+  [inspection](../src/test/java/dev/mars/qraft/raft/SharedDockerClusterFixture.java) now uses
+  fixed paths and the immutable image ID. The release checks passed on Windows.
+- The initial TLS probe reached the listener during startup. A later five-second connection
+  deadline expired during a trusted handshake. Wait for startup, use the published address
+  and check a trust failure separately from successful connections on both sides.
+- A second writer legitimately advances the store index. Keep checking watch values as
+  described in P4.
+
+## Jenkins build 156 and release decision
+
+Jenkins checked out `78c1ebe0da26964bab35e2a7b07c8ffeb941e2a4`. All 3,186 tests passed in
+46 minutes 26 seconds with no skips. The coverage gates passed.
+
+| Suite | Passed | Branches | Lines |
+|---|---:|---:|---:|
+| Default Java | 2,532 | 8,353 / 9,228 (90.52%) | 16,902 / 17,852 (94.68%) |
+| UI | 511 | 2,408 / 2,667 (90.28%) | 2,419 / 2,445 (98.93%) |
+| End-to-end | 39 | — | — |
+| Docker and slow | 104 | — | — |
+
+The audit read 386,248 lines in 957 files, including 26 helper logs, 178 Docker logs and
+355 paired XML and text reports. All twelve keyword matches were compiler help, a UI test
+name, video event names or successful WAL recovery. The flagged Tempo startup failure was
+followed by completed WAL replay. No unexplained errors or stack traces remained. None of
+the eleven P3 fixture markers appeared in the 1,930 retained files.
+
+- Ten clients reported incomplete departure during simultaneous shutdown. Each tried all
+  three servers for service and node deregistration. Two final service attempts returned
+  `draining`. The remaining eight and all ten final node attempts failed in transport.
+  The P10 drills check the consequences and the client-first shutdown procedure.
+- In the lost-quorum tests the surviving directory preserved both acknowledged keys and
+  the first verified write took 10.136 seconds from stop. The backup preserved two of four
+  keys, losing exactly the two written after the backup. Recovery took 10.340 seconds on
+  the same host. These timings exclude retrieval and operator response.
+- All six advertised observability ports matched the published ports. The development
+  stack published ports on all host interfaces. Keep the test host isolated. The console
+  recorded 125 test volume creations and 125 matching removals, each after creation.
+  No removal lacked a matching creation.
+
+**Hold promotion.** This build covers the pushed revision. The new checks and
+[release inventory stage](../docs/JENKINS.md) were verified locally and the Jenkins pipeline
+validator accepted the edited file. A full build of the revision containing those changes
+must still produce the archived candidate, manifest and audit. Retain its digests for the
+deployment checks below. The compatibility boundary and operator and endurance requirements
+remain release conditions.
+
 ## Verification still needed for a release decision
 
 Use isolated data, release artifacts and a representative deployment. Record the expected load,
 topology, supported upgrade paths, latency and availability objectives, maximum acceptable data
-loss and time to restore service before measuring them. P2, P3 and P7 have single-host evidence above. The remaining criteria require
-deployment measurements.
+loss and time to restore service before measuring them. The local and Jenkins evidence above
+covers controlled scenarios on single hosts. The table below lists the deployment-specific
+work required to make a release decision.
 
 | Order | Verification | Evidence needed |
 |---|---|---|

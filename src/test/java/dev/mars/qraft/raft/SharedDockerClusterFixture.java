@@ -770,21 +770,21 @@ public final class SharedDockerClusterFixture {
     }
 
     /** Inspect the built image as its normal user, with no network, credentials or host file mounts. */
-    static String inspectRuntimeImage() throws Exception {
+    static String inspectRuntimeImage(String imageId) throws Exception {
         return commandOutput(List.of("docker", "run", "--rm", "--pull=never", "--network", "none",
-                "--entrypoint", "/bin/sh", "qraft-runtime:test", "-ec", """
-                        echo "uid=$(id -u) gid=$(id -g)"
+                "--entrypoint", "/bin/sh", imageId, "-ec", """
+                        echo uid=$(id -u) gid=$(id -g)
                         for path in /app /app/qraft.jar /docker-entrypoint.sh /app/data /app/logs; do
-                            test -r "$path"
-                            if test -w "$path"; then echo "writable=$path"; fi
+                            test -r $path
+                            if test -w $path; then echo writable=$path; fi
                         done
                         test -x /docker-entrypoint.sh
                         test ! -e /etc/qraft
                         ls -A /app | sed 's/^/app-entry=/'
                         sha256sum /app/qraft.jar
                         java -version
-                        echo "alpine-release=$(cat /etc/alpine-release)"
-                        awk -F: '/^V:/{v=$2} /^o:/{print "alpine-origin=" $2 "=" v}' /lib/apk/db/installed
+                        echo alpine-release=$(cat /etc/alpine-release)
+                        awk -F: '/^V:/{v=$2} /^o:/{print $2,v}' /lib/apk/db/installed | sed 's/ /=/;s/^/alpine-origin=/'
                         """));
     }
 

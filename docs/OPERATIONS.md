@@ -475,6 +475,8 @@ holds only the requests it answered, so read each server to see a cluster's requ
 
 ## Routine operations
 
+Use the [release rehearsal](READINESS_REHEARSAL.md) for a timed recovery exercise on an isolated deployment.
+
 ### Backup
 
 A valid backup is a copy of the complete data directory made while that server is stopped. Copying only `raft.log`,
@@ -523,6 +525,11 @@ required`, and the servers expire the node as described in
 [Node expiry and reaping](#node-expiry-and-reaping).
 
 ### Rolling upgrade
+
+**Check the session lock format first.** An upgrade from a build that predates
+`precise_lock_time` requires a coordinated stop of all servers. Even a client registration
+can produce the new command. An older server can then refuse its WAL on restart. See
+[session lock delays](#appendix-format-compatibility).
 
 Upgrade only to a release whose wire, command, WAL, metadata and snapshot formats are compatible with the deployed
 one. Read [Appendix: format compatibility](#appendix-format-compatibility) first.

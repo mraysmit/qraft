@@ -52,6 +52,13 @@ their defaults.
 5. **End-to-end tests**, reports to `reports/e2e/`.
 6. **Docker cluster tests**, `docker` and `slow` together (`GrpcRaftKeepaliveTest` is tagged `slow`), reports to
    `reports/docker/`.
+7. **Release inventory** runs after successful suites. The [verifier](../src/test/release/verify-candidate.mjs)
+   uses the build's Node runtime, both Maven logs, the checkout and the local image. It fails for a changed
+   image ID, JAR, entrypoint, licence, notice or Alpine inventory. The job archives `logs/candidate.json`
+   with the revision, hashes, platform, layers, Java version, Maven shade inputs, runtime npm lock entries
+   and Alpine source package versions. The Docker image ID identifies the local image configuration.
+   After verification Jenkins archives and fingerprints `target/qraft.jar`. Compare its SHA-256
+   with the manifest before promotion. Record the registry manifest digest separately when publishing.
 
 The commands as the `Jenkinsfile` runs them: default, end-to-end, Docker, then PIT, which passes
 `-Dpit.dryRun=true` for `dry-run` only.

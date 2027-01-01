@@ -164,6 +164,22 @@ public enum IntentionalErrorFixture {
             "Cannot acquire exclusive lock at .*[\\\\/]raft\\.lock:"
                     + " (?:lock already held in this JVM|another process holds the lock)"),
 
+    /** A single write into the test's full tmpfs fails in the WAL, fences the sequencer and fails the proposal. */
+    WAL_DISK_FULL("dev.mars.raftlog.storage.FileRaftStorage", Level.ERROR,
+            "Failed to append entries \\[(\\d+)-\\1] at /app/data: No space left on device", null,
+            "java\\.io\\.IOException: No space left on device"),
+
+    /** The sequencer fences after the isolated disk runs out of space. */
+    WAL_DISK_FULL_FENCE("dev.mars.qraft.raft.RaftTransitionSequencer", Level.ERROR,
+            "Raft transition sequencer fenced: dev\\.mars\\.raftlog\\.storage\\.FileRaftStorage\\$StorageException:"
+                    + " Failed to append entries", null,
+            "dev\\.mars\\.raftlog\\.storage\\.FileRaftStorage\\$StorageException: Failed to append entries"),
+
+    /** The leader cannot confirm the in-flight proposal on a full disk. */
+    WAL_DISK_FULL_PROPOSAL("dev.mars.qraft.raft.RaftNode", Level.ERROR,
+            "Failed to persist command to WAL: Failed to append entries", null,
+            "dev\\.mars\\.raftlog\\.storage\\.FileRaftStorage\\$StorageException: Failed to append entries"),
+
     /** A test corrupts a complete, acknowledged WAL record and verifies that replay fences the storage. */
     WAL_AMBIGUOUS_CORRUPTION("dev.mars.raftlog.storage.FileRaftStorage", Level.ERROR,
             "WAL contains ambiguous corruption: WAL .*[\\\\/]raft\\.log is corrupt at byte \\d+ of \\d+;"
@@ -319,6 +335,13 @@ public enum IntentionalErrorFixture {
     RAFT_RECOVERY_UNKNOWN_COMMAND("dev.mars.qraft.raft.RaftNode", Level.ERROR,
             "(?:Recovery failed|Failed to recover Raft state from storage): .*Log entry holds a command this server"
                     + " does not know, in field \\d+ of RaftCommandMessage.*"),
+
+    /** The pre-precision server cannot replay the candidate's first precise node registration. */
+    SERVER_UNKNOWN_LOCK_TIME(QraftServerService.class.getName(), Level.ERROR,
+            "Raft recovery failed; node remains live but unready and will not participate\\."
+                    + " Preserve the node directory for diagnosis, then replace it from a healthy peer and restart:"
+                    + " Log entry holds a command this server does not know, in field 11 of RaftCommandMessage:"
+                    + " a newer server wrote it, so upgrade this server before it applies the entry"),
 
     /** Server startup reports that deliberately corrupted storage left the node live but fenced. */
     SERVER_RECOVERY_AMBIGUOUS_CORRUPTION(QraftServerService.class.getName(), Level.ERROR,

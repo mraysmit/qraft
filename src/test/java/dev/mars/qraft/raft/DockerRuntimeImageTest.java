@@ -21,10 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.util.HexFormat;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,7 +41,10 @@ class DockerRuntimeImageTest {
 
     @Test
     void theRuntimeCanWriteItsDataAndLogsButCannotReplaceItsCode() throws Exception {
-        String inventory = SharedDockerClusterFixture.inspectRuntimeImage();
+        String image = ReadinessClusterFixture.docker("image", "inspect", "--format", "{{.Id}}", "qraft-runtime:test");
+        assertTrue(image.matches("sha256:[a-f0-9]{64}"));
+        LOG.info("Runtime image ID {}", image);
+        String inventory = SharedDockerClusterFixture.inspectRuntimeImage(image);
         LOG.info("Runtime image inventory\n{}", inventory);
         List<String> lines = inventory.lines().toList();
         assertTrue(lines.contains("uid=1001 gid=1001"));
@@ -52,8 +52,7 @@ class DockerRuntimeImageTest {
                 lines.stream().filter(line -> line.startsWith("writable=")).toList());
         assertEquals(List.of("app-entry=data", "app-entry=logs", "app-entry=qraft.jar"),
                 lines.stream().filter(line -> line.startsWith("app-entry=")).sorted().toList());
-        byte[] jar = Files.readAllBytes(Path.of("target/qraft.jar"));
-        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jar));
+        String digest = ReadinessClusterFixture.digest(Path.of("target/qraft.jar"));
         assertTrue(lines.contains(digest + "  /app/qraft.jar"), "the image must carry this build's JAR");
         assertTrue(lines.stream().anyMatch(line -> line.startsWith("alpine-release=")));
         assertTrue(lines.stream().anyMatch(line -> line.startsWith("alpine-origin=busybox=")));

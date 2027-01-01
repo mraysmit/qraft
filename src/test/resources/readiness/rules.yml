@@ -1,0 +1,24 @@
+# Thresholds for the disposable three-voter drill only.
+groups:
+  - name: readiness
+    rules:
+      - alert: Quorum
+        expr: qraft_probe_no_leader == 1
+        labels: {route: operations}
+        annotations: {summary: 'No leader on {{ $labels.node }}'}
+      - alert: Lag
+        expr: qraft_probe_lag_entries >= 8
+        labels: {route: operations}
+        annotations: {summary: 'Follower behind on {{ $labels.node }}'}
+      - alert: Storage
+        expr: qraft_probe_storage_bytes > 65536
+        labels: {route: operations}
+        annotations: {summary: 'Storage budget exceeded on {{ $labels.node }}'}
+      - alert: Expiry
+        expr: qraft_probe_session_present == 0
+        labels: {route: operations}
+        annotations: {summary: 'Lease missing on {{ $labels.node }}'}
+      - alert: TLS
+        expr: qraft_probe_tls_success == 0
+        labels: {route: security}
+        annotations: {summary: 'Server trust failed on {{ $labels.node }}'}

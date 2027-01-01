@@ -271,6 +271,85 @@ Linux and the PowerShell scripts on Windows. It uses a Compose project of its ow
 a cluster started by hand is running, because the container names are taken. Stop such a cluster first; the start
 commands themselves are in [docker/README.md](../docker/README.md).
 
+## Release rehearsals
+
+The Docker suite runs the following bounded checks. They use loopback ports on a local Docker engine,
+an isolated network per test and disposable container storage. The resource tests need Linux cgroup v2.
+The alert test uses the same Prometheus version as the observability stack. It sends notifications only
+to a test receiver inside that network. The [rules](../src/test/resources/readiness/rules.yml) use
+measurements that the test publishes under `qraft_probe_*`. They require that probe. The production
+metrics endpoint alone does not export these series.
+
+| Check | Required evidence |
+|---|---|
+| `DockerCapacityTest` | Successful writes, consistent reads, watches and session renewals during baseline, follower pause, compaction and rejoin. Check local receipts and snapshot advancement. |
+| `DockerResourceLimitsTest` | Bounded CPU, memory and descriptors, admission refusal, compaction, restart and recovery. |
+| `DockerDiskFullTest` | A 96 MiB private tmpfs fills after an acknowledgement. Require an uncertain result, unready state and a persistent fence after space is freed. |
+| `DockerRollingDeploymentTest` | Offline copies, stable IDs, three voters, one client, policy rollout, graceful departure and expiry on server-first shutdown. |
+| `DockerRuntimeImageTest` | Inspect the immutable ID behind the test tag and match the packaged JAR. See [release inventory](JENKINS.md#stages). |
+| `DockerAlertRoutingTest` | Require both firing and resolved notifications, with the expected route, node and diagnosis for each measured fault. |
+| `DockerEnduranceTest` | Sample JVM and storage use before and after windows of one, two and four writers. Require independent local reads on all three voters. |
+
+For the optional historical rehearsal, supply `-Dqraft.previousJar=<path>` and
+`-Dqraft.previousSha256=<lower-case-digest>` together to the focused Docker run. Use a trusted Qraft
+package from before precise lock times that supports the three-voter acceptance configuration. The test
+runs that binary, including its client, in disposable containers. Verify its provenance before supplying
+it. The test upgrades the servers together, checks the old HTTP client, and deliberately tries the old
+reader on a stopped voter's newer WAL. A live but fenced server is required in that exercise. Only the
+candidate may reopen the directory afterwards. The normal Docker suite uses the current package alone.
+See [the upgrade procedure](OPERATIONS.md#rolling-upgrade).
+
+### Extended endurance run
+
+Use a dedicated host with the packaged JAR, Docker, the project toolchain and monitored space for
+the full logs. Keep this workload outside the 60-minute Jenkins job. First run the bounded checks.
+Confirm the candidate image ID and the workload and abort criteria with the release owner. This
+example uses the [disposable Compose file](../src/test/resources/readiness/soak.yml). It publishes
+only loopback HTTP, uses the acceptance settings and has no persistent data volumes. Each repetition
+uses a fresh project. Use the same candidate for all windows.
+
+```bash
+set -euo pipefail
+export QRAFT_SOAK_IMAGE="$(docker image inspect --format '{{.Id}}' qraft-runtime:test)"
+project="qraft-soak-$(date -u +%Y%m%d%H%M%S)"
+compose=(docker compose -p "$project" -f src/test/resources/readiness/soak.yml)
+mkdir -p "logs/$project"
+"${compose[@]}" up -d --wait --wait-timeout 120
+ids=$("${compose[@]}" ps -q | paste -sd, -)
+mvn -B -Dstyle.color=never test -Dtest=DockerEnduranceTest -Dtest.excludedGroups= -DskipVitest=true \
+  "-Dqraft.soak.containers=$ids" -Dqraft.soak.workers=2 -Dqraft.soak.seconds=259200 \
+  "-Dtest.log.directory=$PWD/logs/$project" 2>&1 | tee "logs/$project/maven.log"
+```
+
+Choose the number of closed-loop workers from the target workload (1 to 32). A short validation
+can use 60 seconds. Run 259200 seconds before 604800 seconds. A window completes all 512 cycles
+per worker before the duration check. Each cycle writes its own key, reads it consistently, observes
+it through an indexed read and renews its session. Changes to other keys may require additional
+indexed reads. No write with an uncertain result is replayed. The test fails on an unexpected
+response, lost receipt, readiness failure, changed leader that prevents work or missing snapshot
+progress. A worker continues to address the original leader. Plan a separate fault exercise for
+maintenance that changes the leader.
+
+Check every window. Compare active request rate and p50, p95 and p99 with the agreed limits.
+Track `jstat -gc` heap usage (S0U, S1U, EU and OU in KiB), full collections, threads, open
+descriptors, storage bytes, WAL and snapshot sizes, and applied and snapshot indexes. Compare
+equivalent points after collection and compaction. Sample collection and replica checks are outside
+the measured request interval. Monitor and preserve container output continuously on the dedicated
+host. External containers remain under the operator's control even on failure.
+
+After **every** run, including a failed Maven invocation, stop the isolated project and retain the
+logs and reports before deciding whether to remove its containers. Preserve a failed server's complete
+stopped directory for investigation. Run the [log audit](#intentional-error-flags-and-log-auditing)
+before accepting any result.
+
+```bash
+"${compose[@]}" stop --timeout 45
+"${compose[@]}" logs --no-color > "logs/$project/containers.log" 2>&1
+cp -a target/surefire-reports "logs/$project/reports"
+```
+
+The [operator exercise](READINESS_REHEARSAL.md) records independent verification and recovery times.
+
 ## Making runs faster
 
 - Name only the classes you need with `-Dtest` while you work, and leave the suites to Jenkins.
