@@ -16,6 +16,9 @@
 
 package dev.mars.qraft.raft;
 
+import dev.mars.qraft.raft.LinearHistoryHelper.Outcome;
+import dev.mars.qraft.raft.LinearHistoryHelper.Request;
+import dev.mars.qraft.raft.LinearHistoryHelper.View;
 import dev.mars.qraft.testing.fault.ExpectedDockerErrorsHelper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -88,6 +91,54 @@ class DockerRunningPartitionTest {
     @AfterAll
     static void stopCluster() {
         if (cluster != null) SharedDockerClusterFixture.stopAndCapture(cluster);
+    }
+
+    @Test
+    void aFrozenLeaderCannotOvertakeItsSuccessorOrReplayAStaleEditOnResumption() throws Exception {
+        int original = awaitSingleLeader();
+        String stopped = service(original);
+        String old = endpoints.get(original);
+        List<String> majority = without(original);
+        long term = DockerClusterApiHelper.status(old).required("term").longValue();
+        var history = new HttpHistoryFixture(HTTP, false);
+        assertEquals(View.EMPTY, history.observe(old));
+        assertEquals(Outcome.APPLIED, history.call(old, Request.cas(0, "before-pause")).outcome());
+        View before = history.observe(old);
+        assertEveryReplicaHas(history, before);
+
+        String successor;
+        View after;
+        SharedDockerClusterFixture.pauseContainer(cluster, stopped);
+        try {
+            await().atMost(Duration.ofSeconds(60)).until(() -> leaders(majority) == 1);
+            successor = currentLeader(majority);
+            assertTrue(DockerClusterApiHelper.status(successor).required("term").longValue() > term);
+            assertEquals(before, history.observe(successor));
+            Request edit = Request.cas(before.version(), "while-paused");
+            assertEquals(Outcome.APPLIED, history.call(successor, edit).outcome());
+            after = history.observe(successor);
+            assertEquals("while-paused", after.value());
+            assertTrue(after.version() > before.version());
+            assertEquals(Outcome.REFUSED, history.call(successor, edit).outcome());
+            assertEquals(after, history.observe(successor));
+        } finally {
+            SharedDockerClusterFixture.unpauseContainer(cluster, stopped);
+        }
+
+        await().atMost(Duration.ofSeconds(60)).until(() -> ready(old) && !isLeader(old)
+                && leaders(endpoints) == 1 && isLeader(successor));
+        assertEveryReplicaHas(history, after);
+        assertEquals(Outcome.REFUSED, history.call(successor, Request.remove(before.version())).outcome());
+        assertEquals(after, history.observe(successor));
+        history.verify();
+    }
+
+    private static void assertEveryReplicaHas(HttpHistoryFixture history, View expected) {
+        await().atMost(Duration.ofSeconds(45)).untilAsserted(() -> {
+            for (int i = 0; i < endpoints.size(); i++) {
+                assertEquals(expected, history.localKey(endpoints.get(i), service(i)));
+            }
+        });
     }
 
     @Test

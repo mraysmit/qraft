@@ -27,20 +27,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.awaitility.Awaitility.await;
@@ -99,7 +89,7 @@ class GrpcRaftKeepaliveTest {
 
     @Test
     void aConnectionThatStopsAnsweringIsClosedAndThePeerIsReachedOnANewOne() throws Exception {
-        try (SilencingRelay relay = new SilencingRelay(targetPort)) {
+        try (GrpcLinkFixture relay = new GrpcLinkFixture(targetPort)) {
             transport = new GrpcRaftTransport(runtime.stateLoop(), "client",
                     Map.of("target", "127.0.0.1:" + relay.port()), 10, 1000, Duration.ofSeconds(1), Duration.ofSeconds(1));
             assertTrue(answered(), "the peer answers through the relay");
@@ -132,91 +122,6 @@ class GrpcRaftKeepaliveTest {
             return transport.sendVoteRequest("target", vote).get(5, TimeUnit.SECONDS).getVoteGranted();
         } catch (ExecutionException failed) {
             return false;
-        }
-    }
-
-    /**
-     * A TCP relay to the target. It can stop relaying on the connections it holds while keeping them open, as a
-     * network does that drops a connection's packets without a reset; a connection it accepts later is relayed.
-     */
-    private static final class SilencingRelay implements AutoCloseable {
-        private final ServerSocket listener = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
-        private final int targetPort;
-        private final List<Connection> connections = new CopyOnWriteArrayList<>();
-        private final ExecutorService pumps = Executors.newCachedThreadPool();
-
-        SilencingRelay(int targetPort) throws IOException {
-            this.targetPort = targetPort;
-            pumps.execute(this::accept);
-        }
-
-        int port() {
-            return listener.getLocalPort();
-        }
-
-        int connectionsAccepted() {
-            return connections.size();
-        }
-
-        void silenceOpenConnections() {
-            connections.forEach(connection -> connection.silenced = true);
-        }
-
-        private void accept() {
-            while (!listener.isClosed()) {
-                try {
-                    Socket client = listener.accept();
-                    Socket target = new Socket(InetAddress.getLoopbackAddress(), targetPort);
-                    Connection connection = new Connection(client, target);
-                    connections.add(connection);
-                    pumps.execute(() -> connection.relay(client, target));
-                    pumps.execute(() -> connection.relay(target, client));
-                } catch (IOException closed) {
-                    return;
-                }
-            }
-        }
-
-        @Override
-        public void close() throws IOException {
-            listener.close();
-            for (Connection connection : connections) connection.close();
-            pumps.shutdownNow();
-        }
-    }
-
-    private static final class Connection {
-        private final Socket client;
-        private final Socket target;
-        /** Once set, what arrives is read and dropped, and nothing is sent: the connection stays open but silent. */
-        volatile boolean silenced;
-
-        Connection(Socket client, Socket target) {
-            this.client = client;
-            this.target = target;
-        }
-
-        void relay(Socket from, Socket to) {
-            byte[] buffer = new byte[16 * 1024];
-            try (InputStream in = from.getInputStream()) {
-                OutputStream out = to.getOutputStream();
-                int read;
-                while ((read = in.read(buffer)) >= 0) {
-                    if (silenced) continue;
-                    out.write(buffer, 0, read);
-                    out.flush();
-                }
-            } catch (IOException closed) {
-                // The relay or one of its ends was closed; this direction ends with it.
-            }
-        }
-
-        void close() throws IOException {
-            try {
-                client.close();
-            } finally {
-                target.close();
-            }
         }
     }
 }

@@ -17,6 +17,7 @@
 package dev.mars.qraft.raft;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.mars.qraft.testing.fault.ExpectedDockerErrorsHelper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -26,9 +27,11 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.testcontainers.containers.ComposeContainer;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,6 +49,7 @@ import static dev.mars.qraft.raft.DockerClusterApiHelper.exactlyOneLeader;
 import static dev.mars.qraft.raft.DockerClusterApiHelper.logsOf;
 import static dev.mars.qraft.raft.DockerClusterApiHelper.ready;
 import static dev.mars.qraft.raft.DockerClusterApiHelper.register;
+import static dev.mars.qraft.raft.DockerClusterApiHelper.send;
 import static dev.mars.qraft.raft.DockerClusterApiHelper.status;
 import static dev.mars.qraft.raft.DockerClusterApiHelper.statusOrNull;
 import static org.awaitility.Awaitility.await;
@@ -94,6 +98,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @ResourceLock("shared-docker-clusters")
 class DockerLostQuorumRecoveryTest {
     private static final String QRAFT_UID = "1001:1001";
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(DockerLostQuorumRecoveryTest.class);
 
     @Test
     void theSurvivorOfALostMajorityIsRecoveredAndTheExcludedServersRejoinEmpty() throws Exception {
@@ -109,14 +115,19 @@ class DockerLostQuorumRecoveryTest {
             String sourceId = status(endpoints.get(0)).path("serverId").asText();
             String source = SharedDockerClusterFixture.volumeName(cluster, "server1", "/app/data");
 
-            // The majority is lost; the survivor is stopped for its offline recovery.
+            var ledger = new RecoveryLedgerFixture();
+            ledger.write(endpoints, "first");
+            ledger.write(endpoints, "last-before-loss");
+            ledger.awaitReplication(endpoints);
+
+            // The majority is lost. The survivor is stopped for its offline recovery.
+            long started = System.nanoTime();
             SharedDockerClusterFixture.stopContainer(cluster, "server2");
             SharedDockerClusterFixture.stopContainer(cluster, "server3");
             SharedDockerClusterFixture.stopContainer(cluster, "server1");
 
             Map<String, String> inspected = inspect(recovery, source);
-            assertEquals(sourceId, inspected.get("Server ID"));
-            assertEquals("accepted", inspected.get("Ordinary startup"), inspected.toString());
+            ledger.checkSource(inspected, sourceId, Set.of());
             Map<String, String> recovered = recover(recovery, source, sourceId);
             String seedId = recovered.get("Server ID");
             assertNotEquals(sourceId, seedId, "the seed has a new server ID");
@@ -124,10 +135,12 @@ class DockerLostQuorumRecoveryTest {
             seed = startSeed(cluster, recovery);
             assertRecoveredSeed(seed, seedId);
             assertTrue(everyNodeHas(List.of(seed.endpoint()), "before-loss"), "every committed write is kept");
+            ledger.checkSeed("survivor", started, inspected, recovered, seed.endpoint(), Set.of());
             register(List.of(seed.endpoint()), "after-recovery");
 
             assertOldMajorityIsIsolated(cluster, endpoints, seed, seedId, "after-recovery");
             rejoinEmpty(cluster, endpoints, seed, seedId, sourceId, "after-recovery");
+            ledger.checkRejoined(List.of(seed.endpoint(), endpoints.get(1), endpoints.get(2)), Set.of());
         } finally {
             cleanUp(cluster, seedAsList(seed), recovery);
         }
@@ -147,7 +160,12 @@ class DockerLostQuorumRecoveryTest {
             DockerHealthApiHelper.awaitFirstSnapshotOnEveryServer(endpoints);
             String sourceId = status(endpoints.get(0)).path("serverId").asText();
 
-            // An offline backup: the complete directory of a stopped server, as the storage runbook requires.
+            var ledger = new RecoveryLedgerFixture();
+            ledger.write(endpoints, "first");
+            ledger.write(endpoints, "last-before-backup");
+            ledger.awaitReplication(endpoints);
+
+            // Copy the complete directory of a stopped server, as the storage runbook requires.
             SharedDockerClusterFixture.stopContainer(cluster, "server1");
             SharedDockerClusterFixture.runAlpine("cp -a /app/data/. /backup/ && chown -R " + QRAFT_UID + " /backup",
                     "--volumes-from", containerId(cluster, "server1"), "-v", backup + ":/backup");
@@ -158,12 +176,18 @@ class DockerLostQuorumRecoveryTest {
             assertEquals(200, register(endpoints, "after-backup"), "the client is told the write succeeded");
             await().atMost(Duration.ofSeconds(30)).until(() -> everyNodeHas(endpoints, "after-backup"));
 
-            // The whole cluster is lost; only the backup is used.
+            ledger.write(endpoints, "after-backup");
+            ledger.write(endpoints, "last-before-loss");
+            ledger.awaitReplication(endpoints);
+            Set<String> lost = Set.of("after-backup", "last-before-loss");
+
+            // The whole cluster is lost. Only the backup is used.
+            long started = System.nanoTime();
             for (String service : List.of("server1", "server2", "server3")) {
                 SharedDockerClusterFixture.stopContainer(cluster, service);
             }
             Map<String, String> inspected = inspect(recovery, backup);
-            assertEquals(sourceId, inspected.get("Server ID"));
+            ledger.checkSource(inspected, sourceId, lost);
             Map<String, String> recovered = recover(recovery, backup, sourceId);
             String seedId = recovered.get("Server ID");
 
@@ -171,14 +195,102 @@ class DockerLostQuorumRecoveryTest {
             assertRecoveredSeed(seed, seedId);
             assertTrue(everyNodeHas(List.of(seed.endpoint()), "before-backup"), "what preceded the backup is kept");
             assertNoNodeHas(List.of(seed.endpoint()), "after-backup", "what followed the backup is lost");
+            ledger.checkSeed("backup", started, inspected, recovered, seed.endpoint(), lost);
             register(List.of(seed.endpoint()), "after-restore");
 
             assertOldMajorityIsIsolated(cluster, endpoints, seed, seedId, "after-restore");
             rejoinEmpty(cluster, endpoints, seed, seedId, sourceId, "after-restore");
             List<String> recoveredCluster = List.of(seed.endpoint(), endpoints.get(1), endpoints.get(2));
             assertNoNodeHas(recoveredCluster, "after-backup", "the rejoined servers took the seed's history");
+            ledger.checkRejoined(recoveredCluster, lost);
         } finally {
             cleanUp(cluster, seedAsList(seed), recovery, backup);
+        }
+    }
+
+    /** Test fixture keeping the client's receipts outside all volumes that can be restored or lost. */
+    private static final class RecoveryLedgerFixture {
+        private final Map<String, JsonNode> acknowledged = new LinkedHashMap<>();
+
+        void write(List<String> servers, String key) throws Exception {
+            String leader = servers.stream().filter(url -> "LEADER".equals(statusOrNull(url, "state")))
+                    .findFirst().orElseThrow();
+            String path = "/v1/kv/recovery/" + key;
+            String value = "value-" + key;
+            // Exactly one attempt. A lost answer must not be converted to a success by a retry.
+            var result = send(leader + path + "?cas=0", "PUT", value, Map.of());
+            assertEquals(200, result.statusCode(), result.body());
+            assertEquals("true", result.body());
+            var read = send(leader + path + "?consistent", "GET", null, Map.of());
+            assertEquals(200, read.statusCode(), read.body());
+            assertEquals("consistent", read.headers().firstValue("X-Qraft-Consistency").orElseThrow());
+            JsonNode rows = JSON.readTree(read.body());
+            assertTrue(rows.isArray() && rows.size() == 1, read.body());
+            JsonNode entry = rows.required(0);
+            assertEquals("recovery/" + key, entry.required("Key").textValue());
+            assertEquals(value, new String(Base64.getDecoder().decode(entry.required("Value").textValue()),
+                    StandardCharsets.UTF_8));
+            assertTrue(entry.required("ModifyIndex").longValue() > 0);
+            assertEquals(entry.required("CreateIndex"), entry.required("ModifyIndex"));
+            assertFalse(acknowledged.containsKey(key));
+            acknowledged.put(key, entry);
+        }
+
+        void awaitReplication(List<String> servers) {
+            await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> checkRejoined(servers, Set.of()));
+        }
+
+        void checkSource(Map<String, String> inspected, String sourceId, Set<String> lost) {
+            assertEquals(sourceId, inspected.get("Server ID"));
+            assertEquals("accepted", inspected.get("Ordinary startup"), inspected.toString());
+            long last = Long.parseLong(inspected.get("Last log index"));
+            assertTrue(Long.parseLong(inspected.get("Snapshot index")) > 0);
+            acknowledged.forEach((key, row) -> assertEquals(lost.contains(key),
+                    row.required("ModifyIndex").longValue() > last, "recovery boundary for " + key));
+        }
+
+        void checkSeed(String scenario, long started, Map<String, String> inspected, Map<String, String> recovered,
+                       String seed, Set<String> expectedLost) throws Exception {
+            long last = Long.parseLong(inspected.get("Last log index"));
+            long term = Math.max(Long.parseLong(inspected.get("Term")), Long.parseLong(inspected.get("Last log term")));
+            assertNotEquals(inspected.get("Server ID"), recovered.get("Server ID"));
+            assertEquals(last + 1, Long.parseLong(recovered.get("Recovery index")));
+            assertEquals(term + 1, Long.parseLong(recovered.get("Recovery term")));
+            Set<String> lost = missing(seed, "server1");
+            assertEquals(expectedLost, lost);
+            int total = acknowledged.size();
+            write(List.of(seed), "seed-write");
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            LOG.info("Recovery drill {} lastIndex={} seedIndex={} acknowledgedKeys={} lostKeys={} missing={} "
+                            + "stopToVerifiedWriteMs={}", scenario, last, recovered.get("Recovery index"), total,
+                    lost.size(), lost, elapsed);
+        }
+
+        void checkRejoined(List<String> servers, Set<String> expectedLost) throws Exception {
+            for (int index = 0; index < servers.size(); index++) {
+                String member = "server" + (index + 1);
+                assertEquals(expectedLost, missing(servers.get(index), member), member);
+            }
+        }
+
+        private Set<String> missing(String endpoint, String member) throws Exception {
+            Set<String> missing = new HashSet<>();
+            for (var receipt : acknowledged.entrySet()) {
+                String path = "/v1/kv/recovery/" + receipt.getKey();
+                var reply = send(endpoint + path + "?stale", "GET", null, Map.of());
+                assertEquals(member, reply.headers().firstValue("X-Qraft-Answered-By").orElseThrow());
+                assertEquals("stale", reply.headers().firstValue("X-Qraft-Consistency").orElseThrow());
+                JsonNode answer = JSON.readTree(reply.body());
+                if (reply.statusCode() == 404) {
+                    assertEquals("key_not_found", answer.required("code").textValue());
+                    missing.add(receipt.getKey());
+                } else {
+                    assertEquals(200, reply.statusCode(), reply.body());
+                    assertTrue(answer.isArray() && answer.size() == 1, reply.body());
+                    assertEquals(receipt.getValue(), answer.required(0), member + " " + receipt.getKey());
+                }
+            }
+            return missing;
         }
     }
 

@@ -72,6 +72,10 @@ final class HttpHistoryFixture {
     }
 
     Call call(HttpApiServer endpoint, Request op) throws Exception {
+        return call(base(endpoint), op);
+    }
+
+    Call call(String endpoint, Request op) throws Exception {
         return send(endpoint, op).get(15, TimeUnit.SECONDS);
     }
 
@@ -79,7 +83,15 @@ final class HttpHistoryFixture {
         return call(endpoint, Request.read()).observation();
     }
 
+    View observe(String endpoint) throws Exception {
+        return call(endpoint, Request.read()).observation();
+    }
+
     CompletableFuture<Call> send(HttpApiServer endpoint, Request op) throws IOException {
+        return send(base(endpoint), op);
+    }
+
+    private CompletableFuture<Call> send(String endpoint, Request op) throws IOException {
         HttpRequest request = catalog ? serviceRequest(endpoint, op) : keyRequest(endpoint, op);
         long start = events.incrementAndGet();
         return client.sendAsync(request, HttpResponse.BodyHandlers.ofString()).thenApply(response -> {
@@ -93,6 +105,19 @@ final class HttpHistoryFixture {
             history.add(call);
             return call;
         });
+    }
+
+    /** A local read establishes convergence independently of the consistent-read history. */
+    View localKey(String endpoint, String server) throws Exception {
+        HttpResponse<String> reply = client.send(request(endpoint, KEY + "?stale").GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, reply.statusCode(), reply.body());
+        assertEquals(server, reply.headers().firstValue("X-Qraft-Answered-By").orElseThrow());
+        assertEquals("stale", reply.headers().firstValue("X-Qraft-Consistency").orElseThrow());
+        JsonNode rows = JSON.readTree(reply.body());
+        assertTrue(rows.isArray(), reply.body());
+        assertEquals(1, rows.size(), reply.body());
+        return keyView(rows.required(0));
     }
 
     void expiry(String holder, Executable expire) throws Throwable {
@@ -109,12 +134,20 @@ final class HttpHistoryFixture {
         assertTrue(LinearHistoryHelper.admits(calls), () -> "No legal order for " + calls);
     }
 
+    private static String base(HttpApiServer api) {
+        return "http://127.0.0.1:" + api.port();
+    }
+
     static HttpRequest.Builder request(HttpApiServer api, String path) {
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + api.port() + path))
+        return request(base(api), path);
+    }
+
+    private static HttpRequest.Builder request(String endpoint, String path) {
+        return HttpRequest.newBuilder(URI.create(endpoint + path))
                 .timeout(Duration.ofSeconds(12)).header("X-Qraft-Node", "host-a");
     }
 
-    private HttpRequest keyRequest(HttpApiServer api, Request op) {
+    private HttpRequest keyRequest(String api, Request op) {
         return switch (op.kind()) {
             case READ -> request(api, KEY + "?consistent").GET().build();
             case REMOVE -> request(api, KEY + "?cas=" + op.expected()).DELETE().build();
@@ -130,7 +163,7 @@ final class HttpHistoryFixture {
         };
     }
 
-    private HttpRequest serviceRequest(HttpApiServer api, Request op) throws IOException {
+    private HttpRequest serviceRequest(String api, Request op) throws IOException {
         if (op.kind() == Kind.READ) return request(api, "/v1/catalog/service/web?consistent").GET().build();
         String path = op.kind() == Kind.CAS ? "/v1/catalog/register" : "/v1/catalog/deregister";
         Map<String, ?> body = switch (op.kind()) {

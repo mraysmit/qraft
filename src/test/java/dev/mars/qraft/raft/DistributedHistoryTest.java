@@ -25,6 +25,8 @@ import dev.mars.qraft.raft.grpc.InstallSnapshotResponse;
 import dev.mars.qraft.raft.storage.RaftStorageFactory;
 import dev.mars.qraft.server.health.ManualExpiryTimeHelper;
 import dev.mars.qraft.server.http.HttpApiServer;
+import dev.mars.qraft.server.recovery.OfflineRecovery;
+import dev.mars.qraft.server.recovery.RecoveryPlan;
 import dev.mars.qraft.server.session.SessionTtlExpiry;
 import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
@@ -38,6 +40,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -81,6 +84,10 @@ class DistributedHistoryTest {
     @BeforeEach
     void start() throws Exception {
         InMemoryTransportSimulatorFixture.clearAllTransports();
+        for (String member : MEMBERS) {
+            Path source = Files.createDirectory(directory.resolve(member));
+            Files.writeString(source.resolve("server-id"), ManualRaftClusterFixture.serverIdOf(member));
+        }
         transport = new GateTransportFixture();
         a = node("a", transport, first);
         b = node("b", new InMemoryTransportSimulatorFixture("b"), second);
@@ -219,6 +226,70 @@ class DistributedHistoryTest {
             converge(b);
             assertEquals(winner, history.observe(current));
             assertEquals(winner, readReplica(old));
+        }
+        history.verify();
+    }
+
+    @Test
+    void recoveringTheSurvivorCanCommitAnUnknownWriteThatTheOriginalQuorumNeverApplied() throws Exception {
+        var history = new HttpHistoryFixture(http, false);
+        View before;
+        Request edit;
+        long tail;
+        try (var old = new HttpApiServer(0, a, first)) {
+            await(old.start());
+            assertEquals(Outcome.APPLIED, history.call(old, Request.cas(0, "acknowledged")).outcome());
+            before = history.observe(old);
+            converge(a);
+            edit = Request.cas(before.version(), "unknown");
+            IntentionalErrorsHelper.expect(RAFT_PEER_UNREACHABLE);
+            await(b.stop());
+            await(c.stop());
+            tail = a.getLastLogIndex() + 1;
+            transport.holdThrough(tail);
+            var pending = history.send(old, edit);
+            try {
+                transport.arrived.get(4, TimeUnit.SECONDS);
+                assertFalse(pending.isDone());
+            } finally {
+                transport.releaseAppends();
+            }
+            cluster.heartbeatUntilSteppedDown(a);
+            assertEquals(Outcome.UNKNOWN, await(pending).outcome());
+            assertEquals(tail, a.getLastLogIndex());
+            assertTrue(a.getCommitIndex() < tail);
+            assertEquals(before, readReplica(old));
+        }
+        await(a.stop());
+
+        Path source = directory.resolve("a");
+        Path output = directory.resolve("seed");
+        var report = OfflineRecovery.inspect(source);
+        assertTrue(report.startupRefusal().isEmpty());
+        assertEquals(ManualRaftClusterFixture.serverIdOf("a"), report.serverId());
+        assertEquals(tail, report.lastLogIndex());
+        var result = OfflineRecovery.recover(new RecoveryPlan(source, report.serverId(), output, "a", "a:9080"));
+        assertEquals(tail + 1, result.recoveryIndex());
+        assertTrue(result.recoveryTerm() > Math.max(report.lastLogTerm(), report.currentTerm()));
+        assertEquals(report, OfflineRecovery.inspect(source));
+
+        var storage = await(RaftStorageFactory.createDurable(output, true));
+        var restored = new QraftStateStore();
+        RaftNode seed = cluster.add(cluster.unconfiguredBuilder("a", MEMBERS,
+                        new InMemoryTransportSimulatorFixture("a"), restored,
+                        RaftNodeMode.durable(storage.wal(), storage.snapshots()))
+                .serverId(result.newServerId()).snapshotEnabled(false));
+        await(seed.start());
+        assertEquals(result.recoveryIndex(), seed.getCommitIndex());
+        var only = new RaftConfiguration.Server(result.newServerId(), "a", "a:9080", true);
+        assertEquals(List.of(only), seed.getConfiguration().orElseThrow().servers());
+        cluster.elect(seed);
+        try (var api = new HttpApiServer(0, seed, restored)) {
+            await(api.start());
+            View recovered = history.observe(api);
+            assertEquals(new View("unknown", tail, null, 0), recovered);
+            assertEquals(Outcome.REFUSED, history.call(api, edit).outcome());
+            assertEquals(recovered, history.observe(api));
         }
         history.verify();
     }

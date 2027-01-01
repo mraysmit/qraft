@@ -20,6 +20,10 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import dev.mars.qraft.raft.LinearHistoryHelper.Outcome;
+import dev.mars.qraft.raft.LinearHistoryHelper.Request;
+import dev.mars.qraft.raft.LinearHistoryHelper.View;
+import dev.mars.qraft.server.http.HttpApiServer;
 import dev.mars.qraft.testing.fault.IntentionalErrorsHelper;
 
 import dev.mars.qraft.raft.grpc.HeartbeatRequest;
@@ -40,6 +44,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.slf4j.LoggerFactory;
 
+import java.net.http.HttpClient;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -137,6 +142,70 @@ class GrpcRaftIntegrationTest {
             awaitTrue(() -> "over-grpc".equals(RaftTestCommandsHelper.valueOf(member.state(), "replicated")),
                     member.id() + " applies the committed command");
         }
+    }
+
+    @Test
+    void aWriteWaitsForOneReplyAndALateReplyCannotUndoTheNextWrite() throws Exception {
+        List<Member> voters = startCluster("node1", "node2", "node3");
+        Member leader = elect(voters.getFirst());
+        Member second = voters.get(1);
+        Member third = voters.get(2);
+        try (HttpClient http = HttpClient.newHttpClient();
+             var api = new HttpApiServer(0, leader.node(), leader.state());
+             var left = new GrpcLinkFixture(second.server().port());
+             var right = new GrpcLinkFixture(third.server().port())) {
+            api.start().get(5, TimeUnit.SECONDS);
+            leader.transport().useAddresses(Map.of(second.id(), "127.0.0.1:" + left.port(),
+                    third.id(), "127.0.0.1:" + right.port()));
+            var history = new HttpHistoryFixture(http, false);
+            assertEquals(Outcome.APPLIED, history.call(api, Request.cas(0, "baseline")).outcome());
+            View before = history.observe(api);
+            awaitApplied(voters, leader, before);
+            assertEquals(1, left.connectionsAccepted());
+            assertEquals(1, right.connectionsAccepted());
+            long committed = leader.node().getCommitIndex();
+
+            left.holdReplies();
+            right.holdReplies();
+            var write = history.send(api, Request.cas(before.version(), "one-reply"));
+            awaitTrue(() -> second.node().getLastLogIndex() > committed && third.node().getLastLogIndex() > committed,
+                    "both followers receive the entry while their replies are held");
+            left.awaitHeldReply();
+            right.awaitHeldReply();
+            // A connection originating at the follower is independent of the stalled reply path.
+            HeartbeatResponse reverse = third.transport().sendHeartbeat(leader.id(), HeartbeatRequest.newBuilder()
+                    .setLeaderId(third.id()).setTerm(leader.node().getCurrentTerm())
+                    .setLeaderServerId(ManualRaftClusterFixture.serverIdOf(third.id()))
+                    .setTargetServerId(ManualRaftClusterFixture.serverIdOf(leader.id())).build())
+                    .get(5, TimeUnit.SECONDS);
+            assertEquals(ManualRaftClusterFixture.serverIdOf(leader.id()), reverse.getFollowerServerId());
+            assertFalse(reverse.getAccepted(), "the leader is reachable and has not stepped down");
+            assertFalse(write.isDone());
+            assertEquals(committed, leader.node().getCommitIndex());
+
+            left.releaseReplies();
+            assertEquals(Outcome.APPLIED, write.get(5, TimeUnit.SECONDS).outcome());
+            View first = history.observe(api);
+            assertEquals("one-reply", first.value());
+            assertEquals(Outcome.APPLIED, history.call(api, Request.cas(first.version(), "newer")).outcome());
+            View latest = history.observe(api);
+            assertEquals("newer", latest.value());
+            right.releaseReplies();
+            awaitApplied(voters, leader, latest);
+            assertEquals(Outcome.REFUSED, history.call(api, Request.cas(first.version(), "retry")).outcome());
+            assertEquals(latest, history.observe(api));
+            history.verify();
+            leader.transport().useAddresses(addresses);
+        }
+    }
+
+    private static void awaitApplied(List<Member> voters, Member leader, View view) throws InterruptedException {
+        awaitTrue(() -> {
+            if (voters.stream().allMatch(voter -> voter.node().getLastApplied() >= view.version()
+                    && view.value().equals(RaftTestCommandsHelper.valueOf(voter.state(), "history")))) return true;
+            leader.timers().firePeriodic(HEARTBEAT_MS);
+            return false;
+        }, "each voter applies " + view);
     }
 
     @Test
