@@ -19,9 +19,15 @@ package dev.mars.qraft.runtime;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsExchange;
+import com.sun.net.httpserver.HttpsParameters;
+import com.sun.net.httpserver.HttpsServer;
+import dev.mars.qraft.client.NodeAnswerHelper;
 import dev.mars.qraft.client.QraftClient;
 import dev.mars.qraft.client.config.ClientConfiguration;
 import dev.mars.qraft.common.async.RaftExecutorsFixture;
+import dev.mars.qraft.common.tls.TlsMaterial;
 import dev.mars.qraft.common.tls.TlsReloader;
 import dev.mars.qraft.common.tls.TlsSettings;
 import dev.mars.qraft.raft.PeerlessTransportFixture;
@@ -36,10 +42,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -47,7 +56,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -66,6 +77,7 @@ class ClientTlsReloadTest {
     private RaftNode node;
     private HttpApiServer server;
     private QraftClient client;
+    private HttpsServer peer;
     private final ListAppender<ILoggingEvent> log = new ListAppender<>();
     private final Logger logger = (Logger) LoggerFactory.getLogger(TlsReloader.class);
 
@@ -77,6 +89,7 @@ class ClientTlsReloadTest {
             if (server != null) server.close();
             if (node != null) node.stop().get(10, TimeUnit.SECONDS);
         } finally {
+            if (peer != null) peer.stop(0);
             if (runtime != null) runtime.close().get(10, TimeUnit.SECONDS);
         }
     }
@@ -88,6 +101,59 @@ class ClientTlsReloadTest {
     private static boolean reloaderRunning() {
         return Thread.getAllStackTraces().keySet().stream()
                 .anyMatch(thread -> thread.isAlive() && thread.getName().equals("qraft-tls-reloader"));
+    }
+
+    @Test
+    void freshHeartbeatHandshakesPresentTheReplacementClientCertificate() throws Exception {
+        Path ca = fixture("ca.pem");
+        Path cert = Files.copy(fixture("client.pem"), dataRoot.resolve("client.pem"));
+        Path key = Files.copy(fixture("client.key"), dataRoot.resolve("client.key"));
+        // Both leaf certificates permit client authentication and chain to the same test CA.
+        Path nextCert = Files.copy(fixture("server-ec.pem"), dataRoot.resolve("next.pem"));
+        Path nextKey = Files.copy(fixture("server-ec.key"), dataRoot.resolve("next.key"));
+        Certificate original = leaf(cert);
+        Certificate replacement = leaf(nextCert);
+        assertTrue(!original.equals(replacement));
+        List<String> protocols = List.of("TLSv1.2");
+        TlsMaterial material = TlsMaterial.load(new TlsSettings("server.tls", ca,
+                Optional.of(fixture("server.pem")), Optional.of(fixture("server.key")), protocols));
+        material.serverContext().getServerSessionContext().setSessionTimeout(1);
+        AtomicReference<Certificate> heartbeat = new AtomicReference<>();
+        peer = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        peer.setHttpsConfigurator(new HttpsConfigurator(material.serverContext()) {
+            @Override
+            public void configure(HttpsParameters parameters) {
+                parameters.setSSLParameters(material.serverParameters(true));
+            }
+        });
+        peer.createContext("/v1/catalog", exchange -> {
+            var session = ((HttpsExchange) exchange).getSSLSession();
+            if (NodeAnswerHelper.HEARTBEAT.equals(exchange.getRequestURI().getPath())) {
+                heartbeat.set(session.getPeerCertificates()[0]);
+            }
+            session.invalidate();
+            exchange.getResponseHeaders().set("Connection", "close");
+            NodeAnswerHelper.accept(exchange);
+        });
+        peer.start();
+        client = new QraftClient(ClientConfiguration.builder()
+                .nodeName("renewing-client").dataDirectory(dataRoot.resolve("client")).address("127.0.0.1")
+                .clientPort(0).serverUrl("https://127.0.0.1:" + peer.getAddress().getPort()).heartbeatInterval(150)
+                .requestTimeoutMs(5_000).registrationRetryMinMs(100).registrationRetryMaxMs(200)
+                .tls(new TlsSettings("client.tls", ca, Optional.of(cert), Optional.of(key), protocols)).build());
+        client.useTlsReloadInterval(Duration.ofMillis(200));
+        client.start().get(10, TimeUnit.SECONDS);
+        await().atMost(Duration.ofSeconds(10)).until(() -> original.equals(heartbeat.get()));
+
+        Files.move(nextKey, key, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        Files.move(nextCert, cert, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        await().atMost(Duration.ofSeconds(10)).until(() -> replacement.equals(heartbeat.get()));
+    }
+
+    private static Certificate leaf(Path file) throws Exception {
+        try (var in = Files.newInputStream(file)) {
+            return CertificateFactory.getInstance("X.509").generateCertificate(in);
+        }
     }
 
     @Test
