@@ -401,17 +401,13 @@ export interface SessionBody {
 export function createApi(apiBasePath: string, fetcher: typeof fetch = fetch, credentials?: Credentials): QraftApi {
   const base = apiBasePath.endsWith('/') ? apiBasePath : `${apiBasePath}/`;
 
-  /** `headers` with the session's token, unless they name a secret of their own. */
-  function presenting(headers: Record<string, string>): Record<string, string> {
-    if (TOKEN_HEADER in headers) return headers;
-    const secret = credentials?.secret() ?? null;
-    return secret === null ? headers : { ...headers, [TOKEN_HEADER]: secret };
-  }
-
   async function send(path: string, headers: Record<string, string> = {}, signal?: AbortSignal,
-    accept = 'application/json', method = 'GET', payload?: unknown): Promise<Response> {
+    accept = 'application/json', method = 'GET', payload?: unknown) {
     try {
-      const init: RequestInit = { method, headers: { Accept: accept, ...presenting(headers) } };
+      // A candidate supplied by sign-in is independent of the tab's session.
+      const sessionSecret = TOKEN_HEADER in headers ? null : credentials?.secret() ?? null;
+      const init: RequestInit = { method, headers: { Accept: accept, ...headers } };
+      if (sessionSecret !== null) init.headers = { ...init.headers, [TOKEN_HEADER]: sessionSecret };
       if (payload instanceof RawBody) {
         init.headers = { ...init.headers, 'Content-Type': 'application/octet-stream' };
         init.body = payload.text;
@@ -420,7 +416,8 @@ export function createApi(apiBasePath: string, fetcher: typeof fetch = fetch, cr
         init.body = JSON.stringify(payload);
       }
       if (signal !== undefined) init.signal = signal;
-      return await fetcher(base + path, init);
+      const response = await fetcher(base + path, init);
+      return { response, sessionSecret };
     } catch (failure) {
       if (isAbort(failure)) throw failure;
       const reason = failure instanceof Error ? failure.message : String(failure);
@@ -439,13 +436,11 @@ export function createApi(apiBasePath: string, fetcher: typeof fetch = fetch, cr
     }
   }
 
-  /**
-   * The error for a refused request. A 403 `token_not_found` to a request that presented the session's secret ends
-   * the session; one to a request that named its own secret, `ownSecret`, does not.
-   */
-  function refusal(path: string, response: Response, content: unknown, ownSecret = false): ApiError {
+  /** A delayed refusal can end only the session whose token the request actually sent. */
+  function refusal(path: string, response: Response, content: unknown, sessionSecret: string | null): ApiError {
     const error = refusalOf(path, response, content);
-    if (!ownSecret && error.status === 403 && error.code === 'token_not_found' && credentials?.secret() != null) {
+    if (error.status === 403 && error.code === 'token_not_found'
+        && sessionSecret !== null && credentials?.secret() === sessionSecret) {
       credentials.onTokenNotFound(error);
     }
     return error;
@@ -474,9 +469,9 @@ export function createApi(apiBasePath: string, fetcher: typeof fetch = fetch, cr
 
   async function read<T>(path: string, schema: ZodType<T>, headers: Record<string, string> = {},
     signal?: AbortSignal, method = 'GET', payload?: unknown): Promise<Read<T>> {
-    const response = await send(path, headers, signal, 'application/json', method, payload);
+    const { response, sessionSecret } = await send(path, headers, signal, 'application/json', method, payload);
     const content = await body(path, response);
-    if (!response.ok) throw refusal(path, response, content, TOKEN_HEADER in headers);
+    if (!response.ok) throw refusal(path, response, content, sessionSecret);
     return { data: parse(path, response, schema, content), ...metaOf(response) };
   }
 
@@ -513,12 +508,12 @@ export function createApi(apiBasePath: string, fetcher: typeof fetch = fetch, cr
     options: ReadOptions): Promise<Read<T>> {
     const query = [...given, ...optionsQuery(options)];
     const path = `v1/kv/${kvPath(key)}${query.length === 0 ? '' : `?${query.join('&')}`}`;
-    const response = await send(path, scopeHeaders(scope), options.signal);
+    const { response, sessionSecret } = await send(path, scopeHeaders(scope), options.signal);
     const content = await body(path, response);
     if (response.status === 404 && ErrorEnvelopeSchema.safeParse(content).data?.code === 'key_not_found') {
       return { data: missing, ...metaOf(response) };
     }
-    if (!response.ok) throw refusal(path, response, content);
+    if (!response.ok) throw refusal(path, response, content, sessionSecret);
     return { data: parse(path, response, schema, content), ...metaOf(response) };
   }
 
@@ -534,8 +529,8 @@ export function createApi(apiBasePath: string, fetcher: typeof fetch = fetch, cr
     };
 
     const follow = async () => {
-      const response = await send(path, {}, control.signal, 'text/event-stream');
-      if (!response.ok) throw refusal(path, response, await body(path, response));
+      const { response, sessionSecret } = await send(path, {}, control.signal, 'text/event-stream');
+      if (!response.ok) throw refusal(path, response, await body(path, response), sessionSecret);
       if (response.body === null) throw closed(path, response);
       reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -672,7 +667,7 @@ export function createApi(apiBasePath: string, fetcher: typeof fetch = fetch, cr
     },
     async readiness(options = {}) {
       const path = 'health/ready';
-      const response = await send(path, {}, options.signal);
+      const { response, sessionSecret } = await send(path, {}, options.signal);
       const content = await body(path, response);
       const meta = metaOf(response);
       if (response.ok) {
@@ -683,7 +678,7 @@ export function createApi(apiBasePath: string, fetcher: typeof fetch = fetch, cr
       if (response.status === 503 && envelope.success && envelope.data.code === 'not_ready') {
         return { data: { ready: false, conditions: envelope.data.conditions ?? [] }, ...meta };
       }
-      throw refusal(path, response, content);
+      throw refusal(path, response, content, sessionSecret);
     },
   };
 }

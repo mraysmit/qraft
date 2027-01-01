@@ -159,6 +159,40 @@ describe('refusals while the signed-in operator changes', () => {
   });
 });
 
+describe('a session during service interruptions', () => {
+  it('keeps the session when the event stream has no body', async () => {
+    const { held, ended } = credentials('active');
+    const { calls, fetcher } = server(() => new Response(null, { status: 200 }));
+    await expect(watch(createApi('/proxy', fetcher, held))).rejects.toMatchObject({
+      code: 'watch_closed', retryable: true,
+    });
+    expect(calls[0]?.url).toBe('/proxy/v1/operator/events/watch?tenant=acme&namespace=prod&service=web');
+    expect(headerOf(calls[0], 'X-Qraft-Token')).toBe('active');
+    expect(ended).toEqual([]);
+  });
+
+  it('separates an unavailable server from a revoked token even with no readiness details', async () => {
+    const { held, ended } = credentials('active');
+    const { fetcher } = server(() => refused('not_ready', 503));
+    expect((await createApi('/', fetcher, held).readiness()).data).toEqual({ ready: false, conditions: [] });
+    expect(ended).toEqual([]);
+  });
+
+  it('sends a scoped event cursor and keeps credentials out of the URL and failure message', async () => {
+    const { held, ended } = credentials('active-secret');
+    const { calls, fetcher } = server(() => refused('permission_denied'));
+    const page = createApi('/', fetcher, held).events({
+      after: 'boot:8', tenant: 'acme', namespace: 'prod', session: 'session-4',
+    });
+    await expect(page).rejects.toMatchObject({
+      path: '/v1/operator/events', message: 'refused: permission_denied', code: 'permission_denied',
+    });
+    expect(calls[0]?.url).toBe('/v1/operator/events?after=boot%3A8&tenant=acme&namespace=prod&session=session-4');
+    expect(headerOf(calls[0], 'X-Qraft-Token')).toBe('active-secret');
+    expect(ended).toEqual([]);
+  });
+});
+
 describe('the access reads', () => {
   it('reads the token in use, or a secret being signed in with in its place', async () => {
     const { calls, fetcher } = server(() => json(TOKEN));

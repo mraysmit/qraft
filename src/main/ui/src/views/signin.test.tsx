@@ -167,6 +167,33 @@ describe('sign-in', () => {
     expect(presented.every((secret) => secret === 'revoked-secret'), 'every request presented the session token').toBe(true);
   });
 
+  it('identifies a token and its unresolved policy and role links by ID without displaying its secret', async () => {
+    const token = TokenSchema.parse({ ...TOKEN, description: null,
+      policies: [{ id: 'missing-policy', name: null }],
+      roles: [{ id: 'missing-role', name: null }, { id: 'role-2', name: 'operations' }] });
+    at('/ui/nowhere');
+    render(<Root bootstrap={BOOTSTRAP} api={fakeApi({ self: () => read(token, null) })}
+      session={memorySession('held-secret')} />);
+    const menu = await screen.findByLabelText('Token in use');
+    expect(menu).toHaveTextContent(token.accessorId);
+    fireEvent.click(menu);
+    const details = await screen.findByLabelText('Token details');
+    expect(details).toHaveTextContent('Policies: missing-policy');
+    expect(details).toHaveTextContent('Roles: missing-role, operations');
+    expect(document.body).not.toHaveTextContent('held-secret');
+  });
+
+  it('shows an identity-only token without suggesting that it has linked policies', async () => {
+    const token = TokenSchema.parse({ ...TOKEN, policies: [] });
+    at('/ui/nowhere');
+    render(<Root bootstrap={BOOTSTRAP} api={fakeApi({ self: () => read(token, null) })}
+      session={memorySession('held-secret')} />);
+    fireEvent.click(await screen.findByLabelText('Token in use'));
+    const details = await screen.findByLabelText('Token details');
+    expect(details).toHaveTextContent('Policies: none');
+    expect(details).toHaveTextContent('Node identity client-a');
+  });
+
   it('signs out from the token menu, forgetting the secret', async () => {
     const session = memorySession('held-secret');
     at('/ui/nowhere');

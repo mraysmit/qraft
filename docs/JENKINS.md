@@ -47,7 +47,8 @@ their defaults.
    copied to `reports/pit/`.
 4. **Default tests and coverage gates**, which also runs the frontend's Vitest tests and packages `target/qraft.jar`,
    the jar the Docker tests build their image from. Its Surefire reports go to `reports/default/` and its JaCoCo
-   reports to `coverage/`.
+   reports to `coverage/`. The Vitest summary and per-branch results go to `coverage/ui/` as JSON,
+   including when a UI assertion fails.
 5. **End-to-end tests**, reports to `reports/e2e/`.
 6. **Docker cluster tests**, `docker` and `slow` together (`GrpcRaftKeepaliveTest` is tagged `slow`), reports to
    `reports/docker/`.
