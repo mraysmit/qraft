@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -77,9 +78,20 @@ class DockerAclTest {
                 }
                 return false;
             });
-            String accessor = created.get().path("accessorId").asText();
+            String accessor = created.get().required("accessorId").asText();
+            String secret = created.get().required("secretId").asText();
+            assertFalse(accessor.isBlank());
+            assertFalse(secret.isBlank());
+            await().atMost(Duration.ofSeconds(30)).until(() -> servers.stream().allMatch(server ->
+                    status(send(server, "GET", "/v1/acl/token/self", null, secret)) == 200));
+            for (String server : servers) {
+                HttpResponse<String> self = send(server, "GET", "/v1/acl/token/self", null, secret);
+                assertEquals(200, status(self), server);
+                assertFalse(self.body().contains(secret), server);
+                assertEquals(accessor, JSON.readTree(self.body()).required("accessorId").asText(), server);
+            }
             client = SharedDockerClusterFixture.startDetachedClient(cluster, "acl-client", clientJson(),
-                    Map.of(CLIENT_TOKEN_FILE, created.get().path("secretId").asText()));
+                    Map.of(CLIENT_TOKEN_FILE, secret));
             SharedDockerClusterFixture.DetachedClient started = client;
 
             await().atMost(Duration.ofSeconds(90)).pollInterval(Duration.ofSeconds(1)).until(() ->
@@ -88,9 +100,20 @@ class DockerAclTest {
             await().atMost(Duration.ofSeconds(30)).until(() -> servers.stream().anyMatch(server ->
                     status(send(server, "DELETE", "/v1/acl/token/" + accessor, null, MANAGEMENT)) == 200));
 
+            await().atMost(Duration.ofSeconds(30)).until(() -> servers.stream().allMatch(server ->
+                    status(send(server, "GET", "/v1/acl/token/self", null, secret)) == 403));
+            for (String server : servers) {
+                HttpResponse<String> refusal = send(server, "GET", "/v1/acl/token/self", null, secret);
+                assertEquals(403, status(refusal), server);
+                assertFalse(refusal.body().contains(secret), server);
+                assertEquals("token_not_found", JSON.readTree(refusal.body()).required("code").asText(), server);
+                assertEquals(200, status(send(server, "GET", "/v1/acl/token/self", null, MANAGEMENT)), server);
+            }
             await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1)).until(() ->
-                    readiness(started) != 200);
+                    readiness(started) == 503);
             String logs = started.logs();
+            assertFalse(logs.contains(secret), "the client log contains its token");
+            assertFalse(logs.contains(MANAGEMENT), "the client log contains the management token");
             assertTrue(logs.contains("The servers refused the client's token for its heartbeat"),
                     "the client says why it is not ready");
             assertTrue(logs.contains("token_not_found"), "the revoked token is not found");

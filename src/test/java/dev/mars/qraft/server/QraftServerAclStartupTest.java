@@ -75,6 +75,7 @@ class QraftServerAclStartupTest {
                 "id", "acl-startup", "http", Map.of("port", 0),
                 "raft", Map.of("port", 0, "electionTimeoutMs", 300, "heartbeatIntervalMs", 100,
                         "storage", Map.of("path", directory.resolve("raft").toString())),
+                "security", Map.of("profile", "production"),
                 "acl", Map.of("enabled", true, "defaultPolicy", "deny",
                         "initialManagementTokenFile", secretFile.toString()),
                 "telemetry", Map.of("enabled", false))));
@@ -99,6 +100,30 @@ class QraftServerAclStartupTest {
         assertFalse(LogCapturesHelper.snapshot(captured).stream()
                 .anyMatch(event -> event.getFormattedMessage().contains(SECRET)),
                 "no log line holds the management secret");
+    }
+
+    @Test
+    void theProductionProfileReportsItsEffectivePolicyOnlyToAnAuthorisedOperator() throws Exception {
+        assertEquals(403, refusedOnceInstalled().statusCode());
+        String path = "/v1/operator/configuration";
+        HttpResponse<String> anonymous = http("GET", path, null);
+        assertEquals(403, anonymous.statusCode());
+        assertEquals("permission_denied", JSON.readTree(anonymous.body()).required("code").asText());
+        assertFalse(anonymous.body().contains("management-token"));
+        HttpResponse<String> operator = http("GET", path, SECRET);
+        assertEquals(200, operator.statusCode());
+        assertFalse(operator.body().contains(SECRET));
+        var settings = new java.util.HashMap<String, JsonNode>();
+        for (JsonNode setting : JSON.readTree(operator.body()).required("settings")) {
+            settings.put(setting.required("key").asText(), setting);
+        }
+        Map.of("server.security.profile", "production", "server.acl.enabled", "true",
+                "server.acl.defaultPolicy", "deny", "server.acl.initialManagementTokenFile",
+                directory.resolve("management-token").toString()).forEach((key, expected) -> {
+                    assertTrue(settings.containsKey(key), key);
+                    assertEquals("configured", settings.get(key).required("source").asText(), key);
+                    assertEquals(expected, settings.get(key).required("value").asText(), key);
+                });
     }
 
     @Test

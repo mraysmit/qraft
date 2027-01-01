@@ -32,6 +32,7 @@ import dev.mars.qraft.state.QraftStateStore;
 import dev.mars.qraft.state.acl.AclPolicy;
 import dev.mars.qraft.state.acl.AclSecrets;
 import dev.mars.qraft.state.acl.AclToken;
+import dev.mars.qraft.state.tenancy.TenancyCommand;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -215,8 +216,8 @@ class HttpApiServerKvTest {
     void eachTenantAndNamespaceHoldsItsOwnKeys() throws Exception {
         start(false, Set.of("kv-node"));
         send("PUT", "/v1/kv/shared", bytes("default"));
-        node.submitCommand(dev.mars.qraft.state.tenancy.TenancyCommand.createTenant("acme", "")).get(10, TimeUnit.SECONDS);
-        node.submitCommand(dev.mars.qraft.state.tenancy.TenancyCommand.createNamespace("acme", "prod", "")).get(10, TimeUnit.SECONDS);
+        node.submitCommand(TenancyCommand.createTenant("acme", "")).get(10, TimeUnit.SECONDS);
+        node.submitCommand(TenancyCommand.createNamespace("acme", "prod", "")).get(10, TimeUnit.SECONDS);
         send("PUT", "/v1/kv/shared", bytes("acme"), "X-Qraft-Tenant", "acme", "X-Qraft-Namespace", "prod");
 
         assertArrayEquals(bytes("default"), send("GET", "/v1/kv/shared?raw", null).body());
@@ -224,6 +225,47 @@ class HttpApiServerKvTest {
                 "X-Qraft-Tenant", "acme", "X-Qraft-Namespace", "prod").body());
         assertEquals(404, send("GET", "/v1/kv/shared", null, "X-Qraft-Tenant", "acme").statusCode(),
                 "the acme tenant's default namespace holds none");
+    }
+
+    @Test
+    void aScopedWriterCanOnlyReadReplaceAndDeleteItsOwnCopyOfTheSameKey() throws Exception {
+        start(true, Set.of("kv-node"));
+        for (String tenant : List.of("acme", "other")) {
+            assertInstanceOf(RaftCommandResult.Success.class,
+                    node.submitCommand(TenancyCommand.createTenant(tenant, "")).get(10, TimeUnit.SECONDS));
+            assertInstanceOf(RaftCommandResult.Success.class,
+                    node.submitCommand(TenancyCommand.createNamespace(tenant, "prod", "")).get(10, TimeUnit.SECONDS));
+        }
+        String key = "/v1/kv/app/shared";
+        String[] own = scopedWriter("acme", "prod");
+        String[] sibling = scopedWriter("acme", "default");
+        String[] other = scopedWriter("other", "prod");
+        assertEquals("true", text(send("PUT", key, bytes("own"), own)));
+        assertEquals("true", text(send("PUT", key, bytes("sibling"), sibling)));
+        assertEquals("true", text(send("PUT", key, bytes("other"), other)));
+        assertEquals("own", text(send("GET", key + "?raw", null, own)));
+
+        for (String[] target : List.of(sibling, other)) {
+            String[] outside = target.clone();
+            outside[1] = own[1];
+            assertRefused(send("GET", key + "?raw", null, outside), 403, "permission_denied");
+            assertRefused(send("PUT", key, bytes("replacement"), outside), 403, "permission_denied");
+            assertRefused(send("DELETE", key, null, outside), 403, "permission_denied");
+            assertRefused(send("DELETE", "/v1/kv/app/?recurse", null, outside), 403, "permission_denied");
+        }
+        assertEquals("true", text(send("PUT", key, bytes("updated"), own)));
+        assertEquals("updated", text(send("GET", key + "?raw", null, own)));
+        assertEquals("true", text(send("DELETE", "/v1/kv/app/?recurse", null, own)));
+        assertRefused(send("GET", key, null, own), 404, "key_not_found");
+        assertEquals("sibling", text(send("GET", key + "?raw", null, sibling)));
+        assertEquals("other", text(send("GET", key + "?raw", null, other)));
+    }
+
+    private String[] scopedWriter(String tenant, String namespace) throws Exception {
+        String writer = token("""
+                {"tenant":{"%s":{"namespace":{"%s":{"key_prefix":{"app/":{"policy":"write"}}}}}}}
+                """.formatted(tenant, namespace));
+        return new String[]{"X-Qraft-Token", writer, "X-Qraft-Tenant", tenant, "X-Qraft-Namespace", namespace};
     }
 
     @Test

@@ -166,6 +166,22 @@ class DockerDeploymentContractTest {
     }
 
     @Test
+    void imageBuildRefreshesInheritedAlpinePackages() throws IOException {
+        String dockerfile = Files.readString(Path.of("docker/Dockerfile"));
+        assertTrue(dockerfile.contains("apk upgrade --no-cache"),
+                "apk add alone leaves inherited packages at the base image's revisions");
+    }
+
+    @Test
+    void runtimeOwnershipIsLimitedToTheDataAndLogDirectories() throws IOException {
+        String dockerfile = Files.readString(Path.of("docker/Dockerfile"));
+        assertTrue(dockerfile.contains("USER qraft"));
+        assertFalse(dockerfile.contains("chown -R qraft:qraft /app"),
+                "the process must not own its executable JAR or the directory that contains it");
+        assertTrue(dockerfile.contains("chown qraft:qraft /app/logs /app/data"));
+    }
+
+    @Test
     void runtimeImageOnlyPackagesTheHostBuiltArtifact() throws IOException {
         Path root = Path.of("").toAbsolutePath();
         String dockerfile = Files.readString(root.resolve("docker/Dockerfile"));
