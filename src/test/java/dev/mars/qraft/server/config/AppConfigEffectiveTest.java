@@ -90,6 +90,34 @@ class AppConfigEffectiveTest {
     }
 
     @Test
+    void theMetricsBindAddressIsLocalUntilExplicitlyConfigured() throws Exception {
+        String key = "server.telemetry.prometheusHost";
+        AppConfig local = AppConfig.fromJson("""
+                {"version":1,"server":{"http":{"host":"0.0.0.0"}}}""");
+        Map<String, EffectiveSetting> defaults = byKey(local);
+        assertTrue(defaults.containsKey(key), "report the metrics listener address");
+        assertEquals("127.0.0.1", defaults.get(key).value());
+        assertFalse(defaults.get(key).configured());
+
+        AppConfig custom = AppConfig.fromJson("""
+                {"version":1,"server":{"telemetry":{"prometheusHost":" 192.0.2.10 "}}}""");
+        assertEquals("192.0.2.10", byKey(custom).get(key).value());
+        assertTrue(byKey(custom).get(key).configured());
+    }
+
+    @Test
+    void allThreeObservabilityServersExplicitlyAcceptScrapesFromThePrometheusContainer() throws Exception {
+        for (int i = 1; i <= 3; i++) {
+            Path file = Path.of("docker/config/three-node-observability/server" + i + ".json");
+            AppConfig server = AppConfig.fromFile(file);
+            EffectiveSetting bind = byKey(server).get("server.telemetry.prometheusHost");
+            assertTrue(bind != null && bind.configured(), file.toString());
+            assertEquals("0.0.0.0", bind.value(), file.toString());
+            assertEquals(9464, server.getPrometheusPort(), file.toString());
+        }
+    }
+
+    @Test
     void aSecretIsNeverAnswered() throws Exception {
         AppConfig config = AppConfig.fromJson("""
                 {"version":1,"server":{"id":"s-1","operator":{"token":"%s"},

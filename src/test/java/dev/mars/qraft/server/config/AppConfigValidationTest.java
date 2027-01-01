@@ -106,6 +106,15 @@ class AppConfigValidationTest {
     }
 
     @Test
+    void aSuppliedPrometheusHostMustBeNonblankText() {
+        for (String host : new String[]{"null", "false", "123", "\"  \""}) {
+            var refused = assertThrows(IllegalArgumentException.class,
+                    () -> config("\"telemetry\":{\"prometheusHost\":" + host + "}"));
+            assertEquals("server.telemetry.prometheusHost must be a string", refused.getMessage());
+        }
+    }
+
+    @Test
     void thePrometheusPortIsAFixedPort() {
         accepted("\"telemetry\":{\"prometheusPort\":1}");
         accepted("\"telemetry\":{\"prometheusPort\":65535}");
