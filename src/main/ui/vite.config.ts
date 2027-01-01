@@ -71,7 +71,8 @@ export default defineConfig({
       include: ['src/**/*.{ts,tsx}'],
       // The tests, their helpers and fixtures, and the entry point that only mounts the interface into the page.
       exclude: ['src/**/*.test.{ts,tsx}', 'src/setupTests.ts', 'src/views/testing.ts', 'src/api/fixtures.ts', 'src/main.tsx'],
-      reporter: ['text-summary', 'html', 'json-summary'],
+      reporter: ['text-summary', 'html', 'json-summary', 'json'],
+      reportOnFailure: true,
       reportsDirectory: fileURLToPath(new URL('../../../target/site/ui-coverage', import.meta.url)),
       // About three points below what the tests reached on 2026-12-12 (lines 99.4%, functions 96.4%, branches 90.1%):
       // room for ordinary change, while a new file of some 200 untested lines fails the build (decision 3).

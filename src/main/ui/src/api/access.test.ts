@@ -15,7 +15,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { ApiError, createApi, type Credentials } from './client';
+import { createSession } from '../session';
+import { ApiError, createApi, type Credentials, type QraftApi } from './client';
 import { ACL_STATUS, AUTHORIZATIONS, MANAGEMENT_TOKEN, TOKEN } from './fixtures';
 
 // UI-5 task list, Phase 1: every request presents the session's token, a token the server no longer knows ends the
@@ -96,6 +97,65 @@ describe('the session token', () => {
     expect((unknown as ApiError).code).toBe('token_not_found');
     expect(ended).toHaveLength(1);
     expect(ended[0]?.requestId).toBe('req-9');
+  });
+});
+
+/** Settle when the watch reports its first outcome, including a refusal before the stream opens. */
+function watch(api: QraftApi): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    api.watchEvents({ tenant: 'acme', namespace: 'prod', service: 'web' },
+      { onEvent: resolve, onEnd: resolve, onError: reject });
+  });
+}
+
+describe('refusals while the signed-in operator changes', () => {
+  const requests = [
+    { operation: 'a catalog read', send: (api: QraftApi) => api.nodes() },
+    { operation: 'a scoped key read', send: (api: QraftApi) => api.kvEntry('app/key', { tenant: 'acme', namespace: 'prod' }) },
+    { operation: 'a conditional write', send: (api: QraftApi) => api.kvPut('app/key', undefined, 'v', { flags: 0, cas: 8 }) },
+    { operation: 'an event watch', send: watch },
+  ];
+  for (const { operation, send } of requests) {
+    it(`keeps the replacement session when ${operation} returns a refusal for the old token`, async () => {
+      const session = createSession(null);
+      session.signIn('previous');
+      const { calls, fetcher } = server(() => refused('token_not_found'));
+      const api = createApi('/', fetcher, {
+        secret: session.secret,
+        onTokenNotFound: () => session.expire('revoked'),
+      });
+
+      // The fetcher records the request synchronously. Its response arrives in a later microtask.
+      const first = send(api);
+      expect(headerOf(calls[0], 'X-Qraft-Token')).toBe('previous');
+      session.signOut();
+      session.signIn('replacement');
+      await expect(first).rejects.toMatchObject({ status: 403, code: 'token_not_found' });
+      expect(session.secret()).toBe('replacement');
+      expect(session.ended()).toBeNull();
+
+      await expect(send(api)).rejects.toMatchObject({ status: 403, code: 'token_not_found' });
+      expect(headerOf(calls[1], 'X-Qraft-Token')).toBe('replacement');
+      expect(session.secret()).toBeNull();
+      expect(session.ended()).toBe('revoked');
+    });
+  }
+
+  it('cannot expire a new session with an anonymous request or an explicit sign-in attempt', async () => {
+    const session = createSession(null);
+    const { calls, fetcher } = server(() => refused('token_not_found'));
+    const api = createApi('/', fetcher, {
+      secret: session.secret,
+      onTokenNotFound: () => session.expire('revoked'),
+    });
+    const anonymous = api.tenants();
+    session.signIn('current');
+    await expect(anonymous).rejects.toMatchObject({ code: 'token_not_found' });
+    expect(headerOf(calls[0], 'X-Qraft-Token')).toBeNull();
+    expect(session.secret()).toBe('current');
+    await expect(api.self({ secret: 'current' })).rejects.toMatchObject({ code: 'token_not_found' });
+    expect(session.secret()).toBe('current');
+    expect(session.ended()).toBeNull();
   });
 });
 

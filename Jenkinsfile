@@ -125,6 +125,10 @@ if [[ -d target/site/jacoco ]]; then
     mkdir -p coverage
     cp -a target/site/jacoco/. coverage/
 fi
+if [[ -f target/site/ui-coverage/coverage-summary.json ]]; then
+    mkdir -p coverage/ui
+    cp target/site/ui-coverage/coverage-{summary,final}.json coverage/ui/
+fi
 '''
                 }
             }
