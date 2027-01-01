@@ -322,7 +322,7 @@ class QraftClientTest {
             assertEquals(1, scheduler.pendingCount(), "exactly one registration retry is scheduled");
             assertEquals(0, heartbeats.get());
 
-            scheduler.advance(RETRY_WINDOW);
+            scheduler.advance(scheduler.nextDelay());
             awaitTrue(() -> scheduler.pendingCount() == 2, "reconciliation and heartbeat are scheduled");
             assertEquals(2, registrations.get(), "registration is retried once");
             assertTrue(client.localApi().isReady(), "successful retry must make the client ready");
@@ -470,7 +470,7 @@ class QraftClientTest {
             assertEquals(1, heartbeats.get());
             assertFalse(client.localApi().isReady(), "a forgotten client is not ready");
 
-            scheduler.advance(RETRY_WINDOW);
+            scheduler.advance(scheduler.nextDelay());
             awaitTrue(() -> registrations.get() == 2 && client.localApi().isReady(),
                     "the retry registers the client again");
             scheduler.advance(heartbeatInterval);
@@ -529,13 +529,16 @@ class QraftClientTest {
             // While the other node holds the name, each attempt is refused and the client tries again later.
             for (int attempt = 2; attempt <= 3; attempt++) {
                 int expected = attempt;
-                scheduler.advance(RETRY_WINDOW);
+                // A fast HTTP reply can enqueue another retry before advance returns. Stop at this deadline.
+                assertEquals(Duration.ofMillis(10), scheduler.nextDelay());
+                scheduler.advance(scheduler.nextDelay());
                 awaitTrue(() -> registrations.get() == expected && scheduler.pendingCount() == 3,
                         "refused attempt " + expected + " schedules another");
                 assertFalse(client.localApi().isReady());
             }
 
-            scheduler.advance(RETRY_WINDOW);
+            assertEquals(Duration.ofMillis(20), scheduler.nextDelay());
+            scheduler.advance(scheduler.nextDelay());
             awaitTrue(() -> registrations.get() == 4 && client.localApi().isReady(),
                     "once the name is free again, the client registers and is ready");
         } finally {
@@ -1268,9 +1271,6 @@ class QraftClientTest {
         object.fieldNames().forEachRemaining(names::add);
         return names;
     }
-
-    /** A retry window longer than any delay the retry policy of {@link #manuallyTimedClient} produces. */
-    private static final Duration RETRY_WINDOW = Duration.ofMillis(100);
 
     private QraftClient manuallyTimedClient(ClientConfiguration config) {
         return new QraftClient(config, new ServerRetryPolicy(10, 100, () -> 0.0), Clock.systemUTC(),
