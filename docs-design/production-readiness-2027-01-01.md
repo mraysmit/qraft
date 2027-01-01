@@ -3,7 +3,8 @@
 The [stabilisation review](stabilisation-review-2026-12-31.md) closed 24 findings on build 142.
 This programme asks what else could prevent a safe release. The first phase covers distributed
 correctness (P1) and the effectiveness of its tests (P13). The second covers network and process
-failure (P2) and disaster recovery (P7). The [single-host results](#measurements-on-the-jenkins-host)
+failure (P2) and disaster recovery (P7). The third covers [security and isolation](#p3-security-and-isolation)
+(P3). The [single-host results](#measurements-on-the-jenkins-host)
 need a [separate-host rehearsal](#rehearsal-on-separate-hosts) before a deployment decision.
 
 ## P1. Distributed correctness
@@ -232,18 +233,117 @@ shutdown separately in P10.
    membership before and after recovery. Investigate any unexplained outcome or disagreement.
    Accept the deployment only after comparing measured recovery and data loss with its targets.
 
+## P3. Security and isolation
+
+### What the checks establish
+
+| Check | Evidence required |
+|---|---|
+| Production settings | [A running server](../src/test/java/dev/mars/qraft/server/QraftServerAclStartupTest.java) accepts its file-backed management token. An anonymous configuration read returns `403 permission_denied`. An authorised read reports the configured production profile, enabled ACLs, deny policy and management file path. Its body and the server log omit the token value. [Configuration tests](../src/test/java/dev/mars/qraft/server/config/AppConfigAclTest.java) reject open production profiles. |
+| Isolation | [The HTTP KV test](../src/test/java/dev/mars/qraft/server/http/HttpApiServerKvTest.java) puts the same key in three populated scopes. A writer can read, replace and recursively delete its own copy. Raw reads, writes, single and recursive deletes outside that scope must return `403 permission_denied`. The other tenant and the sibling namespace must still return their original bytes. [Catalog checks](../src/test/java/dev/mars/qraft/server/http/HttpApiServerAclEnforcementTest.java) also cover service names, replacement and filtered reads. |
+| Revocation | [Three Docker servers](../src/test/java/dev/mars/qraft/raft/DockerAclTest.java) must first return the same accessor for a valid token, then all answer `403 token_not_found` after deletion. The management token must still work on each replica. Require an actual client readiness response of 503 and check its explanation and log for disclosure. |
+| Renewal | [Server handshakes](../src/test/java/dev/mars/qraft/server/QraftServerTlsReloadTest.java) must observe the changed certificate on both HTTPS and Raft. [Client heartbeats](../src/test/java/dev/mars/qraft/runtime/ClientTlsReloadTest.java) use mutual TLS with a test peer that closes each connection. Compare the peer certificate before and after live replacement against the two fixture certificates. A reload log alone cannot establish what a peer received. |
+| Secrets | [Storage recovery](../src/test/java/dev/mars/qraft/raft/AclSecretStorageTest.java) exercises token lookup and checks WAL and snapshot contents. [The release JAR test](../src/test/java/dev/mars/qraft/runtime/PackagedSecretsEndToEndTest.java) reads every entry, including UI assets, checking sensitive names, the Docker management fixture and a marker from each test private key. |
+| Runtime image | [The Docker test](../src/test/java/dev/mars/qraft/raft/DockerRuntimeImageTest.java) runs the built image without a network or host mounts, as its default user. Check UID and GID 1001, the application directory contents, read and write permissions and the JAR digest against `target/qraft.jar`. Record the JRE, Alpine release and installed source package revisions. |
+
+Qraft, like [Consul](https://developer.hashicorp.com/consul/docs/secure/acl), authorises requests with
+tokens and policies. The [Raft transport](https://pkg.go.dev/github.com/hashicorp/raft#NetworkTransport)
+has a separate job. Verify peer authentication independently of HTTP permissions.
+
+### Findings and regression evidence
+
+| Jenkins build | Observation and disposition |
+|---|---|
+| 147 | Both [dependency checks](../src/test/java/dev/mars/qraft/runtime/ResolvedDependenciesTest.java) found the reviewed versions in the real test class path and npm lockfile. Build 146 had 11 matches among 72 third-party Java packages. All ten npm findings were development tools, with two locked versions of one package. The runtime npm check was clear. |
+| 148 | Both dependency checks passed. Image tests detected the missing package refresh and recursive application ownership. Three metrics tests failed on a missing `BoundLongCounter` and the HTTP test recorded zero requests. Importing the matching OpenTelemetry stable and alpha dependencies together restored all four tests in 149. [The image](../docker/Dockerfile) now upgrades the base packages and grants ownership only of data and logs. |
+| 149–150 | A running client logged renewal while its peer still observed the original RSA certificate over 68 heartbeat connections in 150. The [direct session check](../src/test/java/dev/mars/qraft/common/tls/TlsMaterialReloadTest.java) found the original identity still resumable. [Successful renewal](../src/main/java/dev/mars/qraft/common/tls/TlsMaterial.java) now invalidates cached sessions in the Java HTTPS contexts. A rejected key pair leaves the prior sessions intact. Both tests passed in 151. |
+| 149 | A [journal test](../src/test/java/dev/mars/qraft/common/events/EventJournalTest.java) filled a 16-slot queue before the second consumer had taken event one. The test now waits for both independent consumers before the burst, checks all delivered sequences and releases the blocked consumer even on failure. |
+| 151, 153 | The three-server scrape test timed out. The Prometheus exporter changed its default bind address from all interfaces to localhost. The configuration tests showed that operators could neither select nor inspect the address. `server.telemetry.prometheusHost` defaults to `127.0.0.1`. The three observability servers explicitly bind the metrics listener to all container interfaces. Follow the [upgrade instructions](../docs/OPERATIONS.md#metrics) for remote scrapers. |
+| 152 | All five [session tests](../src/main/ui/src/api/access.test.ts) reproduced a late refusal signing out a different operator. The [HTTP client](../src/main/ui/src/api/client.ts) now compares the session credential it actually sent with the one in use when the response arrives. A refused sign-in candidate or anonymous request cannot expire a session. The original request still reports the refusal. |
+| 154 | Two consecutive refusals occurred within one 100 ms step of the [registration test](../src/test/java/dev/mars/qraft/client/QraftClientTest.java). Its manual scheduler runs every task due by the end of that step, including new retries. The test now advances to one deadline at a time and checks the 10, 10 and 20 ms sequence. The runtime uses separate scheduled waits. |
+
+### Dependency and image checks
+
+On 1 January 2027, [OSV](https://osv.dev/docs/) returned no matches for the 71 third-party Maven
+coordinates in the shade output of build 155 or its 43 Alpine 3.24 source packages. The separately maintained
+`io.github.mraysmit:raftlog-core` JAR is outside the third-party count. [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/)
+returned zero matches for the full UI lockfile and for the production selection. The old local
+image was a separate observation. Its matched packages were BusyBox, Expat, OpenSSL, SQLite and zlib.
+Use [the dependency inventory](../OPEN_SOURCE_USAGE.md) for the versions and redistribution checks.
+
+To repeat the checks, collect the group, artifact and version of each third-party JAR from Maven's
+`Including ... in the shaded jar` messages. Query OSV using ecosystem `Maven`. From the Docker test's
+`alpine-release` and `alpine-origin` lines, use the distribution's major and minor series, for example
+`Alpine:v3.24`, and every distinct source package and version pair. Require a complete response to
+each query. Run `npm audit --package-lock-only --ignore-scripts` under `src/main/ui`, then repeat with
+`--omit=dev`. Submit only public package names and versions. The regression tests catch the specific
+versions seen in build 146. Fresh advisory checks are necessary for each candidate.
+
+The build 155 container used [SapMachine 27.0.1.1](https://github.com/SAP/SapMachine/releases/tag/sapmachine-27.0.1.1)
+on Alpine 3.24.4. The version matched the latest stable SapMachine 27 release listed on the review date.
+The JAR inside the image and the one the build packaged had SHA-256 `c505a81678a92c6eaf5d64d98bc6dfab80a01a33e5941f57fa182da191cb370d`.
+The package checks cover known advisories in the queried inventories. Check the JRE, other build tools
+and separately deployed monitoring images against their own release inventories on each upgrade.
+
+### Build 155 and log audit
+
+Jenkins checked out `e046d6f16149fb20f298225eb794bae5327e711a`. All 3,186 tests passed with no skips.
+The three-server Prometheus query returned three healthy targets and the span metrics query returned data.
+The server logs showed the configured metrics address on all three containers. The six announced
+observability ports matched their actual published ports.
+
+| Suite | Passed | Branches | Lines |
+|---|---:|---:|---:|
+| Default Java | 2,532 | 8,354 / 9,228 (90.53%) | 16,901 / 17,852 (94.67%) |
+| UI | 511 | 2,408 / 2,667 (90.28%) | 2,419 / 2,445 (98.93%) |
+| End-to-end | 39 | — | — |
+| Docker and slow | 104 | — | — |
+
+Vitest 4 reports a different set of branches and statements from Vitest 3. Build 151 measured
+89.69% UI branches after the change. Additional tests cover credential changes, policy and role
+display, scope prefixes and interrupted watches. Coverage thresholds and exclusions are unchanged.
+The [Jenkins archive](../docs/JENKINS.md) now includes the UI summary and branch data.
+
+The build 155 audit covered 387,171 lines in 957 files, including 26 helper logs, 178 Docker logs
+and 355 XML and text report pairs. All twelve keyword matches were compiler help, a UI test name,
+video event names or successful WAL recovery. The attributed Tempo startup failure was followed
+by completed WAL replay. No unexplained errors or stack traces remained. As in build 146, ten
+clients warned of incomplete deregistration during teardown. Each tried all three servers for
+both service and node deregistration and ended with a transport failure. Keep the client-first
+shutdown rehearsal in P10.
+
+A separate byte search across 1,930 retained files found none of 11 distinct fixture markers.
+These covered the test management and operator tokens, the durable ACL test secrets and a line
+from each of five test keys. This check detects those values only. It cannot certify the absence
+of arbitrary secrets in a deployment.
+
+### Limits to check at deployment
+
+- The production profile requires ACLs and default deny. Enable and verify TLS separately on HTTPS
+  and Raft. Restrict the plain HTTP client listener to trusted callers. Qraft does not check certificate
+  revocation. Existing connections can retain the old certificate until they close.
+- Server convergence after deletion does not measure immediate rejection by every client.
+  [The resolver test](../src/test/java/dev/mars/qraft/client/acl/ClientAclResolverTest.java) checks both
+  sides of the default 30-second cache boundary with a reachable server. When servers are unavailable,
+  the default `extend-cache` can keep a cached grant beyond that interval. Choose the
+  [outage policy](../docs/OPERATIONS.md#enable-acls-on-a-new-cluster) before setting a revocation objective.
+- For each release rebuild with fresh base metadata and package layers. Check the actual deployment
+  image digest, its JRE, mounted files, listener reachability and the effective configuration at each
+  server. Repeat [certificate renewal](../docs/OPERATIONS.md#certificate-renewal) and token revocation
+  using the deployment's trust chain, cache policy and long-lived connections.
+
 ## Verification still needed for a release decision
 
 Use isolated data, release artifacts and a representative deployment. Record the expected load,
 topology, supported upgrade paths, latency and availability objectives, maximum acceptable data
-loss and time to restore service before measuring them. P2 and P7 have single-host evidence above. The remaining criteria require
+loss and time to restore service before measuring them. P2, P3 and P7 have single-host evidence above. The remaining criteria require
 deployment measurements.
 
 | Order | Verification | Evidence needed |
 |---|---|---|
 | P2 | Network partitions and process failure | Repeat the [Jenkins scenarios](#p2-network-partitions-and-process-failure) across independent hosts. Verify timing and convergence under the target workload. |
 | P7 | Disaster recovery | Repeat both [recovery drills](#p7-disaster-recovery) with the deployment backup, storage and workload. Include retrieval, operator response and client restoration in the outage measurement. |
-| P3 | Security and isolation | Check effective production settings, access across tenants and namespaces, token revocation, certificate renewal and secret handling in logs and artifacts. Resolve dependency and image findings. |
+| P3 | Security and isolation | Repeat the [deployment checks](#limits-to-check-at-deployment) with the release image, private network, trust chain and cache policy. Confirm revocation timing and restrict access to metrics. |
 | P4 | Performance and capacity | Record throughput and tail latency under representative read, write, watch and session loads. Repeat while a follower catches up and while snapshots run. Establish usable headroom. |
 | P5 | Resource exhaustion | Bound CPU, memory, file descriptors and disk space. Verify backpressure, readiness, fencing, shutdown, durable restart and return to normal load. |
 | P8 | Compatibility | Exercise supported mixed versions, old storage, snapshots, API clients and configuration. Rehearse the documented rollback or restore boundary. |
