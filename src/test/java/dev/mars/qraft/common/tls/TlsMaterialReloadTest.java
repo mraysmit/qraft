@@ -107,6 +107,29 @@ class TlsMaterialReloadTest {
     }
 
     @Test
+    void aSuccessfulReloadRetiresClientSessionsAndARefusedOnePreservesThem() throws Exception {
+        place("ca.pem", "client.pem", "client.key");
+        TlsMaterial caller = TlsMaterial.load(new TlsSettings("client.tls", ca, Optional.of(cert), Optional.of(key),
+                List.of("TLSv1.2")));
+        TlsMaterial server = TlsMaterialTest.material("ca.pem", "server.pem", "server.key");
+        try (Listener listener = new Listener(server, true)) {
+            assertEquals("RSA", listener.serverKeyAlgorithm(caller));
+            var sessions = caller.clientContext().getClientSessionContext();
+            var ids = java.util.Collections.list(sessions.getIds());
+            assertTrue(!ids.isEmpty(), "the original connection left a resumable session");
+            Files.copy(TlsMaterialTest.fixture("server-ec.key"), key, StandardCopyOption.REPLACE_EXISTING);
+            assertThrows(IllegalStateException.class, caller::reload);
+            assertTrue(ids.stream().anyMatch(id -> sessions.getSession(id) != null));
+
+            Files.copy(TlsMaterialTest.fixture("server-ec.pem"), cert, StandardCopyOption.REPLACE_EXISTING);
+            caller.reload();
+            assertTrue(ids.stream().allMatch(id -> sessions.getSession(id) == null),
+                    "a new connection could resume a session authenticated with the old certificate");
+            assertEquals("RSA", listener.serverKeyAlgorithm(caller));
+        }
+    }
+
+    @Test
     void aTrustOnlyClientStaysWithoutAPresentableIdentityOnReload() {
         var client = TlsMaterialTest.material("ca.pem", null, null);
         client.reload();

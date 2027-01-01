@@ -55,6 +55,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -119,6 +120,7 @@ class ClientTlsReloadTest {
                 Optional.of(fixture("server.pem")), Optional.of(fixture("server.key")), protocols));
         material.serverContext().getServerSessionContext().setSessionTimeout(1);
         AtomicReference<Certificate> heartbeat = new AtomicReference<>();
+        Set<InetSocketAddress> connections = ConcurrentHashMap.newKeySet();
         peer = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         peer.setHttpsConfigurator(new HttpsConfigurator(material.serverContext()) {
             @Override
@@ -129,11 +131,16 @@ class ClientTlsReloadTest {
         peer.createContext("/v1/catalog", exchange -> {
             var session = ((HttpsExchange) exchange).getSSLSession();
             if (NodeAnswerHelper.HEARTBEAT.equals(exchange.getRequestURI().getPath())) {
+                connections.add(exchange.getRemoteAddress());
                 heartbeat.set(session.getPeerCertificates()[0]);
             }
             session.invalidate();
             exchange.getResponseHeaders().set("Connection", "close");
-            NodeAnswerHelper.accept(exchange);
+            if ("GET".equals(exchange.getRequestMethod())) {
+                NodeAnswerHelper.send(exchange, 200, "[]");
+            } else {
+                NodeAnswerHelper.accept(exchange);
+            }
         });
         peer.start();
         client = new QraftClient(ClientConfiguration.builder()
@@ -147,7 +154,11 @@ class ClientTlsReloadTest {
 
         Files.move(nextKey, key, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         Files.move(nextCert, cert, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        await().atMost(Duration.ofSeconds(10)).until(() -> replacement.equals(heartbeat.get()));
+        await().atMost(Duration.ofSeconds(10)).until(() -> connections.size() > 1);
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertTrue(replacement.equals(heartbeat.get()), () -> "Peer observed "
+                        + heartbeat.get().getPublicKey().getAlgorithm() + " after " + connections.size()
+                        + " heartbeat connections, expected the renewed EC certificate"));
     }
 
     private static Certificate leaf(Path file) throws Exception {

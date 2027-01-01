@@ -190,17 +190,20 @@ class EventJournalTest {
         journal.subscribe(EventCursor.start(BOOT), EventFilter.all(), slow);
         journal.subscribe(EventCursor.start(BOOT), EventFilter.all(), fast);
 
-        publish(1);
-        assertTrue(slow.received.await(10, TimeUnit.SECONDS), "the slow subscriber holds the first event");
-        // A burst no larger than a queue: the fast subscriber, which has taken event 1, has room for all of it, and the
-        // slow one's queue fills with events 2 to 17 while its consumer is held.
-        long started = System.nanoTime();
-        publish(16);
-        assertTrue(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started) < 5, "publication did not wait");
-        awaitCount(fast, 17);
-        assertFalse(slow.end.isDone(), "a full queue is not yet an overflow");
-        publish(1);
-        release.countDown();
+        try {
+            publish(1);
+            assertTrue(slow.received.await(10, TimeUnit.SECONDS), "the slow subscriber holds the first event");
+            // Both queues must be empty before the burst. Either consumer can run first.
+            awaitCount(fast, 1);
+            long started = System.nanoTime();
+            publish(16);
+            assertTrue(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started) < 5, "publication did not wait");
+            awaitCount(fast, 17);
+            assertFalse(slow.end.isDone(), "a full queue is not yet an overflow");
+            publish(1);
+        } finally {
+            release.countDown();
+        }
 
         SubscriptionEnd overflow = slow.end.get(10, TimeUnit.SECONDS);
         assertEquals(SubscriptionEnd.Reason.OVERFLOW, overflow.reason(), "event 18 found its queue full");
@@ -209,6 +212,7 @@ class EventJournalTest {
         assertEquals(17, slow.sequences.size(), "it took what it had queued before ending");
         assertTrue(fast.received.await(10, TimeUnit.SECONDS));
         assertEquals(18, fast.sequences.size(), "the other subscriber received every event");
+        for (int i = 0; i < fast.sequences.size(); i++) assertEquals(i + 1L, fast.sequences.get(i));
     }
 
     @Test
