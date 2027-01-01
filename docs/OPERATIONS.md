@@ -543,7 +543,14 @@ A server and a client check their TLS files every 30 seconds and take up new mat
 2. Watch the log. A reload is logged at INFO: `server.tls reloaded: certificate CN=..., valid until ...`. A refused
    reload is logged at WARN, `... was not reloaded, and the material in use stays: ...`, and the old material stays
    in use.
-3. New connections use the new certificate; connections already open keep theirs until they close.
+3. Verify the new certificate on a fresh full handshake. A successful reload invalidates the cached
+   sessions in Qraft's Java HTTPS contexts. Open connections retain their identity until they close.
+   A refused reload preserves the old sessions. Check the certificate seen on a new client heartbeat
+   and on the HTTPS and Raft listeners. A reload log alone cannot confirm the peer's view.
+4. When an old credential must stop working immediately, account for connection reuse and session
+   resumption. The Java session cache does not cover stateless tickets or the separate gRPC contexts.
+   Replacing a leaf certificate does not revoke it. Where old trust must end, remove that trust after
+   migrating peers, drain and restart affected endpoints in turn and verify the old chain is refused.
 
 To change the CA: add the new CA to every `caFile` first, then renew every certificate, then remove the old CA.
 

@@ -20,6 +20,8 @@ import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSessionContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedKeyManager;
@@ -55,12 +57,12 @@ import java.util.regex.Pattern;
  *
  * <p>The contexts, and the managers a TLS stack that builds its own takes, use reloading managers (certificate
  * reloading list, decision 1): {@link #reload()} reads the files again, checks them as {@link #load} does, and swaps
- * the trust and the key material together, so that every handshake after it uses the new material. A reload that
- * fails a check is refused, and the material in use stays.
+ * the trust and the key material together. Full handshakes use the new material. On success the contexts here
+ * retire their cached sessions. A refused reload keeps both the old material and its sessions.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-11-07
- * @version 1.0
+ * @version 1.1
  */
 public final class TlsMaterial {
     private static final Pattern PEM_BLOCK = Pattern.compile(
@@ -118,6 +120,21 @@ public final class TlsMaterial {
         trust.swap(next.trust());
         if (keys != null) keys.swap(next.keys());
         certificate = next.certificate();
+        invalidateSessions(clientContext.getClientSessionContext());
+        if (serverContext != null) invalidateSessions(serverContext.getServerSessionContext());
+    }
+
+    /**
+     * A resumed connection can reuse the previous identity without consulting either manager.
+     * Invalidation prevents reuse and leaves established connections open. A session can expire
+     * between the enumeration and the lookup.
+     */
+    private static void invalidateSessions(SSLSessionContext sessions) {
+        var ids = sessions.getIds();
+        while (ids.hasMoreElements()) {
+            SSLSession session = sessions.getSession(ids.nextElement());
+            if (session != null) session.invalidate();
+        }
     }
 
     private static Read read(TlsSettings settings) {
