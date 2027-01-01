@@ -850,9 +850,10 @@ same procedure rebuilds a whole lost cluster from a backup.
 
 What it gives you:
 
-- The seed holds every entry in the source directory. From a surviving directory, that is everything the survivor
-  had. From a backup, it is exactly what preceded the copy; anything committed later is lost, including writes
-  clients were told succeeded. Clients must register again what they wrote after the backup.
+- The seed commits the entries retained in the chosen directory. A write that returned `503 outcome_unknown`
+  may have reached the survivor's log without reaching a majority. Recovery can make that write visible.
+  Conversely, a client may have received a success for a write missing from that directory. A backup excludes
+  every later write. Keep client receipts separately so you can identify both cases before resuming traffic.
 - The old server IDs never return. The seed and the servers that join it refuse appends, snapshots and campaigns
   meant for the old IDs, and the old configuration counts no reply from the new ones. A server that receives an
   answer from an unexpected server ID logs `Ignoring ... from X with server ID Y, which is not the configured
@@ -955,6 +956,18 @@ It is not an upgrade or migration tool, and not a way to change membership while
    - `/raft/status` shows it as leader, with its new server ID;
    - `list-peers` lists only the seed, as a voter;
    - the registrations you expect are present, and a test write commits.
+
+   **Reconcile the recovered state before reopening traffic.** From the new leader, use consistent reads to
+   compare the affected keys and service instances with the values and versions recorded by clients. Examine
+   both acknowledged writes and requests with uncertain outcomes. For example, if a write against version 3
+   timed out and the recovered key already has the intended value at version 4, replaying it would be wrong.
+   Reconcile missing changes in their original order, using fresh preconditions from the restored state.
+   Have clients re-register any required services absent from the recovered catalog. Do not replay a queue of
+   old writes blindly. Preserve the source and the reconciliation record.
+
+   For a rehearsal, time the interval from the start of the outage until a new write succeeds and a consistent
+   read confirms it. Record separately when all voters are healthy and traffic resumes. Count missing acknowledged writes
+   from client receipts. The difference between two Raft log indexes also includes internal entries.
 
 5. **Rejoin the others empty.** For each remaining server, wipe its data directory (the old one is evidence you may
    now discard), then start it with its usual configuration. It gets a new server ID, joins the seed and is promoted.
