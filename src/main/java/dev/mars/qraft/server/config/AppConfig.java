@@ -60,7 +60,7 @@ import static dev.mars.qraft.common.config.JsonSettings.requiredObject;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-03-15
- * @version 2.2
+ * @version 2.3
  */
 public final class AppConfig {
     /** Loading and parsing configuration must not initialize Logback before its directory is selected. */
@@ -129,7 +129,8 @@ public final class AppConfig {
 
     private record Cleanup(boolean enabled, long failureTimeoutMs, long intervalMs, int minVoters) { }
 
-    private record Telemetry(boolean enabled, String otlpEndpoint, int prometheusPort, String serviceName) { }
+    private record Telemetry(boolean enabled, String otlpEndpoint, String prometheusHost, int prometheusPort,
+                             String serviceName) { }
 
     private record Shutdown(long drainTimeoutMs, long timeoutMs) { }
 
@@ -189,7 +190,7 @@ public final class AppConfig {
         rejectUnknown(snapshot, "server.raft.snapshot", "enabled", "threshold", "checkIntervalMs");
         rejectUnknown(io, "server.raft.io", "poolSize", "queueSize");
         rejectUnknown(telemetry, "server.telemetry", "enabled", "otlpEndpoint",
-                "prometheusPort", "serviceName");
+                "prometheusHost", "prometheusPort", "serviceName");
         rejectUnknown(shutdown, "server.shutdown", "drainTimeoutMs", "timeoutMs");
         rejectUnknown(health, "server.health", "expiryIntervalMs", "nodeTtlMs", "nodeReapAfterMs");
         rejectUnknown(ui, "server.ui", "enabled", "path", "devAssetsDirectory");
@@ -220,6 +221,7 @@ public final class AppConfig {
                 optionalInt(io, "server.raft.io", "queueSize", 1000));
         Telemetry telemetrySettings = new Telemetry(optionalBoolean(telemetry, "server.telemetry", "enabled", true),
                 optionalText(telemetry, "server.telemetry", "otlpEndpoint", "http://localhost:4317"),
+                optionalText(telemetry, "server.telemetry", "prometheusHost", "127.0.0.1"),
                 optionalInt(telemetry, "server.telemetry", "prometheusPort", 9464),
                 optionalText(telemetry, "server.telemetry", "serviceName", "qraft-server"));
         Shutdown shutdownSettings = new Shutdown(optionalLong(shutdown, "server.shutdown", "drainTimeoutMs", 5000),
@@ -296,6 +298,7 @@ public final class AppConfig {
         String endpoint = getRedactedOtlpEndpoint();
         list.add(new EffectiveSetting("server.telemetry.otlpEndpoint", endpoint,
                 configured.contains("server.telemetry.otlpEndpoint"), !endpoint.equals(getOtlpEndpoint())));
+        add.accept("server.telemetry.prometheusHost", getPrometheusHost());
         add.accept("server.telemetry.prometheusPort", getPrometheusPort());
         add.accept("server.telemetry.serviceName", getServiceName());
         add.accept("server.shutdown.drainTimeoutMs", getShutdownDrainTimeoutMs());
@@ -472,6 +475,7 @@ public final class AppConfig {
             return "<invalid endpoint>";
         }
     }
+    public String getPrometheusHost() { return settings.telemetry().prometheusHost(); }
     public int getPrometheusPort() { return settings.telemetry().prometheusPort(); }
     public String getServiceName() { return settings.telemetry().serviceName(); }
     /**

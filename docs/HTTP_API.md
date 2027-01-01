@@ -21,7 +21,7 @@ The server's admin interface, when enabled, is served on the same listener as th
 
 A server also has listeners that are not part of this API: the Raft port (`server.raft.port`, default `9080`), which
 carries write forwarding between servers (section 3), and, with telemetry enabled, a Prometheus listener
-(`server.telemetry.prometheusPort`, default `9464`).
+(`server.telemetry.prometheusHost` and `server.telemetry.prometheusPort`, default `127.0.0.1:9464`).
 
 ### 1.2 Requests and answers
 

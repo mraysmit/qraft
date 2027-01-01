@@ -403,7 +403,15 @@ Each needs `operator:read` with ACLs enabled. [HTTP_API.md](HTTP_API.md) has the
 ### Metrics
 
 With `server.telemetry.enabled` (the default), a server exports metrics for Prometheus at
-`http://<server>:<server.telemetry.prometheusPort>/metrics`, port 9464 by default. Prometheus sees each name with
+a separate HTTP endpoint, `http://127.0.0.1:9464/metrics` by default. This listener has no API ACLs or TLS.
+
+**Upgrade with remote scrapers.** Earlier builds listened on all interfaces. Set
+`server.telemetry.prometheusHost` to a reachable private interface on each upgraded server and
+keep `server.telemetry.prometheusPort` reachable only from trusted scrapers. Older binaries reject
+the new field. Use the matching configuration for each binary during a rolling upgrade or rollback.
+Confirm each target is up in Prometheus before moving to the next server.
+
+Prometheus sees each name with
 underscores for dots and the unit and `_total` suffixes the exporter adds, such as
 `qraft_catalog_registrations_total`. No label names a service, key, session or node. Useful series:
 

@@ -287,13 +287,17 @@ sh ./start-observability.sh clean
 
 The stack alone serves Qraft servers that run on this machine, outside Docker. In each server's file set
 `server.telemetry.enabled` to `true` and `server.telemetry.otlpEndpoint` to `http://localhost:4317`.
-Prometheus scrapes `server.telemetry.prometheusPort` on this machine at 9464 for one server, and at 9471,
-9472 and 9473 for three.
+Bind `server.telemetry.prometheusHost` to a host address reachable from the Prometheus container.
+The default `127.0.0.1` accepts local scrapes only. Restrict access to the metrics listener to the
+scraper. Prometheus uses `server.telemetry.prometheusPort` on this machine at 9464 for one server,
+and at 9471, 9472 and 9473 for three.
 
 ### The stack with three servers
 
 `compose/docker-compose-observability-cluster.yml` runs the same stack with three servers that report to it,
-using `config/three-node-observability/`. No script starts it:
+using `config/three-node-observability/`. These example files set `prometheusHost` to `0.0.0.0`
+inside the containers so Prometheus can scrape across the Compose network. The published metrics
+ports also expose this unauthenticated listener to the host network. Restrict them to trusted callers.
 
 ```powershell
 .\build-runtime.ps1

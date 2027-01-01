@@ -33,7 +33,7 @@ import org.slf4j.LoggerFactory;
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2026-03-15
- * @version 1.0
+ * @version 1.1
  */
 public class TelemetryConfig {
 
@@ -70,7 +70,8 @@ public class TelemetryConfig {
         SdkMeterProvider meterProvider = null;
         try {
             // The meter provider owns the reader after registration; until then this scope owns it.
-            prometheusReader = PrometheusHttpServer.builder().setPort(configuredPrometheusPort).build();
+            prometheusReader = PrometheusHttpServer.builder()
+                    .setHost(config.getPrometheusHost()).setPort(configuredPrometheusPort).build();
             meterProvider = SdkMeterProvider.builder()
                     .setResource(resource).registerMetricReader(prometheusReader).build();
 
@@ -78,8 +79,8 @@ public class TelemetryConfig {
                     .setTracerProvider(tracerProvider).setMeterProvider(meterProvider).buildAndRegisterGlobal();
             OpenTelemetryAppender.install(openTelemetry);
             // The endpoint without its user information: credentials in the URL must not reach the log.
-            logger.info("OpenTelemetry configured: service={}, otlp={}, prometheus={}",
-                    serviceName, config.getRedactedOtlpEndpoint(), configuredPrometheusPort);
+            logger.info("OpenTelemetry configured: service={}, otlp={}, prometheusHost={}, prometheusPort={}",
+                    serviceName, config.getRedactedOtlpEndpoint(), config.getPrometheusHost(), configuredPrometheusPort);
             return openTelemetry::close;
         } catch (RuntimeException | Error failure) {
             closeAfterFailedInitialization(meterProvider == null ? prometheusReader : meterProvider, failure);

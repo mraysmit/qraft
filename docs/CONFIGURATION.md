@@ -221,6 +221,7 @@ The leader applies these settings. Followers apply the commands it commits.
 |---|---|---|---|---|
 | `enabled` | boolean | `true` | | Whether OpenTelemetry tracing and the Prometheus endpoint run. |
 | `otlpEndpoint` | string | `"http://localhost:4317"` | Non-blank. Not otherwise checked. | The OTLP gRPC endpoint traces are exported to. |
+| `prometheusHost` | string | `"127.0.0.1"` | Non-blank. | Address of the separate metrics listener. For remote scrapes choose an address reachable from Prometheus and restrict access to trusted scrapers. |
 | `prometheusPort` | integer | `9464` | 1 to 65535, even when telemetry is disabled. Port 0 is refused. While telemetry is enabled, must differ from the other listeners' ports (2.1). | Port of the Prometheus metrics endpoint. |
 | `serviceName` | string | `"qraft-server"` | Non-blank. | The `service.name` resource attribute. |
 
