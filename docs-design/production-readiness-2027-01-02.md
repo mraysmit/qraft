@@ -4,6 +4,9 @@
 The deployment-specific acceptance criteria still apply. Report single-host results separately
 from independent failure domains and human response times.
 
+**The 72-hour exercise was interrupted at 20:15 on 2 January (UTC+8).** The seven-day stage
+did not start. See the [interruption record](#interruption-of-the-72-hour-run).
+
 ## Findings from sustained load
 
 ### Missing node heartbeats
@@ -350,10 +353,42 @@ The driver writes `result-1.json` and `result-2.json` in the parent directory. U
 `qualify.out`, `qualify.err` and the completion or failure marker one level above the run.
 Repeated short trials cannot substitute for either interval.
 
+## Interruption of the 72-hour run
+
+**Failed, incomplete.** The first stage ended after 6,277 seconds of test execution.
+The [first-hour checkpoint](endurance-build-158-first-hour.md) remains valid within its
+recorded interval. The full attempt completed 598 windows, 612,352 cycles and
+3,051,502 workload calls. At the last complete sample all three voters reported
+applied and snapshot index 618,376, with server2 leading in term 1.
+
+The following times are local to the exercise host on 2 January 2027 (UTC+8).
+
+| Time | Observation |
+|---|---|
+| 20:15:35.111 | The driver recorded the last voter sample for window 598. |
+| 20:15:36.816 | Docker Desktop recorded a menu Quit action. |
+| 20:15:37.288 | The desktop application requested backend shutdown. |
+| 20:15:40.201 | Docker requested Linux engine shutdown. |
+| 20:15:40.253 | The leader began refusing new work. A consistent read received HTTP 503 with code `draining` and request ID `06aa998f-4d26-4836-9751-366f16a2bd38`. The workload failed its HTTP 200 assertion. |
+| 20:15:40.432 | All three server consoles had recorded graceful shutdown. |
+
+The wrapper could no longer reach the Docker API for its stop and final log export.
+Its last stage marker says `stopping`. The driver and monitor both exited. The retained
+console logs contained eight snapshot refusals, each matched by request ID to a stale
+boundary on the named follower. The final application log merge, container inspection
+and full audit could not be completed. There was no automatic retry or second stage.
+
+The project-local archive `logs/evidence/build-158/interrupted-72h.tar.gz` preserves 26
+files, including the captured console streams, test reports, failure markers and monitor
+output. Every archived file matched its source. Archive SHA-256 is
+`f0cdee308bdc14c6e507598ae8564864ee07869f85a0998bebbde62ce406240d`.
+Preserve the stopped voters for inspection when Docker is available again. A fresh
+uninterrupted 72-hour run on an available host must pass before starting seven days.
+
 ## Release decision
 
-**Hold promotion.** Build 158 passed the bounded regression and log review. Launch evidence
-alone does not close endurance. The following [acceptance work](production-readiness-2027-01-01.md#verification-still-needed-for-a-release-decision)
+**Hold promotion.** Build 158 passed the bounded regression and log review. The interrupted
+run leaves endurance open. The following [acceptance work](production-readiness-2027-01-01.md#verification-still-needed-for-a-release-decision)
 requires evidence outside that build.
 
 | Phase | Evidence still needed |
