@@ -1,7 +1,8 @@
 # Production readiness review, 1 January 2027
 
 See the [2 January follow-up](production-readiness-2027-01-02.md) for the sustained-load
-findings, alert delivery checks and candidate verification.
+findings, alert delivery checks and candidate verification. The [first-hour checkpoint](endurance-build-158-first-hour.md)
+covers the continuing build 158 endurance run.
 
 The [stabilisation review](stabilisation-review-2026-12-31.md) closed 24 findings on build 142.
 This programme asks what else could prevent a safe release. The first phase covers distributed
