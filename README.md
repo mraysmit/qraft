@@ -133,7 +133,7 @@ A client's local API listens on `127.0.0.1` unless `client.bindAddress` says oth
 
 | Document | Contents |
 |---|---|
-| [docs/USER_INTERFACE.md](docs/USER_INTERFACE.md) | Sign in, investigate service health, edit keys, inspect locks and check access |
+| [User interface guide](docs/USER_INTERFACE.md) | Follow an incident, edit a key while watching it in a second tab and trace requests. Open [the browser edition](docs/USER_INTERFACE.html) locally for search and full-size screenshots. |
 | [docs/HTTP_API.md](docs/HTTP_API.md) | Every HTTP route of servers and clients |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting of the server and client files |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Running a cluster: storage, backup, recovery, ACLs, TLS, upgrades |

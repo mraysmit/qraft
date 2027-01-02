@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qraft • User interface guide</title>
+<style>
+:root{--ink:#102841;--teal:#08645f;--border:#d7e2e7;--slate:#536779;--blue:#105e9d;--paper:#f6f9fa;--header:66px}
+*{box-sizing:border-box}
+html{overflow-wrap:break-word;scroll-padding-top:calc(var(--header) + 24px)}
+body{font:17px/1.65 system-ui,"Segoe UI",sans-serif;color:#263b50;background:white;margin:0}
+a{color:var(--blue);text-underline-offset:3px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0}
+:focus-visible{outline:3px solid #df8c11;outline-offset:4px}
+.skip{position:fixed;top:-8rem;left:10px;z-index:20;background:white;padding:.5rem}
+.skip:focus{top:4px}
+header{background:#071f36;color:white;position:sticky;z-index:5;top:0}
+.bar{max-width:1460px;height:var(--header);margin:auto;display:flex;align-items:center;gap:18px;padding:0 36px}
+.brand{display:flex;gap:11px;align-items:center;text-decoration:none;color:white;font-weight:700;font-size:22px;letter-spacing:-.65px}
+.bar span{color:#c5d8e9;font-size:14px;border-left:1px solid #3b546b;padding-left:18px}
+.bar .tools{margin-left:auto;display:flex;align-items:center;gap:10px}
+.tools button{border:1px solid #516579;border-radius:6px;color:#fff;font-size:14px;padding:5px 13px}
+.tools button:hover{background:#21405b}
+#menu{display:none}
+#progress{position:absolute;bottom:0;left:0;height:3px;background:#56d5c7;width:0}
+.layout{display:grid;grid-template-columns:292px minmax(0,1fr);max-width:1460px;margin:auto}
+aside{padding:38px 22px 40px 24px;overflow:auto;position:sticky;top:var(--header);height:calc(100dvh - var(--header));border-right:1px solid var(--border);background:var(--paper)}
+.search{position:relative;margin:0 0 24px}
+input{display:block;background:white;width:100%;border:1px solid #c1d0d9;border-radius:7px;padding:10px 25px 10px 12px;font-size:15px}
+kbd{position:absolute;font-size:13px;right:12px;top:10px;color:var(--slate);border:1px solid var(--border);line-height:20px;width:19px;text-align:center;border-radius:4px}
+input:focus+kbd,input:not(:placeholder-shown)+kbd{display:none}
+.eyebrow,nav p,.tag{font-size:12px;font-weight:750;text-transform:uppercase;letter-spacing:1.5px;color:var(--teal);margin:0}
+nav p{margin:25px 11px 8px;color:#597085;font-size:11px}
+nav a{display:block;line-height:1.4;font-size:14px;text-decoration:none;color:#31495e;padding:9px 11px;border-radius:6px;margin:2px 0}
+nav a:hover{background:#e7eef2}
+nav [aria-current=true]{background:#dcefeb;color:#095d57;font-weight:650;box-shadow:inset 3px 0 #087b70}
+#hits{font-size:14px}
+#hits small{display:block;color:#536779;margin-top:4px}
+main{min-width:0;max-width:1080px;margin:0 auto;padding:48px clamp(28px,5vw,82px) 85px;width:100%}
+h1,h2,h3{line-height:1.18;color:var(--ink);text-wrap:balance;letter-spacing:-.03em}
+#qraft-user-interface-guide{scroll-margin-top:60px}
+h1{font-size:clamp(35px,4vw,53px);margin:10px 0 20px}
+h2{font-size:clamp(28px,3vw,38px);margin:10px 0 24px}
+h3{font-size:23px;margin:34px 0 12px;letter-spacing:-.02em}
+.level2{margin-top:60px;border-top:1px solid var(--border);padding-top:36px}
+p,li{max-width:78ch}
+p{margin:0 0 18px}
+h1+p{font-size:20px;color:#405971;line-height:1.5}
+strong{color:var(--ink);font-weight:650}
+code{font:90% ui-monospace,Consolas,monospace;background:#eef3f6;color:#153c5b;padding:.12em .26em;border-radius:4px;overflow-wrap:anywhere}
+ul,ol{padding-left:1.6em}
+li{margin-bottom:11px;padding-left:4px}
+li::marker{color:var(--teal);font-weight:700}
+blockquote{margin:23px 0;background:#f0f8f7;padding:18px 24px;border-left:4px solid #108378;border-radius:0 7px 7px 0}
+blockquote p{margin:0 0 8px}
+blockquote p:last-child{margin:0}
+#practice-with-a-disposable-key blockquote{background:#fff7e9;border-color:#cd7511}
+table{width:100%;border-spacing:0;font-size:15px;line-height:1.55;text-align:left;border:1px solid var(--border);border-radius:9px;margin:22px 0 26px;overflow:hidden}
+th,td{padding:12px 15px;vertical-align:top;overflow-wrap:anywhere}
+th{font-size:14px;background:#edf3f6;color:#233e57}
+td{border-top:1px solid var(--border)}
+tbody tr:nth-child(even){background:#fafcfd}
+td:first-child{min-width:8.5em}
+tbody a{font-weight:600}
+.scroll{overflow-x:auto}
+img{max-width:100%;height:auto;display:block}
+figure{margin:25px 0 26px}
+.shot{display:block;padding:10px;background:#fff;border:1px solid #c9d9e0;border-radius:9px;box-shadow:0 4px 14px #1028410c;cursor:zoom-in}
+.shot:hover{border-color:#257b80}
+figcaption{font-size:14px;color:var(--slate);line-height:1.45;margin-top:10px;display:flex;gap:12px}
+figcaption b{white-space:nowrap;color:var(--teal);font-weight:650}
+dialog{border:none;padding:0;width:96vw;max-width:1650px;border-radius:12px;color:var(--ink);max-height:94dvh}
+dialog::backdrop{background:#03182bd9}
+dialog .cap{display:flex;align-items:center;gap:10px;background:white;padding:12px 20px;font-size:15px;line-height:1.4}
+dialog button{margin-left:auto;font-weight:600;padding:6px 14px;border-radius:5px;background:#e7f0f3}
+.viewer{overflow:auto;max-height:74dvh;background:#e4edf0;padding:10px}
+.viewer img{margin:auto;max-width:none;min-width:min(100%,800px)}
+footer{display:flex;gap:20px;justify-content:space-between;border-top:1px solid var(--border);margin-top:50px;padding-top:22px;font-size:14px;color:var(--slate)}
+@media(max-width:940px){
+:root{--header:56px}.bar{padding:0 18px;gap:12px}.layout{display:block}
+#menu{display:block}aside{display:none;position:fixed;left:0;z-index:4;width:min(370px,94vw);box-shadow:0 10px 50px #071f3640;padding:22px}
+aside.open{display:block}main{padding:32px 22px 65px}table{min-width:510px}.scroll{margin-bottom:18px}
+}
+@media(max-width:550px){
+.bar span{display:none}body{font-size:16px}.brand{font-size:20px}h1+p{font-size:18px}.tools button{padding:4px 10px}
+.shot{padding:4px}figcaption{display:block}figcaption b{margin-right:8px}.level2{margin-top:38px;padding-top:26px}
+}
+@media print{
+header,aside,footer,.skip,dialog{display:none!important}.layout,main{display:block;padding:0;max-width:none}
+body{font-size:10pt}.level2{break-before:page;border:0;margin:0;padding:0}
+h1{font-size:28pt}h2{font-size:21pt}h3{font-size:15pt}
+h1,h2,h3,.tag{break-after:avoid}table,figure,blockquote,tr{break-inside:avoid}
+table,figcaption,th{font-size:9pt}.shot{box-shadow:none;padding:2px}img{max-height:60vh;object-fit:contain}
+a{color:inherit}.scroll{overflow:visible}
+}
+</style>
+</head>
+<body>
+<a href="#guide" class="skip">Skip to the guide</a>
+<header><div class="bar">
+<a class="brand" href="#qraft-user-interface-guide" aria-label="Qraft guide home">
+<svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true"><path d="M18 5 5 28H31Z" fill="none" stroke="#77e0cf" stroke-width="2.3"/><g fill="#77e0cf"><circle cx="18" cy="6" r="5"/><circle cx="5" cy="28" r="4.7"/><circle cx="31" cy="28" r="4.7"/></g><circle cx="18" cy="20" r="3" fill="#fff"/></svg>
+Qraft</a>
+<span>Documentation</span>
+<div class="tools"><button type="button" id="menu" aria-expanded="false" aria-controls="side">Contents</button><button type="button" id="print">Print guide</button></div>
+</div><div id="progress"></div></header>
+<div class="layout">
+<aside id="side">
+<div class="search"><input id="search" type="search" aria-label="Search the guide" placeholder="Search the guide"><kbd>/</kbd></div>
+<nav aria-label="Contents" id="chapters"></nav>
+<nav aria-label="Search results" id="hits" hidden></nav>
+</aside>
+<main id="guide" tabindex="-1">
+<p class="eyebrow">Qraft server &nbsp; / &nbsp; Build 158</p>
+<!-- Begin guide -->
+<section id="qraft-user-interface-guide" class="level1">
+<h1>Qraft user interface guide</h1>
+<p>In the example below, <code>checkout</code> is critical. Can you tell from this screen whether both of its instances are down?</p>
+<p><img src="ui/services.png" alt="Services shows checkout with two instances, one critical and one passing. Three other services are passing." /></p>
+<p>Read across the <strong>checkout</strong> row. <strong>Health</strong> reports the worst result. <strong>Instances</strong> says there are two registrations. <strong>By health</strong> says <strong>1 critical, 1 passing</strong>. One instance needs attention. The <a href="#trace-a-failing-service">service walkthrough</a> shows how to find it and check whether the node is at fault.</p>
+<p>These are real screens from a three-server training cluster running Qraft build 158. The services, addresses and check results are examples. Your server names, times, indexes and permissions will differ.</p>
+<section id="choose-a-task" class="level2">
+<h2>Choose a task</h2>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th>Start in Qraft</th>
+<th>What you will find</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#open-the-interface">Open the interface</a></td>
+<td>Server address</td>
+<td>Sign-in, scope and live updates</td>
+</tr>
+<tr>
+<td><a href="#trace-a-failing-service">Trace a failing service</a></td>
+<td>Discover → Services</td>
+<td>Which instance failed and what its check reported</td>
+</tr>
+<tr>
+<td><a href="#change-a-service-instance">Change one instance</a></td>
+<td>Services → Changes</td>
+<td>How to review a change and preserve a colleague's edit</td>
+</tr>
+<tr>
+<td><a href="#practice-with-a-disposable-key">Practice with a disposable key</a></td>
+<td>Coordinate → Key/Value</td>
+<td>A two-tab exercise with a watch and a conditional save</td>
+</tr>
+<tr>
+<td><a href="#investigate-a-lock">Investigate a lock</a></td>
+<td>Coordinate → Locks</td>
+<td>Who holds a key and when it can be acquired</td>
+</tr>
+<tr>
+<td><a href="#check-cluster-health">Check cluster health</a></td>
+<td>Operate → Cluster Overview</td>
+<td>Whether the voters can commit changes</td>
+</tr>
+<tr>
+<td><a href="#trace-a-request">Trace a request</a></td>
+<td>Operate → Events or Govern → Audit</td>
+<td>Which server answered and what happened</td>
+</tr>
+<tr>
+<td><a href="#inspect-tenants-and-namespaces">Inspect tenants and namespaces</a></td>
+<td>Govern → Tenants</td>
+<td>Where services and keys belong</td>
+</tr>
+<tr>
+<td><a href="#check-access-and-manage-tokens">Check a permission</a></td>
+<td>Access → Explain</td>
+<td>Which rule decided a request</td>
+</tr>
+<tr>
+<td><a href="#when-a-change-gets-an-unexpected-answer">Resolve an uncertain save</a></td>
+<td>Outcome panel</td>
+<td>How to check for a change before trying again</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="open-the-interface" class="level2">
+<h2>Open the interface</h2>
+<p>Open the address of a Qraft <strong>server</strong> in your browser. For the <a href="../README.md#run">local example</a>, use <a href="http://127.0.0.1:8080/ui/"><span>http://127.0.0.1:8080/ui/</span></a>. On a shared deployment, use the HTTPS address supplied by your operator. The interface normally opens on <strong>Services</strong>.</p>
+<p><img src="ui/sign-in.png" alt="Sign in with the single password box above the Sign in button." /></p>
+<ul>
+<li>If you see <strong>Sign in</strong>, enter your <strong>token secret</strong> in the password box and select <strong>Sign in</strong>. The accessor ID identifies a token for lookups. Only the secret signs you in. Keep it out of URLs, screenshots and support tickets.</li>
+<li>The token menu shows the accessor ID, policies, identities and expiry. <strong>Change token</strong> returns you to sign-in. <strong>Sign out</strong> forgets the secret in this tab. The tab normally remembers it across reloads. If the browser blocks tab storage, reloading requires another sign-in.</li>
+<li><strong>No access control</strong> means anyone who can reach the server can read and change it. Use an isolated environment for practice. If you see a management-token warning, switch to a scoped token for routine work.</li>
+</ul>
+<p>If the page is missing, check that you used the server's HTTP port. A client can also listen on port 8080. Ask the operator to check <a href="CONFIGURATION.md#212-serverui"><code>server.ui.enabled</code> and <code>server.ui.path</code></a>.</p>
+<section id="choose-the-right-data" class="level3">
+<h3>Choose the right data</h3>
+<p>On the <a href="#qraft-user-interface-guide">opening screen</a> three adjacent selectors all show a form of the word “default”. Read them from left to right.</p>
+<ol type="1">
+<li>Select <strong>Tenant</strong>, then <strong>Namespace</strong>. Choosing a tenant resets the namespace to <code>default</code>. Without a selection, both are <code>default</code>. Services, checks and keys use this scope.</li>
+<li>The third selector is <strong>Consistency</strong>. For routine browsing, leave it at <strong>Default</strong>. For a critical verification, open the leader's interface and select <strong>Consistent</strong>.</li>
+<li>Check <strong>Live updates on</strong>. Use <strong>Pause live updates</strong> to hold the displayed rows while you compare them. Other users and clients can still make changes. Select <strong>Resume live updates</strong> and check the latest answer before acting.</li>
+</ol>
+<p>A bookmark keeps the page, scope and consistency. For example, <code>/ui/?tenant=shop&amp;namespace=test</code> opens Services for that scope. If you lack <code>operator:read</code>, the interface cannot list scopes. Use a link to a scope you are allowed to read. A link never grants permission.</p>
+<table>
+<thead>
+<tr>
+<th>Consistency</th>
+<th>What the answer means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Default</strong></td>
+<td>The answering server shows what it has applied so far. A follower may be behind.</td>
+</tr>
+<tr>
+<td><strong>Stale</strong></td>
+<td>Qraft currently uses the same local state as Default. The page can also show how long ago the server heard from the leader.</td>
+</tr>
+<tr>
+<td><strong>Consistent</strong></td>
+<td>Only the leader can answer after confirming leadership and applying the required entries. A follower can return <code>leader_unavailable</code>. Reads are not forwarded.</td>
+</tr>
+</tbody>
+</table>
+<p>On pages that report <strong>Answered by</strong> and <strong>Applied index</strong>, check both when comparing results. An index is a position in the replicated log. If the index moves backwards, <strong>resynchronized</strong> means the interface read the data afresh. If a read fails, previously displayed rows may remain visible. Check the error and retry before relying on them.</p>
+<p><strong>Missing a page?</strong> The header shows <strong>Operate</strong> and <strong>Govern</strong> with <code>operator:read</code>, and <strong>Access</strong> with <code>acl:read</code> when access control is enabled. Write actions depend on the resource and scope. A filtered list may omit items your token cannot read.</p>
+</section>
+</section>
+<section id="trace-a-failing-service" class="level2">
+<h2>Trace a failing service</h2>
+<p><strong>Discover → Services</strong> · Read-only walkthrough</p>
+<p>Start on the <a href="#qraft-user-interface-guide">Services screen</a>. If your own list is empty, check the scope and token first. The local single-server example starts without any registered applications. You can follow the screenshots below without creating anything.</p>
+<section id="1-identify-the-endpoint" class="level3">
+<h3>1. Identify the endpoint</h3>
+<p>Choose <strong>checkout</strong>. The <strong>Overview</strong> tab summarizes the service. Select <strong>Instances</strong> to see the two registrations side by side.</p>
+<p><img src="ui/instances.png" alt="Instances lists checkout-a on shop-11 and checkout-b on shop-12. The second instance is critical." /></p>
+<p>Write down the <strong>instance ID</strong>, <strong>node</strong> and <strong>address</strong> for the critical row. Here they are <code>checkout-b</code>, <code>shop-12</code> and <code>10.24.0.12:8081</code>. Both instances are enabled. <strong>Enabled</strong> tells you the registration is switched on. <strong>Health</strong> tells you what the checks say.</p>
+</section>
+<section id="2-read-the-failing-check" class="level3">
+<h3>2. Read the failing check</h3>
+<p>Stay on the service and choose <strong>Health Checks</strong>. Find the row for <code>checkout-b</code> and read across to <strong>Output</strong>. Compare it with <code>checkout-a</code>.</p>
+<p><img src="ui/service-checks.png" alt="The required ready check returns HTTP 503 on checkout-b and HTTP 200 on checkout-a." /></p>
+<ul>
+<li><strong>Required</strong> identifies a check that contributes to service health.</li>
+<li><strong>Observed</strong> is when the check ran. <strong>Accepted</strong> is when Qraft accepted the result.</li>
+<li><strong>Renew by</strong> gives the deadline for a fresh result. <strong>Expired</strong> means that deadline passed. Check the process reporting the result before treating an old response as current.</li>
+</ul>
+<p>Here the failing check received HTTP <code>503</code>. The endpoint answered, but reported it was unavailable. The response alone cannot explain why.</p>
+</section>
+<section id="3-test-the-node-hypothesis" class="level3">
+<h3>3. Test the node hypothesis</h3>
+<p>In the top navigation, open <strong>Discover → Health Checks</strong>. This is the list across services. Choose <strong>All</strong> and type <code>shop-12</code> in the search box beside <strong>Passing</strong>. Keep passing checks visible for comparison.</p>
+<p><img src="ui/checks.png" alt="Filtering all checks by shop-12 shows a critical checkout instance and a passing inventory instance on the same node." /></p>
+<p><strong>What would you investigate next?</strong> The <code>inventory-a</code> check on the same node returned <code>200</code>. Start with the readiness endpoint and application logs for <code>checkout-b</code>. A general node outage is less likely. If every service on the node were failing, open <strong>Nodes and Clients</strong> and compare the node's status and <strong>Last heartbeat</strong> with those of its peers.</p>
+<p>Under <strong>Clients</strong>, the nodes themselves span scopes. The counts for services and failing checks use your selected tenant and namespace. The service's <strong>Metadata</strong> and <strong>Events</strong> tabs can help you spot differences between instances and recent registration changes.</p>
+<blockquote>
+<p><strong>Example incident note</strong></p>
+<p>In <code>default/default</code>, the required <code>ready</code> check on <code>checkout-b</code> at <code>10.24.0.12:8081</code> returned HTTP 503. On <code>shop-12</code>, inventory passed. On <code>shop-11</code>, checkout passed. Check the checkout application on <code>shop-12</code> before changing the registration.</p>
+</blockquote>
+</section>
+</section>
+<section id="change-a-service-instance" class="level2">
+<h2>Change a service instance</h2>
+<p>You need <code>service:write</code> for the selected service and scope. First establish who maintains the registration. A Qraft client periodically registers its own services again. For a lasting change to a client-managed instance, update the client's <a href="CONFIGURATION.md#34-catalogservices-and-their-checks">service definition</a>.</p>
+<section id="preview-a-port-change-without-saving" class="level3">
+<h3>Preview a port change without saving</h3>
+<p>Suppose a deployment plan says that <code>checkout-b</code> will move to port <code>8082</code>. The HTTP 503 in the walkthrough alone gives you no reason to change ports. Use this example to practice reviewing the proposed change, then cancel it.</p>
+<ol type="1">
+<li>Open <strong>Services → checkout → Changes</strong>. Find <code>checkout-b</code> on <code>shop-12</code> and select <strong>Update checkout-b</strong>. The node and instance ID are fixed for an update.</li>
+<li>Replace only <strong>Port</strong> with <code>8082</code>. Keep the address, tags, metadata and <strong>Enabled</strong> unchanged.</li>
+</ol>
+<p><img src="ui/edit-instance.png" alt="Instance form with shop-12 and checkout-b fixed, and the proposed port set to 8082." /></p>
+<ol start="3" type="1">
+<li>Select <strong>Review</strong>. Check the service, ID, node and scope. In this example the only difference should be <strong>Port 8081 → 8082</strong>. If another line appears, check why before proceeding.</li>
+</ol>
+<p><img src="ui/review-instance.png" alt="Update checkout-b review shows one change, from port 8081 to 8082, above Save and Cancel." /></p>
+<ol start="4" type="1">
+<li>Choose <strong>Cancel</strong>. Go back to <strong>Instances</strong> and confirm the address still ends in <code>:8081</code>.</li>
+</ol>
+<p>For an authorized change, choose <strong>Save</strong> at step 4 instead. After <strong>Committed and applied</strong>, check the new endpoint under <strong>Instances</strong>. Look for a fresh result under <strong>Health Checks</strong>. A successful registration alone does not establish that the application responds.</p>
+</section>
+<section id="other-actions-on-the-changes-tab" class="level3">
+<h3>Other actions on the Changes tab</h3>
+<p><strong>Register an instance</strong> adds an instance of the selected service on an existing catalog node. Choose the node and a new instance ID, enter the address and port, then select <strong>Review → Register</strong>. If the ID is already taken, use <strong>Choose another instance ID</strong> after checking the existing registration. <strong>Disable</strong> keeps its registration, <strong>Enable</strong> turns it back on, and <strong>Deregister</strong> removes it. If the row has no modification index, the interface cannot safely offer these edits.</p>
+</section>
+<section id="another-operator-saved-first" class="level3">
+<h3>Another operator saved first</h3>
+<p>If you see <code>service_conflict</code>, select <strong>Review again</strong>. This reads the original instance again without submitting a change. Suppose you changed the port while a colleague changed the address. The next review keeps the colleague's address and proposes your port. If both of you edited the port, compare the latest port with your proposed one before deciding whether to save.</p>
+<p>When editing, separate tags with commas, such as <code>blue, canary</code>. Enter metadata as pairs such as <code>zone=east, build=42</code>. Tags and metadata are each reviewed as a whole field. Check for a colleague's additions before saving either. If the original instance has disappeared or been replaced, close the review and select the intended registration again.</p>
+</section>
+</section>
+<section id="when-a-change-gets-an-unexpected-answer" class="level2">
+<h2>When a change gets an unexpected answer</h2>
+<table>
+<thead>
+<tr>
+<th>Outcome</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Committed and applied</strong></td>
+<td>Record the index if shown. Verify the resource in the same scope.</td>
+</tr>
+<tr>
+<td><strong>Rejected by validation</strong></td>
+<td>Correct the named field before submitting a new review.</td>
+</tr>
+<tr>
+<td><strong>Conflict</strong></td>
+<td>Read the latest version, compare changes and decide which edits to keep.</td>
+</tr>
+<tr>
+<td><strong>Refused</strong></td>
+<td>Check the named permission or integrity safeguard. For a permission issue, <a href="#check-access-and-manage-tokens">explain the decision</a>.</td>
+</tr>
+<tr>
+<td><strong>Not applied</strong></td>
+<td>The server explicitly refused this attempt. Resolve the cause, then use <strong>Submit again</strong> if offered.</td>
+</tr>
+<tr>
+<td><strong>Outcome unknown</strong></td>
+<td>The change may already have taken effect. Reconcile the result before considering another submission.</td>
+</tr>
+</tbody>
+</table>
+<p>For <strong>Outcome unknown</strong>, keep the panel open. Select <strong>Read the current state</strong> when offered. Otherwise inspect the resource from the leader in a separate tab. Match the scope, identity and intended values. Follow the <a href="#trace-a-request">request links</a> if available. If the change is already present, close the review. If you still cannot tell, keep the request details for investigation. <strong>Never repeat a token or session creation just because the reply was lost.</strong></p>
+</section>
+<section id="practice-with-a-disposable-key" class="level2">
+<h2>Practice with a disposable key</h2>
+<p><strong>Two tabs · About five minutes · A test namespace with permission to read and write keys</strong></p>
+<p>You will create a text value in tab A, watch it in tab B, then change it and verify what each tab reports. Use a unique key. In the examples, replace <code>alex</code> with your own identifier in both tabs. If you only have read access, follow the screenshots without submitting anything.</p>
+<section id="1-create-the-key-in-tab-a" class="level3">
+<h3>1. Create the key in tab A</h3>
+<p>Open <strong>Coordinate → Key/Value</strong> at the top of the list and select <strong>Create a key</strong>.</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Enter</th>
+<th>Check before you continue</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Name</strong></td>
+<td><code>practice/alex/colour</code></td>
+<td>Inside a folder, type only the part after the prefix shown above the form.</td>
+</tr>
+<tr>
+<td>Large text box above <strong>Flags</strong></td>
+<td><code>blue</code></td>
+<td>Type four letters with no quotes or trailing newline.</td>
+</tr>
+<tr>
+<td><strong>Flags</strong></td>
+<td><code>0</code></td>
+<td>Leave this at its initial value for the exercise.</td>
+</tr>
+</tbody>
+</table>
+<p>Select <strong>Review</strong>. Verify the full key name and scope, then <strong>Create</strong>. If the key exists, pick another name. Follow <strong>Open practice/alex/colour</strong> and note <strong>Modified at index</strong>. The example starts at 29. Your number will differ.</p>
+<p><img src="ui/key.png" alt="The key page shows blue, 4 bytes, flags 0, modification index 29 and no holding session." /></p>
+<p><strong>Which number matters?</strong> The page's <strong>Applied index</strong> describes how far the answering server has progressed. <strong>Modified at index</strong> belongs to this specific key. Another write can advance the server without changing this key.</p>
+</section>
+<section id="2-start-the-watch-in-tab-b" class="level3">
+<h3>2. Start the watch in tab B</h3>
+<p>Open the interface in a second tab and sign in if prompted. Match the server, tenant and namespace in tab A. Open <strong>Coordinate → Watches</strong>. Choose <strong>A key</strong>, enter the full name <code>practice/alex/colour</code> and select <strong>Start watching</strong>. Wait for <strong>Delivered</strong> and <strong>4 bytes</strong>. Keep this page open with live updates on.</p>
+</section>
+<section id="3-make-one-change-in-tab-a" class="level3">
+<h3>3. Make one change in tab A</h3>
+<p>On the key page, select <strong>Edit</strong>. Replace <code>blue</code> with <code>green</code> in the large text box above <strong>Flags</strong>. Choose <strong>Review</strong>.</p>
+<p><img src="ui/key-review.png" alt="The review expects key version 29, changes the value size from four to five bytes and preserves the flags." /></p>
+<p>The review shows byte counts. If you are unsure what you typed, cancel and check the text. <strong>Expected index</strong> must match the version you opened. Select <strong>Save</strong> once.</p>
+<p><img src="ui/key-saved.png" alt="Committed and applied, with links to audit events and audit records for this request." /></p>
+<blockquote>
+<p><strong>If you see both a stale warning and a success message</strong></p>
+<p>In build 158 the review can warn that the key changed as soon as your own save arrives. In this example the review still shows 29 while the key already shows <code>green</code> at 30. Read the outcome, close it and check the stored value. Do not submit the change again.</p>
+</blockquote>
+<p>If a colleague changed the key while you were editing, saving the old version is refused. Compare the current value with your draft and reopen the key. For a lost response, follow <a href="#when-a-change-gets-an-unexpected-answer">the uncertain save procedure</a>.</p>
+</section>
+<section id="4-verify-the-result-in-both-tabs" class="level3">
+<h3>4. Verify the result in both tabs</h3>
+<p>In tab B, read the watch from the bottom up. <strong>Started</strong> identifies the target. The first delivery shows 4 bytes at index 29. The next shows 5 bytes at index 30.</p>
+<p><img src="ui/watch.png" alt="Watch log for practice/alex/colour with deliveries at 29 and 30, newest first." /></p>
+<p>The watch reports size and index, so it cannot tell you which five letters were stored. In tab A, close the outcome and check that <code>green</code> appears under the breadcrumbs. Its <strong>Modified at index</strong> should match the new delivery. An index can jump by more than one if other writes occurred.</p>
+<p><strong>If the watch stays quiet</strong>, check that you selected <strong>A key</strong>. A prefix watch follows which key names were added or removed. Changing only the contents leaves the name unchanged. Check the spelling, scope and <strong>Resume live updates</strong> if paused.</p>
+</section>
+<section id="5-clean-up" class="level3">
+<h3>5. Clean up</h3>
+<p>In tab A, open the individual practice key. Confirm the name and version, select <strong>Delete</strong>, then confirm <strong>Delete</strong> on the review. Verify its absence in tab B before closing the watch.</p>
+<blockquote>
+<p><strong>Delete this folder</strong> removes every key under the prefix. The deletion can include keys written after you saw the count. Use the individual key's <strong>Delete</strong> for this exercise.</p>
+</blockquote>
+</section>
+<section id="other-values-and-watch-targets" class="level3">
+<h3>Other values and watch targets</h3>
+<ul>
+<li><strong>Text and JSON.</strong> The editor accepts up to 512 KiB of UTF-8 text. JSON is formatted for reading. Qraft keeps the text as supplied.</li>
+<li><strong>Binary data.</strong> The page displays base64. The editor cannot change binary values or values whose flags it cannot preserve exactly.</li>
+<li><strong>Other watches.</strong> You can also watch a service's health, sessions or the answering server's event stream. Each tab runs one watch and keeps the newest 500 rows. Starting another replaces it. Closing the tab ends it.</li>
+</ul>
+</section>
+</section>
+<section id="investigate-a-lock" class="level2">
+<h2>Investigate a lock</h2>
+<ol type="1">
+<li>Open <strong>Coordinate → Locks</strong> and locate the key under <strong>Held keys</strong>. Check <strong>Scope</strong> carefully. This view covers every tenant and namespace your token can read. The header selection does not narrow it.</li>
+<li>Follow the session ID. Check its node, <strong>Behaviour</strong>, <strong>Last renewed</strong>, <strong>Lapses</strong> and all <strong>Held keys</strong>. If the time is known only to the leader, open the leader's interface.</li>
+<li>If there is no holder, check <strong>Lock delays</strong>. A session that ended can leave a delay during which another session cannot acquire the key. <strong>Recent invalidations</strong> can help explain why. Processes waiting to acquire a lock are invisible to the server.</li>
+</ol>
+<section id="who-holds-the-price-refresh-lock" class="level3">
+<h3>Who holds the price refresh lock?</h3>
+<p>In this example, <strong>Locks → Held keys</strong> shows <code>locks/prices</code> in <code>default/default</code>. The <strong>Session</strong> column gives you the holder's ID. Follow that ID, or match it in <strong>Sessions</strong>.</p>
+<p><img src="ui/locks.png" alt="Locks shows the session holding locks/prices and an empty Lock delays table." /></p>
+<p><img src="ui/sessions.png" alt="Sessions identifies the same holder as price-refresh on shop-11. It holds one key." /></p>
+<p>The holder is <code>price-refresh</code> on <code>shop-11</code>. <strong>Behaviour</strong> is <strong>Release its keys</strong>. If this session expires, the value stays and the lock delay is 15 seconds. The owner can also release the key directly. Confirm with the owner before intervening.</p>
+</section>
+<section id="work-with-a-session" class="level3">
+<h3>Work with a session</h3>
+<p>With <code>session:write</code> on the node, open <strong>Coordinate → Sessions</strong>. Choose <strong>Create a session</strong>, select a registered node and give the session a recognizable name. Review these settings before choosing <strong>Review → Create</strong>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>TTL</strong></td>
+<td>A duration from <code>10s</code> to <code>24h</code>. The session lapses unless renewed within twice its TTL. The interface never renews it automatically. Use <strong>Renew</strong> on the session page.</td>
+</tr>
+<tr>
+<td><strong>No TTL</strong></td>
+<td>Leave TTL empty. The session can still end if its node fails or leaves, or someone destroys it.</td>
+</tr>
+<tr>
+<td><strong>Behaviour</strong></td>
+<td><strong>Release its keys</strong> keeps their values when the session ends. <strong>Delete its keys</strong> removes them.</td>
+</tr>
+<tr>
+<td><strong>Lock delay</strong></td>
+<td>A duration from <code>0s</code> to <code>60s</code> that delays reacquisition after the session ends.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Acquire and Release write the displayed value back to the key.</strong> A newer value can be overwritten. Use a dedicated lock key and coordinate with other writers before proceeding.</p>
+<ul>
+<li>To take a free key, open it in <strong>Key/Value</strong>, choose <strong>Acquire</strong>, select the session, then <strong>Review → Acquire</strong>. Confirm the holder under <strong>Locks</strong>.</li>
+<li>To free an individual key, use <strong>Release</strong> on the key page and verify the holding session. A normal release starts no lock delay. It requires <code>key:write</code> and <code>session:write</code> on the holder's node.</li>
+<li>Before choosing <strong>Destroy</strong> on a session, inspect <strong>all</strong> its held keys and the configured behaviour. Ending the session can delete data across several scopes.</li>
+</ul>
+</section>
+</section>
+<section id="check-cluster-health" class="level2">
+<h2>Check cluster health</h2>
+<p><strong>Operate → Cluster Overview</strong> · Read-only walkthrough with <code>operator:read</code></p>
+<p>A service can be critical while the servers coordinating it are healthy. In the training cluster, the checkout failure is still visible. To decide whether it is safe to make a change, check the servers separately.</p>
+<p><img src="ui/overview.png" alt="Cluster Overview shows three servers, a quorum, service counts, storage and recent system events." /></p>
+<section id="can-the-servers-commit-a-change" class="level3">
+<h3>Can the servers commit a change?</h3>
+<p>Open <strong>Raft Members</strong> from the overview. Use the leader's interface for the replication details. If a follower says <strong>Known to the leader</strong>, check which server it names. Missing progress on the follower alone does not mean replication has stopped.</p>
+<p><img src="ui/members.png" alt="Three reachable voters. Server3 leads, and both followers report zero lag." /></p>
+<table>
+<thead>
+<tr>
+<th>Read this</th>
+<th>In this example</th>
+<th>How to interpret it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Vote</strong> and <strong>Reachability</strong></td>
+<td>Three reachable voters</td>
+<td>Two votes form a majority. If one voter becomes unreachable, two remain and no further failure can be tolerated.</td>
+</tr>
+<tr>
+<td><strong>Role</strong> and <strong>Term</strong></td>
+<td><code>server3</code> leads in term 1</td>
+<td>The term identifies the election period. Check <strong>Events</strong> if the leader or term keeps changing.</td>
+</tr>
+<tr>
+<td><strong>Match index</strong> and <strong>Lag</strong></td>
+<td>All three at 30, lag 0</td>
+<td>The leader reports no outstanding gap. A gap that keeps growing across updates warrants investigation.</td>
+</tr>
+<tr>
+<td><strong>Last contact</strong></td>
+<td>Recent answers from both followers</td>
+<td>A dash for the leader itself is expected. Compare the followers over several updates.</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="is-a-snapshot-behind-the-log-a-problem" class="level3">
+<h3>Is a snapshot behind the log a problem?</h3>
+<p>Open <strong>Storage &amp; Snapshots</strong> and check which server answered. Each server has its own files.</p>
+<p><img src="ui/storage.png" alt="The snapshot covers index 26. The retained log begins at 27 and the server has applied through 30." /></p>
+<p>Here the snapshot covers entries through 26. The retained log starts at 27, and <strong>Last</strong>, <strong>committed</strong> and <strong>applied</strong> are all 30. The snapshot and log cover consecutive entries. The difference between 26 and 30 alone is no reason to restore a backup.</p>
+<p>To check a setting, open <strong>Configuration</strong> on the affected server. Enter <code>nodeTtlMs</code> in the <strong>Setting</strong> search box. Select <strong>All</strong> so you can see the setting regardless of its source.</p>
+<p><img src="ui/settings.png" alt="Configuration identifies server.health.nodeTtlMs as explicitly configured and requiring restart." /></p>
+<p>The training server uses <code>600000</code> milliseconds, or ten minutes. <strong>Configured</strong> means this value came from that server's file. It is specific to the exercise. <strong>Default</strong> means Qraft supplied it. <strong>Redacted</strong> hides a sensitive value. This page is read-only.</p>
+</section>
+<section id="respond-to-a-warning" class="level3">
+<h3>Respond to a warning</h3>
+<table>
+<thead>
+<tr>
+<th>Banner</th>
+<th>First action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Servers unreachable</strong></td>
+<td>On the leader, compare reachable voters with quorum and check the affected servers' last contact.</td>
+</tr>
+<tr>
+<td><strong>Not ready</strong></td>
+<td>Record the failed readiness conditions on the answering server.</td>
+</tr>
+<tr>
+<td><strong>No leader</strong></td>
+<td>Check a second server. The first may be isolated. Verify leadership before trying another write.</td>
+</tr>
+<tr>
+<td><strong>Storage fenced</strong></td>
+<td>Record the node and fence reason. The server has stopped writing to storage. Follow <a href="OPERATIONS.md#failure-recovery">failure recovery</a>.</td>
+</tr>
+<tr>
+<td><strong>Removed from the cluster</strong></td>
+<td>Confirm the server ID against the current membership. Follow the <a href="OPERATIONS.md#membership">membership procedure</a> before rejoining any machine.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Remove a server</strong> changes voting membership. Removing the leader starts an election. An unreachable warning alone is insufficient reason to remove a server.</p>
+</section>
+</section>
+<section id="trace-a-request" class="level2">
+<h2>Trace a request</h2>
+<p>When an outcome includes <strong>Audit events of this request</strong> or <strong>Audit records of this request</strong>, use those links to open the matching entries. For a manual investigation, start on the server that answered the request.</p>
+<section id="find-the-key-edit-from-the-exercise" class="level3">
+<h3>Find the key edit from the exercise</h3>
+<ol type="1">
+<li>In <strong>Audit</strong>, set <strong>Method</strong> to <code>PUT</code> and <strong>Route</strong> to <code>/v1/kv</code>. Select <strong>Apply</strong>. For the example, look for 14:14:11 UTC on <code>server3</code>. Compare the principal with the accessor ID in your token menu. The top row in the <a href="ui/audit.png">audit screenshot</a> shows the training token's request, which begins <code>f8faa151</code>.</li>
+<li>Copy the full <strong>Request</strong> value into <strong>Request ID</strong> to isolate the row. If you followed <strong>Audit records of this request</strong>, the interface already filled that filter.</li>
+<li>Open the key in <strong>Key/Value</strong>. Its <strong>Recent events</strong> show <code>key.set</code> with <code>created=false</code> at committed index 30. Compare this with the watch entry at 30 and the value on the key page.</li>
+</ol>
+<p><strong>What did each record establish?</strong> The audit row identifies the caller, route and HTTP response. The event identifies the key change. The current read tells you whether that value is still present.</p>
+</section>
+<section id="choose-a-source" class="level3">
+<h3>Choose a source</h3>
+<ul>
+<li><strong>Operate → Events</strong> shows that server's recent journal. Filter by <strong>Category</strong>, <strong>Least severity</strong>, <strong>Correlation ID</strong>, term or committed index. <strong>Export the events shown</strong> saves the filtered events as JSON. The journal is bounded and disappears when the server stops. Export relevant events before a restart.</li>
+<li><strong>Govern → Audit</strong> shows the answering server's recent audit events if it has no audit file. When a file is configured, use <strong>Request ID</strong> or enter an accessor ID under <strong>Principal</strong>. Select <strong>Apply</strong>, then use <strong>Older records</strong> if necessary. Check the HTTP status alongside the decision. <strong>Allowed</strong> can include a request rejected by validation. It does not prove a write committed.</li>
+</ul>
+<p>Audit recording is best effort. If the request is absent, check the answering server, filters and <a href="OPERATIONS.md#audit-file">audit file configuration</a>. Verify the resource itself before retrying.</p>
+</section>
+</section>
+<section id="inspect-tenants-and-namespaces" class="level2">
+<h2>Inspect tenants and namespaces</h2>
+<p>Open <strong>Govern → Tenants</strong> and select a tenant to see its namespaces. Open a namespace to see its services, instances, key counts and held keys. <strong>Govern → Namespaces</strong> lists namespaces across tenants. Check the <strong>Tenant</strong> column when several tenants use the same namespace name.</p>
+<p><img src="ui/tenants.png" alt="The default tenant contains four services and two keys. The shop tenant has two namespaces and no services." /></p>
+<p>If you switch from <code>default/default</code> to <code>shop/test</code> here, the Services page becomes empty. The training data belongs to the first tenant. Check <strong>Tenant</strong> and <strong>Namespace</strong> before re-registering a missing service. The <a href="ui/namespaces.png">namespace list</a> shows both tenants' default namespaces.</p>
+<p>With <code>operator:write</code>, <strong>Create a tenant</strong> also creates its default namespace. To add an empty namespace, open the tenant and choose <strong>Create a namespace</strong>. Use <strong>Edit the description</strong> to change the description without affecting the resources in that scope.</p>
+<p>Deleting a scope removes its services and keys, including held keys. The sessions can survive. Review the affected resources and holders first. The default tenant is protected. A default namespace can be deleted only with its tenant.</p>
+</section>
+<section id="check-access-and-manage-tokens" class="level2">
+<h2>Check access and manage tokens</h2>
+<p>Start with <strong>Access → Status</strong> to review transport, management tokens, anonymous access, expiry warnings and who can change access control. Use <strong>Explain</strong> to investigate a refusal before changing a policy.</p>
+<ol type="1">
+<li>In <strong>Access → Tokens</strong>, narrow the list by <strong>Policy</strong> or <strong>Identity</strong>. Check the description and copy the accessor ID. The signed-in token's menu also shows its accessor ID.</li>
+<li>Open <strong>Access → Explain</strong>. Enter the <strong>Accessor ID</strong>, select the <strong>Resource</strong>, and supply the resource name when requested. For a service or key, enter the exact tenant and namespace.</li>
+<li>Choose <strong>read</strong> or <strong>write</strong> and select <strong>Explain</strong>. Compare the result with the attempted operation. For example, being allowed to read <code>practice/alex/colour</code> does not establish permission to write it.</li>
+</ol>
+<p><img src="ui/explain.png" alt="Explain allows a service read for checkout in default/default using the lab-operator policy." /></p>
+<p>In the example, the operator requested <strong>read</strong> on the <strong>service</strong> named <code>checkout</code>. The answer says <strong>Allowed</strong> and names the <code>lab-operator</code> policy. Its matching rule grants <strong>write</strong>, which also permits this read. If the <strong>Changes</strong> tab is missing, run the same explanation with <strong>write</strong> and check the exact tenant and namespace.</p>
+<section id="issue-or-replace-a-token" class="level3">
+<h3>Issue or replace a token</h3>
+<p>These changes require <code>acl:write</code>. Keep an independent administrative sign-in available before changing the permissions of the token you are using.</p>
+<ol type="1">
+<li>Under <strong>Policies</strong>, inspect the rules and linked tokens of an existing policy. An edit affects everyone who depends on it. If a new policy is needed, choose <strong>Create policy</strong>, supply a name and <strong>Rules (JSON)</strong>, then review the resource, match, access and scope before creating it.</li>
+<li>Under <strong>Tokens</strong>, choose <strong>Create token</strong>. Use a distinct description, select the required policies or identities and set <strong>Time to live</strong>. Leaving it blank creates a token without expiry.</li>
+<li>Choose <strong>Review → Create</strong>. Copy <strong>New secret</strong> directly to approved secret storage before closing the panel. It cannot be displayed again. Check the new accessor with <strong>Explain</strong>.</li>
+<li>To rotate an existing token, open it and choose <strong>Replace → Clone</strong>. The clone gets a new secret and retains the original expiry. Move consumers to the clone and verify they work before deleting the original. If the original is your current token, change tokens first.</li>
+</ol>
+<p>For a support handoff, record the time and time zone, answering server, scope, resource name, request ID, observed status and relevant index. Remove secrets and sensitive values from any attachments. See the <a href="OPERATIONS.md">operations guide</a> for recovery procedures and the <a href="HTTP_API.md">HTTP API reference</a> for response codes.</p>
+</section>
+</section>
+</section>
+<!-- End guide -->
+<footer><span>Qraft · User interface guide</span><a href="#qraft-user-interface-guide">Back to top ↑</a></footer>
+</main>
+</div>
+<dialog id="lightbox" aria-label="Screenshot at full size"><div class="cap"><span id="caption"></span><button type="button" id="close">Close</button></div><div class="viewer"><img alt="" id="full"></div></dialog>
+<script>
+const $=id=>document.getElementById(id)
+const pages=Array.from(document.querySelectorAll('main section.level1,main section.level2'))
+const groups={0:'Getting started',3:'Discover',6:'Coordinate',8:'Operate',10:'Govern and access'}
+const labels=['Reading the screen','Choose a task','Sign in and choose a scope','Trace a failing service','Change an instance','Resolve an uncertain save','Edit and watch a key','Sessions and locks','Check cluster health','Trace a request','Tenants and namespaces','Tokens and permissions']
+function make(tag,words){
+  const e=document.createElement(tag)
+  e.textContent=words
+  return e
+}
+const links=pages.map((page,i)=>{
+  if(groups[i])$('chapters').append(make('p',groups[i]))
+  const a=make('a',labels[i]||page.firstElementChild.innerText)
+  a.href='#'+page.id
+  $('chapters').append(a)
+  if(i>0){
+    const tag=make('p',String(i).padStart(2,'0')+'  /  '+groups[Object.keys(groups).filter(n=>n<=i).pop()])
+    tag.className='tag'
+    page.prepend(tag)
+  }
+  return a
+})
+document.querySelectorAll('main table').forEach(t=>{
+  const wrap=make('div','')
+  wrap.className='scroll'
+  t.before(wrap)
+  wrap.append(t)
+})
+function expand(src,alt){
+  $('full').src=src
+  $('full').alt=alt
+  $('caption').textContent=alt
+  $('lightbox').showModal()
+  $('full').parentNode.scrollTo(0,0)
+}
+document.querySelectorAll('main p > img').forEach((img,i)=>{
+  const frame=make('figure',''),btn=make('button',''),cap=make('figcaption','')
+  img.parentNode.replaceWith(frame)
+  btn.type='button'
+  btn.className='shot'
+  btn.title='Expand screenshot'
+  btn.setAttribute('aria-label','Expand screenshot. '+img.alt)
+  btn.onclick=()=>expand(img.src,img.alt)
+  btn.append(img)
+  cap.append(make('b','Figure '+(i+1)),make('span',img.alt))
+  frame.append(btn,cap)
+})
+document.querySelectorAll('main a[href$=".png"],main a[href^="data:image/png"]').forEach(a=>{
+  a.onclick=event=>{event.preventDefault();expand(a.href,a.textContent)}
+})
+$('close').onclick=()=>$('lightbox').close()
+$('lightbox').onclick=e=>{if(e.target===$('lightbox'))$('lightbox').close()}
+$('print').onclick=()=>window.print()
+function menu(value){
+  $('side').classList.toggle('open',value)
+  $('menu').setAttribute('aria-expanded',String(value))
+}
+$('menu').onclick=()=>menu(!$('side').classList.contains('open'))
+document.addEventListener('click',e=>{
+  if(e.target.closest('nav a')||!e.target.closest('aside, #menu'))menu(false)
+})
+const entries=Array.from(document.querySelectorAll('main h1, main h2, main h3')).map(h=>{
+  const section=h.parentNode
+  const words=Array.from(section.children).filter(el=>el.tagName!=='SECTION').map(el=>el.textContent).join(' ').replace(/\s+/g,' ')
+  return {name:h.innerText,id:section.id,words}
+})
+function search(){
+  const q=$('search').value.trim().toLowerCase()
+  $('chapters').hidden=!!q
+  $('hits').hidden=!q
+  $('hits').replaceChildren()
+  if(!q)return
+  const matches=entries.filter(e=>e.words.toLowerCase().includes(q))
+  const count=make('p',matches.length===0?'No matches':matches.length+' matching section'+(matches.length===1?'':'s'))
+  count.setAttribute('role','status')
+  $('hits').append(count)
+  for(const e of matches){
+    const a=make('a',e.name)
+    a.href='#'+e.id
+    const n=e.words.toLowerCase().indexOf(q)
+    a.append(make('small',(n>32?'…':'')+e.words.slice(Math.max(0,n-32),n+55)+'…'))
+    $('hits').append(a)
+  }
+}
+$('search').oninput=search
+document.addEventListener('keydown',e=>{
+  if($('lightbox').open)return
+  if(e.key==='/' && e.target!==$('search') && !e.ctrlKey && !e.metaKey){
+    e.preventDefault()
+    menu(true)
+    $('search').focus()
+  }
+  if(e.key==='Escape'){
+    $('search').value=''
+    search()
+    menu(false)
+    $('search').blur()
+  }
+  if(e.key==='Enter' && e.target===$('search'))$('hits').querySelector('a')?.click()
+})
+function position(){
+  let current=0
+  pages.forEach((page,i)=>{if(page.getBoundingClientRect().top<120)current=i})
+  links.forEach((a,i)=>{if(i===current)a.setAttribute('aria-current','true');else a.removeAttribute('aria-current')})
+  const limit=document.documentElement.scrollHeight-innerHeight
+  $('progress').style.width=(limit?Math.min(100,100*scrollY/limit):0)+'%'
+}
+window.addEventListener('scroll',position,{passive:true})
+window.addEventListener('load',position)
+position()
+</script>
+</body>
+</html>
