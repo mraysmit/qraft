@@ -32,7 +32,7 @@ command-line tools and an embedded administrative interface.
 - **Write forwarding.** A server that is not the leader forwards a write to the leader.
 - **Observability.** OpenTelemetry traces and metrics over OTLP, a Prometheus endpoint, and structured
   logs.
-- **Administrative interface.** Each server hosts the [React interface](docs/USER_INTERFACE.md) at `/ui/`.
+- **Administrative interface.** Each server hosts the web interface at `/ui/`. [Take the five-minute tour](docs/USER_INTERFACE.md).
 - **Operator and recovery tools.** Raft peer listing and removal, offline inspection of a data directory, and
   recovery of a cluster that lost its quorum.
 
@@ -133,7 +133,8 @@ A client's local API listens on `127.0.0.1` unless `client.bindAddress` says oth
 
 | Document | Contents |
 |---|---|
-| [User interface guide](docs/USER_INTERFACE.md) | Follow an incident, edit a key while watching it in a second tab and trace requests. Open [the browser edition](docs/USER_INTERFACE.html) locally for search and full-size screenshots. |
+| [Getting started with Qraft](docs/USER_INTERFACE.md) | Learn what Qraft does, find a service and follow it to another computer. No installation needed. Open the [interactive tour](docs/USER_INTERFACE.html) locally. |
+| [Interface reference](docs/UI_REFERENCE.md) | Investigate an incident, edit a key and trace requests. Open the [searchable edition](docs/UI_REFERENCE.html) locally. |
 | [docs/HTTP_API.md](docs/HTTP_API.md) | Every HTTP route of servers and clients |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting of the server and client files |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Running a cluster: storage, backup, recovery, ACLs, TLS, upgrades |
