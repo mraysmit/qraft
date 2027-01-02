@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { createReadStream, readFileSync, writeFileSync } from 'node:fs'
 
-const [, , buildLog, dockerLog, output] = process.argv
+const [, , buildLog, dockerLog, output, option] = process.argv
+assert(option === undefined || option === '--save-image', 'Unknown release option')
 assert(output, 'Expected the package log, Docker suite log and a new output path')
 const read = path => readFileSync(path, 'utf8')
 const sha256 = path => createHash('sha256').update(readFileSync(path)).digest('hex')
@@ -66,6 +67,15 @@ const manifest = {
   imageId: image.Id, os: image.Os, architecture: image.Architecture, layers: image.RootFS.Layers,
   java: inspect('java -version 2>&1'), alpineVersion: inspect('cat /etc/alpine-release'),
   files, maven, npm, alpine
+}
+if (option === '--save-image') {
+  // Save by immutable ID. Importing this archive must not move another build's local test tag.
+  const archive = 'target/qraft-runtime.tar'
+  execFileSync('docker', ['image', 'save', '--output', archive, image.Id],
+    { timeout: 240_000, windowsHide: true })
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(archive)) hash.update(chunk)
+  manifest.imageArchiveSha256 = hash.digest('hex')
 }
 writeFileSync(output, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' })
 console.log({ revision, jar, imageId: image.Id, manifestSha256: sha256(output),

@@ -58,8 +58,9 @@ their defaults.
    image ID, JAR, entrypoint, licence, notice or Alpine inventory. The job archives `logs/candidate.json`
    with the revision, hashes, platform, layers, Java version, Maven shade inputs, runtime npm lock entries
    and Alpine source package versions. The Docker image ID identifies the local image configuration.
-   After verification Jenkins archives and fingerprints `target/qraft.jar`. Compare its SHA-256
-   with the manifest before promotion. Record the registry manifest digest separately when publishing.
+   Jenkins saves the tested image by its immutable ID and records the SHA-256 of the resulting tar file.
+   It archives and fingerprints both `target/qraft.jar` and `target/qraft-runtime.tar`.
+   Record the registry manifest digest separately when publishing.
 
 The commands as the `Jenkinsfile` runs them: default, end-to-end, Docker, then PIT, which passes
 `-Dpit.dryRun=true` for `dry-run` only.
@@ -153,10 +154,19 @@ node src/test/release/verify-archive.mjs $build (git rev-parse HEAD)
 ```
 
 The check requires a successful console for that revision and matches the manifest digest printed by Jenkins.
-It hashes the downloaded JAR and the two Maven logs, checks the image and JAR against the Docker output
+It hashes the downloaded JAR, image archive and two Maven logs, checks the image and JAR against the Docker output
 and reads the release inputs directly from the specified Git commit to avoid working-tree line ending changes.
-Preserve the returned digests. The check assumes a trusted Jenkins console and Git object store. Registry
-publication and signature verification remain separate release steps.
+Preserve the returned digests. A null `imageArchiveSha256` means that an older build supplied only the
+JAR and image ID. It cannot supply the runtime for the release rehearsal. The check assumes a trusted
+Jenkins console and Git object store. Registry publication and signature verification remain separate
+release steps.
+
+For a build with a verified image archive, load it on the isolated test host with
+`docker image load --input <build>/archive/target/qraft-runtime.tar`. Match the loaded ID and
+`docker image inspect` output to `imageId` before running the package. The archive contains the
+runtime image without its mutable test tag. Set `QRAFT_SOAK_IMAGE` to the verified ID for the
+[extended endurance run](TESTING.md#extended-endurance-run) and use the matching downloaded
+JAR in a dedicated test checkout.
 
 ## Troubleshooting
 

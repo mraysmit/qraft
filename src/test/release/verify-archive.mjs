@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync } from 'node:fs'
+import { createReadStream, readFileSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 const [, , directory, revision] = process.argv
@@ -26,6 +26,17 @@ assert.equal(manifest.build, build, 'build number')
 assert.equal(manifest.revision, revision, 'manifest revision')
 const jar = hash(read('archive/target/qraft.jar'))
 assert.equal(jar, manifest.files['/app/qraft.jar'], 'JAR digest')
+
+// Earlier manifests covered the JAR and the local image ID only. Report the absence of
+// an archive explicitly so callers that need to load the image can reject those builds.
+let imageArchiveSha256 = null
+if (Object.hasOwn(manifest, 'imageArchiveSha256')) {
+  const stream = createReadStream(join(directory, 'archive/target/qraft-runtime.tar'))
+  const digest = createHash('sha256')
+  for await (const chunk of stream) digest.update(chunk)
+  imageArchiveSha256 = digest.digest('hex')
+  assert.equal(imageArchiveSha256, manifest.imageArchiveSha256, 'image archive digest')
+}
 
 function checkLog(stage, expected) {
   const names = readdirSync(join(directory, 'archive/logs')).filter(name =>
@@ -50,4 +61,4 @@ assert.deepEqual(manifest.files, {
   '/app/qraft.jar': jar, '/docker-entrypoint.sh': source('docker/docker-entrypoint.sh'),
   '/usr/share/doc/qraft/LICENSE': source('LICENSE'), '/usr/share/doc/qraft/NOTICE': source('NOTICE')
 })
-console.log(JSON.stringify({ build, revision, jar, imageId: manifest.imageId, manifestSha256: digest }))
+console.log(JSON.stringify({ build, revision, jar, imageId: manifest.imageId, imageArchiveSha256, manifestSha256: digest }))

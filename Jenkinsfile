@@ -197,9 +197,9 @@ package_log=(logs/qraft-default-*-"$BUILD_NUMBER".log)
 docker_log=(logs/qraft-docker-*-"$BUILD_NUMBER".log)
 [[ ${#package_log[@]} == 1 && ${#docker_log[@]} == 1 ]]
 target/node/node/node --test src/test/release/verify-archive.test.mjs
-target/node/node/node src/test/release/verify-candidate.mjs "${package_log[0]}" "${docker_log[0]}" logs/candidate.json
+target/node/node/node src/test/release/verify-candidate.mjs "${package_log[0]}" "${docker_log[0]}" logs/candidate.json --save-image
 '''
-                archiveArtifacts artifacts: 'target/qraft.jar', fingerprint: true
+                archiveArtifacts artifacts: 'target/qraft.jar,target/qraft-runtime.tar', fingerprint: true
             }
         }
     }

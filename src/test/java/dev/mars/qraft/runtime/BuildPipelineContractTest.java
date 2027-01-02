@@ -43,8 +43,10 @@ class BuildPipelineContractTest {
         String release = stage(pipeline, "Release inventory");
         int checks = release.indexOf("node --test src/test/release/verify-archive.test.mjs");
         int manifest = release.indexOf("node src/test/release/verify-candidate.mjs");
-        int archive = release.indexOf("archiveArtifacts artifacts: 'target/qraft.jar', fingerprint: true");
-        assertTrue(checks >= 0 && checks < manifest && manifest < archive,
+        int save = release.indexOf("logs/candidate.json --save-image");
+        int archive = release.indexOf(
+                "archiveArtifacts artifacts: 'target/qraft.jar,target/qraft-runtime.tar', fingerprint: true");
+        assertTrue(checks >= 0 && checks < manifest && manifest < save && save < archive,
                 "test the archive checks before generating the manifest and archiving the JAR");
     }
 

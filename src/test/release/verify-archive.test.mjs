@@ -13,11 +13,12 @@ const source = path => hash(git('show', revision + ':' + path))
 const inputs = Object.fromEntries(['pom.xml', 'docker/Dockerfile', 'src/main/ui/package-lock.json']
   .map(path => [path, source(path)]))
 const jar = 'test package'
+const image = 'test image archive'
 const imageId = 'sha256:' + hash('test image')
 const success = '[INFO] BUILD SUCCESS\n'
 const dockerLog = 'Runtime image ID ' + imageId + '\n' + hash(jar) + '  /app/qraft.jar\n' + success
 const manifest = {
-  revision, build: '42', inputs, imageId, buildLogSha256: hash(success), dockerLogSha256: hash(dockerLog),
+  revision, build: '42', inputs, imageId, imageArchiveSha256: hash(image), buildLogSha256: hash(success), dockerLogSha256: hash(dockerLog),
   files: {
     '/app/qraft.jar': hash(jar), '/docker-entrypoint.sh': source('docker/docker-entrypoint.sh'),
     '/usr/share/doc/qraft/LICENSE': source('LICENSE'), '/usr/share/doc/qraft/NOTICE': source('NOTICE')
@@ -29,6 +30,7 @@ const files = {
   'archive/logs/candidate.json': data,
   'archive/logs/qraft-default-2027-01-01_00-00-00-42.log': success,
   'archive/logs/qraft-docker-2027-01-01_00-01-00-42.log': dockerLog,
+  'archive/target/qraft-runtime.tar': image,
   'archive/target/qraft.jar': jar
 }
 mkdirSync('target', { recursive: true })
@@ -44,8 +46,10 @@ test('matching archive and checkout pass', () => {
   const result = check()
   assert.equal(result.status, 0, result.stderr)
   assert.equal(JSON.parse(result.stdout).jar, hash(jar))
+  assert.equal(JSON.parse(result.stdout).imageArchiveSha256, hash(image))
 })
 for (const [reason, changes, expected] of [
+  ['image archive digest', { 'archive/target/qraft-runtime.tar': 'wrong package' }],
   ['JAR digest', { 'archive/target/qraft.jar': 'replaced' }],
   ['manifest digest', { 'archive/logs/candidate.json': data + '\n' }],
   ['Docker log digest', { 'archive/logs/qraft-docker-2027-01-01_00-01-00-42.log': success }],

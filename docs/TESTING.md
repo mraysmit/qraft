@@ -314,7 +314,9 @@ building the shared runtime tag. The bounded Jenkins check still builds its own 
 
 ```bash
 set -euo pipefail
-export QRAFT_SOAK_IMAGE="$(docker image inspect --format '{{.Id}}' qraft-runtime:test)"
+# Set this to the loaded image ID from the verified candidate manifest.
+: "${QRAFT_SOAK_IMAGE:?Set the verified image ID before starting the rehearsal}"
+export QRAFT_SOAK_IMAGE
 project="qraft-soak-$(date -u +%Y%m%d%H%M%S)"
 compose=(docker compose -p "$project" -f src/test/resources/readiness/soak.yml)
 mkdir -p "logs/$project"
