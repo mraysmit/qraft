@@ -38,10 +38,28 @@ set -euo pipefail
 '''
             }
         }
+        stage('Rehearsal') {
+            when { expression { params.RUN_KIND == 'smoke' } }
+            steps { sh 'bash src/test/release/run-endurance.sh smoke' }
+        }
+        stage('72 hours') {
+            when { expression { params.RUN_KIND == 'qualification' } }
+            steps { sh 'bash src/test/release/run-endurance.sh 72h' }
+            post {
+                success { archiveArtifacts artifacts: 'evidence/72h.*' }
+            }
+        }
+        stage('Seven days') {
+            when { expression { params.RUN_KIND == 'qualification' } }
+            steps { sh 'bash src/test/release/run-endurance.sh 7d' }
+        }
     }
     post {
         always {
             archiveArtifacts artifacts: 'evidence/*', allowEmptyArchive: true
+        }
+        unsuccessful {
+            archiveArtifacts artifacts: 'evidence/**/*', allowEmptyArchive: true
         }
     }
 }
