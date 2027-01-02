@@ -1,6 +1,6 @@
 # Qraft interface reference
 
-New to Qraft? [Start with the five-minute tour](USER_INTERFACE.md).
+New to Qraft? [Start with the illustrated beginner guide](USER_INTERFACE.md).
 
 In the example below, `checkout` is critical.
 Can you tell from this screen whether both of its instances are down?

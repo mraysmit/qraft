@@ -452,7 +452,7 @@ state itself again, then watch from the new cursor.
 ### Admin interface
 
 Each server serves the admin interface on its HTTP port at `/ui/` by default, and redirects `GET /` there.
-New to Qraft? [Take the five-minute tour](USER_INTERFACE.md). For service health, safe edits and request
+New to Qraft? [Read the illustrated beginner guide](USER_INTERFACE.md). For service health, safe edits and request
 tracing, see the [interface reference](UI_REFERENCE.md).
 
 - `server.ui.enabled` (default `true`) turns it off. `server.ui.path` moves it. `server.ui.devAssetsDirectory` is for

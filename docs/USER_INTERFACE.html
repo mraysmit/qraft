@@ -32,8 +32,8 @@ input{display:block;background:white;width:100%;border:1px solid #c1d0d9;border-
 kbd{position:absolute;font-size:13px;right:12px;top:10px;color:var(--slate);border:1px solid var(--border);line-height:20px;width:19px;text-align:center;border-radius:4px}
 input:focus+kbd,input:not(:placeholder-shown)+kbd{display:none}
 .eyebrow,nav p,.tag{font-size:12px;font-weight:750;text-transform:uppercase;letter-spacing:1.5px;color:var(--teal);margin:0}
-nav p{margin:25px 11px 8px;color:#597085;font-size:11px}
-nav a{display:block;line-height:1.4;font-size:14px;text-decoration:none;color:#31495e;padding:9px 11px;border-radius:6px;margin:2px 0}
+nav p{margin:18px 11px 8px;color:#597085;font-size:11px}
+nav a{display:block;line-height:1.4;font-size:14px;text-decoration:none;color:#31495e;padding:7px 11px;border-radius:6px;margin:2px 0}
 nav a:hover{background:#e7eef2}
 nav [aria-current=true]{background:#dcefeb;color:#095d57;font-weight:650;box-shadow:inset 3px 0 #087b70}
 #hits{font-size:14px}
@@ -132,139 +132,402 @@ Qraft</a>
 <nav aria-label="Search results" id="hits" hidden></nav>
 </aside>
 <main id="guide" tabindex="-1">
-<p class="eyebrow">Five-minute tour &nbsp; / &nbsp; No installation needed</p>
+<p class="eyebrow">Illustrated guide &nbsp; / &nbsp; No installation needed</p>
 <!-- Begin guide -->
 <section id="getting-started-with-qraft" class="level1">
 <h1>Getting started with Qraft</h1>
-<p><strong>Qraft helps applications find each other and work together.</strong> It keeps a directory of programs and their current addresses. You can use the web interface to look up a program and see whether it's responding.</p>
+<p><strong>Qraft helps programs find each other and agree on who should do a job.</strong> Its web interface shows you the information they share through Qraft. You can answer questions like "Where is the stock system running?", "Did it answer its last check?" and "Which worker holds the right to update prices right now?"</p>
+<p>Imagine you look after an online shop. A colleague says, "We're moving inventory to a new computer this afternoon. Can you check that checkout will be able to find it?" This guide walks you through that conversation, including what you can tell your colleague with confidence and what still needs checking.</p>
+<p><strong>Your first visit</strong> starts with <a href="#what-problem-does-qraft-solve">why the shop needs Qraft</a>. You'll <a href="#open-qraft">open the interface</a>, <a href="#find-a-service">find a service</a>, <a href="#find-the-address">locate its address</a>, <a href="#check-whether-it-responds">read its health check</a> and <a href="#see-what-happens-when-inventory-moves">follow it to a new computer</a>.</p>
+<p><strong>After that</strong>, choose a question that interests you. <a href="#investigate-a-failing-checkout">Why is checkout red?</a> <a href="#read-a-shared-setting-and-follow-a-change">Did our setting change?</a> <a href="#find-out-who-is-updating-prices">Who has the price list?</a> <a href="#check-the-directory-itself">Can I trust the directory?</a></p>
 <section id="what-problem-does-qraft-solve" class="level2">
 <h2>What problem does Qraft solve?</h2>
-<p>Imagine you're buying shoes online. You choose a size and click <strong>Buy</strong>. Before accepting the order, the shop's checkout needs to ask inventory whether a pair is in stock.</p>
-<p>Checkout and inventory are separate programs. Each does one job for the shop. We call each one a <strong>service</strong>. They can run on different computers, so checkout needs to know where to send its question. What happens if the shop moves inventory to another computer?</p>
-<p>With Qraft, checkout can look up inventory by name each time it needs a current address.</p>
+<p>You choose a pair of shoes, select size 8 and click <strong>Buy</strong>. The shop needs to find out whether there's a pair left before it takes your money.</p>
+<p>Behind that one button are several programs. <strong>Checkout</strong> takes your order. <strong>Inventory</strong> keeps track of stock. <strong>Payments</strong> handles the money. Each program provides a particular service to the others, so people often call the programs themselves <strong>services</strong>.</p>
+<p>Suppose checkout has the address of the inventory computer written in its settings. That works until someone replaces the computer. The new one has a different address. Inventory can be running perfectly on it while checkout keeps sending questions to the old one. How many other programs have a copy of that old address? How would you find them all?</p>
+<p>Qraft gives them a shared directory. The shop gives the stock service a name, <code>inventory</code>, and keeps its current addresses in the directory under that name. Here's how checkout could use it to handle your order.</p>
 <ol type="1">
-<li><strong>Checkout</strong> asks Qraft, "Where can I reach <code>inventory</code>?"</li>
-<li><strong>Qraft</strong> answers, "There's a copy at <code>10.24.0.12:8090</code> that passed its check."</li>
-<li><strong>Checkout</strong> asks inventory directly, "Do we have a pair in size 8?"</li>
+<li><strong>Checkout asks Qraft</strong>, "Where can I reach <code>inventory</code>?"</li>
+<li><strong>Qraft answers</strong>, "There's a copy at <code>10.24.0.12:8090</code> that passed its check."</li>
+<li><strong>Checkout asks inventory directly</strong>, "Do we have a pair in size 8?"</li>
 </ol>
-<p>Inventory keeps track of the shoes. Qraft keeps track of how to reach inventory. Finding a service by name like this is called <strong>service discovery</strong>.</p>
-<p><strong>Your first task</strong> is to find that address yourself, check whether inventory is responding and see what changes when it moves. Allow about five minutes. You won't need to change anything.</p>
+<p>That first exchange is called <strong>service discovery</strong>. Checkout then contacts inventory directly to ask about the shoes. This distinction matters when something goes wrong. You can look in Qraft to see whether checkout has somewhere to send its question. Only the stock system can tell you whether there are shoes on the shelf.</p>
+<section id="where-do-you-fit-in" class="level3">
+<h3>Where do you fit in?</h3>
+<p>When you open Qraft in a browser, you're looking at the directory the programs use. You can inspect the information a program would look up, follow a change and investigate a failure. Nobody needs to keep the browser open to make the shop work.</p>
+<p>We'll follow inventory through its move first. Then we'll investigate a checkout problem and use the same shop to explore <strong>coordination</strong>, where several programs use Qraft to share a setting or take turns doing a job. All the examples use existing records. You can follow every step using just the pictures.</p>
+</section>
 </section>
 <section id="open-qraft" class="level2">
 <h2>Open Qraft</h2>
-<p><strong>Just exploring?</strong> Follow the shop example using the pictures below. You can complete the tour without installing anything or signing in.</p>
-<p><strong>Have a Qraft address?</strong> Open the link your team gave you in a browser. If you started the <a href="../README.md#run">local example</a> on your computer, open <a href="http://127.0.0.1:8080/ui/"><span>http://127.0.0.1:8080/ui/</span></a>. That address works while your local Qraft server is running.</p>
-<p>If you see <strong>Sign in</strong>, paste the token secret your team supplied into the box and select <strong>Sign in</strong>. A token secret works like a password. Keep it private. If you only have a token name or ID, ask the person who set up Qraft for access.</p>
-<p><img src="ui/sign-in.png" alt="The sign-in screen has one password box and a Sign in button." /></p>
-<p>If <strong>Services</strong> opens immediately, you can start there. On a server marked <strong>No access control</strong>, anyone who can reach it can make changes. Stick to the viewing steps in this tour.</p>
+<section id="choose-how-to-follow-along" class="level3">
+<h3>Choose how to follow along</h3>
+<p><strong>If you're here to learn</strong>, start with the pictures below. They show a training shop. Read the question above each picture, find the answer on the screen and compare it with the explanation underneath. In the browser edition of this guide you can select a picture to enlarge it and press <strong>Esc</strong> to return to the text.</p>
+<p><strong>If your team already uses Qraft</strong>, open the HTTPS link they gave you. Find out the name of one service you expect to see and which environment it belongs to. A test environment and a live shop can both have a service called <code>inventory</code>. Knowing which one you intend to look at is as important as knowing its name.</p>
+<p><strong>If you've started the <a href="../README.md#run">local example</a></strong>, open <a href="http://127.0.0.1:8080/ui/"><span>http://127.0.0.1:8080/ui/</span></a>. The address <code>127.0.0.1</code> means "this computer". Opening that link on a colleague's laptop would look for Qraft on their laptop. The <code>8080</code> selects the port the example server listens on, and <code>/ui/</code> asks for the web interface.</p>
+<p>If the browser can't connect, check where Qraft is running and whether you have the server's web address. If you reach a server but the page is missing, check the path with the person who runs it. Teams can change the path or turn the interface off. You can carry on here while you sort out access.</p>
+</section>
+<section id="sign-in-if-prompted" class="level3">
+<h3>Sign in if prompted</h3>
+<p><img src="ui/sign-in.png" alt="Sign in has a single box for the token secret and a Sign in button below it." /></p>
+<ol type="1">
+<li>Find the <strong>secret</strong> of the token supplied to you. Treat it like a password. The token name helps people recognise it. The <strong>accessor ID</strong> lets someone look it up. Neither of those will sign you in.</li>
+<li>Paste the secret into the box and select <strong>Sign in</strong>. Keep it out of links, screenshots and messages. You won't need to paste it again to change pages.</li>
+<li>Look at <strong>Token</strong> at the top right. In the first example it reads <strong>Shop reader</strong>. Your token determines which pages, records and actions you can see. Open the menu to check its identity and expiry if you're unsure which one you're using.</li>
+</ol>
+<p>The tab normally remembers the secret across a reload. If your browser blocks tab storage, it may ask you to sign in again. <strong>Change token</strong> lets you switch to another token. If you see a management-token warning, use a token with just the permissions you need for browsing.</p>
+<p><strong>Already looking at Services?</strong> Continue from there. If the header says <strong>No access control</strong>, anyone who can reach this server can make changes. For the exercises below you'll only open pages, follow links and narrow down lists. Leave buttons such as <strong>Edit</strong>, <strong>Delete</strong> and <strong>Acquire</strong> alone.</p>
+</section>
 </section>
 <section id="find-a-service" class="level2">
 <h2>Find a service</h2>
-<p>Choose <strong>Services</strong> under <strong>Discover</strong> at the top left. The table below the heading is the directory. Qraft calls this list the <strong>catalog</strong>.</p>
-<p><img src="ui/first-services.png" alt="The Services page shows one row for inventory. The service name is a blue link." /></p>
-<p>Start with three columns. You can leave all the controls along the top as they are.</p>
+<p>Choose <strong>Discover → Services</strong>. The arrow means "find the group called Discover, then choose Services inside it". If you arrived through a link to a specific record, this is also an easy way to get back to familiar ground.</p>
+<p>Look for the <strong>Services</strong> heading and read the line immediately below it. Which part of the shop's directory is open? Now look down the <strong>Service</strong> column. How many different services can you see?</p>
+<p><img src="ui/first-services.png" alt="Services shows one inventory row in the default tenant and namespace. The blue service name opens its details." /></p>
+<section id="check-where-you-are" class="level3">
+<h3>Check where you are</h3>
+<p>The directory is called the <strong>catalog</strong>. Qraft can keep several groups of records separate in the same system. Think of a <strong>tenant</strong> as the main folder and a <strong>namespace</strong> as a folder inside it. Together they describe the <strong>scope</strong> of the list you're reading.</p>
+<p>The three controls at the top of the picture all say some form of "default". Here's how to tell them apart, reading from left to right.</p>
 <table>
 <thead>
 <tr>
-<th>Column</th>
-<th>What it tells you</th>
-<th>In the shop</th>
+<th>Control</th>
+<th>Question it answers</th>
+<th>Example</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>Service</strong></td>
-<td>The name another program looks up</td>
-<td><code>inventory</code></td>
+<td><strong>Tenant</strong></td>
+<td>Whose group of records am I looking in?</td>
+<td><code>default</code></td>
 </tr>
 <tr>
-<td><strong>Instances</strong></td>
-<td>How many copies of that service are registered</td>
-<td>One copy</td>
+<td><strong>Namespace</strong></td>
+<td>Which subdivision of that group?</td>
+<td><code>default</code></td>
 </tr>
 <tr>
-<td><strong>Health</strong></td>
-<td>A summary of how the copies are doing</td>
-<td><strong>Passing</strong></td>
+<td><strong>Consistency</strong></td>
+<td>How does the server decide which version of the records to show?</td>
+<td><strong>Default</strong> uses what this server has applied so far.</td>
 </tr>
 </tbody>
 </table>
-<p>A running copy of a service is an <strong>instance</strong>. Just as you can open the same program on two computers, the shop can run two instances of inventory. They share a service name, but each has its own identity.</p>
-<p>If your list has different names, choose one you recognize. You can also use the example screens for the rest of the tour.</p>
+<p>If your team says "look in <code>shop/test</code>", select <code>shop</code> first and <code>test</code> second. Changing the tenant resets the namespace to <code>default</code>, so check the line below the heading again. Leave the third control at <strong>Default</strong> for this exercise. If you can't list tenants, a colleague can send you a link to the right scope. You'll still need permission to read it.</p>
+</section>
+<section id="read-the-row-as-a-sentence" class="level3">
+<h3>Read the row as a sentence</h3>
+<p>Start with <strong>Service</strong>, <strong>Instances</strong> and <strong>By health</strong>. In the picture you can read them together as "Inventory has one registered copy, and one copy is passing its checks."</p>
+<p>Each copy of a service is an <strong>instance</strong>. A shop might run two copies of the same program on two computers so that it can serve more customers. Qraft groups the copies under one service name. If the shop adds another copy of inventory, look for the count to change on this row. You'll see that happen later.</p>
+<p>The other columns give you context.</p>
+<ul>
+<li><strong>Health</strong> gives a quick summary. When copies disagree, read <strong>By health</strong> to see how many are affected. We'll work through a mixed result later.</li>
+<li><strong>Tags</strong> are short labels supplied with the registration. The shop chose <code>stock</code> to help people recognise what inventory does.</li>
+<li><strong>Tenant / namespace</strong> confirms the scope of this entry. <strong>Datacenter / region</strong> gives the location labels supplied for it, here <code>dc1 / east</code>.</li>
+<li><strong>Last change</strong> says <strong>Changed at index 7</strong>. Think of an index as a numbered place in Qraft's record of changes. The line above the table says <strong>Applied index 9</strong>. The server has processed changes through 9. This row last changed at 7. Other activity can advance the first number while the row stays exactly the same.</li>
+</ul>
+</section>
 <section id="what-if-the-list-is-empty" class="level3">
 <h3>What if the list is empty?</h3>
-<p><img src="ui/empty.png" alt="A newly started Qraft server can show an empty Services table." /></p>
-<p>An empty table is normal on a new server. A service appears when someone supplies its name and address to Qraft. This is called <strong>registration</strong>. Starting Qraft alone does not start the shop or register the programs on your computer.</p>
-<p>Who keeps the directory up to date? In a typical setup a <strong>Qraft client</strong> runs alongside inventory. It registers inventory and reports the results of its checks. A <strong>Qraft server</strong> stores those details and serves the web pages you're looking at. You can close your browser and the client will keep sending updates.</p>
-<p>If you expected to see a service, check the line below <strong>Services</strong>. A <strong>tenant</strong> and a <strong>namespace</strong> group related services, much like a folder and a subfolder. The first two selectors at the top choose those groups. The shop uses <code>default</code> for both. Ask your team which pair to use and whether your account can see the service.</p>
+<p><img src="ui/empty.png" alt="An empty catalog says that no service is registered in the default tenant and namespace." /></p>
+<p>A new installation can look exactly like this. Starting Qraft gives you the directory. Someone still has to supply a service's name and address. Adding that entry is called <strong>registration</strong>. Qraft doesn't scan your computer and add every program it finds.</p>
+<p>In a typical installation the work is split between two modes of Qraft.</p>
+<ul>
+<li>On the computer running inventory, Qraft in <strong>client mode</strong> registers the service and reports the results of checks. You'll hear people call this a Qraft client.</li>
+<li>Qraft in <strong>server mode</strong> keeps the records, answers lookups and serves the web interface. Several servers can work together to keep copies of the same directory.</li>
+</ul>
+<p>This explains how an empty directory can be perfectly healthy. If you're using the local example, follow the shop pictures from here. If you expected records, first check the tenant and namespace. Next, compare your token's access with the service you expected. Finally, ask the service owner whether the instance has registered. An error banner means the page couldn't complete a read. Resolve that before drawing conclusions from any rows still visible.</p>
 </section>
 </section>
 <section id="find-the-address" class="level2">
 <h2>Find the address</h2>
-<p>Select the blue <strong>inventory</strong> link. The heading changes to <strong>Service: inventory</strong>. You're now looking at one service. <strong>Overview</strong> is the first tab.</p>
-<p><img src="ui/first-overview.png" alt="The inventory overview shows one enabled instance. The Instances tab is immediately to the right of Overview." /></p>
-<p>Select <strong>Instances</strong>. Read across the row starting with <code>inventory-a</code>.</p>
-<p><img src="ui/first-instance.png" alt="The inventory-a instance runs on shop-12 and can be reached at 10.24.0.12:8090." /></p>
-<ul>
-<li><strong>Instance</strong> names this particular copy, <code>inventory-a</code>.</li>
-<li><strong>Node</strong> names the computer it runs on, <code>shop-12</code>.</li>
-<li><strong>Address</strong> tells checkout where to connect. In <code>10.24.0.12:8090</code>, the first part identifies the computer. The number after the colon is the <strong>port</strong>, which directs the connection to the right program on that computer.</li>
-</ul>
-<p>You've found the first answer. Checkout can reach inventory at <strong><code>10.24.0.12:8090</code></strong> in this example. The address belongs to the training system. You don't need to open it.</p>
-</section>
-<section id="check-whether-it-responds" class="level2">
-<h2>Check whether it responds</h2>
-<p>Knowing an address tells you where to try. How do you know whether anything answers there?</p>
-<p>Select <strong>Health Checks</strong> beside <strong>Instances</strong> on the service page. A health check is a small test that runs regularly. In the shop, a check called <code>ready</code> asks inventory whether it is ready to take requests.</p>
-<p><img src="ui/first-check.png" alt="The ready check for inventory-a is Passing. The Output column reports that GET /ready returned 200." /></p>
-<p>Find <code>inventory-a</code> in the first column. <strong>Status</strong> says <strong>Passing</strong>. Under <strong>Output</strong>, the number <code>200</code> means inventory answered the readiness question successfully. <strong>Observed</strong> tells you when the check ran. That's evidence about the last check. The shop still needs to ask inventory whether your size is in stock.</p>
-<p>If your service shows no check results, it may have no checks configured yet. You can still find its address. Leave the health question open until you have a result.</p>
-</section>
-<section id="see-what-happens-when-inventory-moves" class="level2">
-<h2>See what happens when inventory moves</h2>
-<p>Return to <strong>Instances</strong>. In the shop, the team starts a second copy before it retires the first one. With <strong>Live updates on</strong>, Qraft shows the new registration as it arrives. You can follow the two pictures here without starting or stopping anything yourself.</p>
-<p><img src="ui/two-instances.png" alt="During the move, inventory-a and inventory-b are both registered and passing." /></p>
-<p>Notice the heading still says <strong>Service: inventory</strong>. There is one service with two instances. Now the team removes the old registration.</p>
-<p><img src="ui/moved.png" alt="After the move, inventory-b on shop-17 is the only remaining instance." /></p>
-<p><strong>Try it yourself.</strong> Look at the last row. What address should checkout get the next time it looks up <code>inventory</code> in this example?</p>
-<p><strong>Check your answer.</strong> The remaining instance is <code>inventory-b</code> at <strong><code>10.24.0.17:8090</code></strong>. The shop moved inventory from <code>shop-12</code> to <code>shop-17</code>. Checkout can keep asking for the same name. That's the reason to use a directory instead of putting a fixed address into checkout.</p>
-<p>Select <strong>Services</strong> above the service name to return to the list. If you signed in on a shared computer, open the <strong>Token</strong> menu at the top right and select <strong>Sign out</strong>.</p>
-</section>
-<section id="what-else-can-qraft-do" class="level2">
-<h2>What else can Qraft do?</h2>
-<p>Qraft also helps programs <strong>coordinate</strong> their work. Imagine two copies of a program both trying to update the shop's price list. They can agree to ask Qraft for the same <strong>lock</strong> before starting. Only one can hold the lock at a time. The other waits its turn.</p>
-<p>You've already used <strong>Discover</strong>. Here's where the rest of the navigation leads. Your permissions determine which groups appear.</p>
+<p>Select the blue <strong>inventory</strong> link in the <strong>Service</strong> column. If you're following along on another system, pick a familiar service. The heading now names the service you're inspecting. The row of tabs just below the heading belongs to that one service.</p>
+<p><img src="ui/first-overview.png" alt="The inventory Overview shows one instance, one enabled, and a Passing health summary." /></p>
+<p>The <strong>Overview</strong> is a useful place to pause. Imagine a colleague told you there should be two copies ready for the move. Here <strong>Instances</strong> says <strong>1, 1 enabled</strong>. You'd already have a reason to call them before they retired the old computer. Even though the health summary is green, there's only one copy in this view.</p>
+<section id="match-a-name-to-a-computer" class="level3">
+<h3>Match a name to a computer</h3>
+<p>Choose <strong>Instances</strong> next to <strong>Overview</strong>. Follow the row from left to right. Which part of that row would checkout need to make a connection?</p>
+<p><img src="ui/first-instance.png" alt="The Instances tab pairs inventory-a with address 10.24.0.12:8090 and node shop-12." /></p>
 <table>
 <thead>
 <tr>
-<th>Group</th>
-<th>When you would use it</th>
+<th>What you found</th>
+<th>How to use it</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>Discover</strong></td>
-<td>Find a service, its computers and its latest checks.</td>
+<td><code>inventory</code> in the heading</td>
+<td>The <strong>service name</strong>. This is what checkout asks Qraft to find.</td>
 </tr>
 <tr>
-<td><strong>Coordinate</strong></td>
-<td>Share a small value by name, watch it change or find out who holds a lock.</td>
+<td><code>inventory-a</code> in <strong>Instance</strong></td>
+<td>The <strong>instance ID</strong>. Use it to follow this particular copy from tab to tab.</td>
 </tr>
 <tr>
-<td><strong>Operate</strong></td>
-<td>Check the computers that run Qraft itself.</td>
+<td><code>10.24.0.12:8090</code> in <strong>Address</strong></td>
+<td>The <strong>endpoint</strong>. This is where a program can try to connect.</td>
 </tr>
 <tr>
-<td><strong>Govern</strong></td>
-<td>See how services are grouped and who made a request.</td>
+<td><code>shop-12</code> in <strong>Node</strong></td>
+<td>The computer that hosts the copy. Use this name to find other services running alongside it.</td>
 </tr>
 <tr>
-<td><strong>Access</strong></td>
-<td>Check what someone is allowed to see or change.</td>
+<td><code>server2</code> in <strong>Answered by</strong></td>
+<td>The Qraft server that supplied this page's data. It's the computer answering your directory lookup.</td>
 </tr>
 </tbody>
 </table>
-<p>For a second read-only example, <a href="UI_REFERENCE.html#trace-a-failing-service">investigate a failing checkout service</a>. If you have a test environment where you can make changes, <a href="UI_REFERENCE.html#practice-with-a-disposable-key">edit a practice value and watch it change</a>. The <a href="UI_REFERENCE.html">interface reference</a> covers the remaining screens.</p>
+<p>The endpoint has two parts. The <strong>IP address</strong> <code>10.24.0.12</code> gets a request to the computer. The <strong>port</strong> <code>8090</code> directs it to the right program there. Think of a building with several offices. Getting to the street address is only half the trip. You still need the office number. Later you'll see two programs sharing one IP address and listening on different ports.</p>
+<p>You don't need to open the endpoint in your browser. It belongs to the training shop's network, and a service may speak a protocol your browser can't use. Keep the Qraft page open. The next tab will tell you what happened when a check actually contacted inventory.</p>
+</section>
+<section id="why-are-there-so-many-positive-status-labels" class="level3">
+<h3>Why are there so many positive status labels?</h3>
+<p>Imagine the inventory program stops answering while the computer keeps running. The following labels can now tell different stories.</p>
+<ul>
+<li><strong>Node status – Healthy</strong> describes the computer as Qraft sees it. A working computer can still have a broken program.</li>
+<li><strong>Enabled</strong> describes a choice about this registration. Someone has left it switched on. The switch can stay on while a check fails.</li>
+<li><strong>Health – Passing</strong> describes the instance's reported health. To understand the evidence behind it, open the checks.</li>
+<li><strong>Readiness – Ready</strong> in the strip across the top refers to Qraft itself. That label can stay green throughout a shop outage.</li>
+</ul>
+<p><strong>Try it yourself.</strong> Someone asks which computer to investigate if <code>inventory-a</code> stops responding. Would you start with <code>server2</code> or <code>shop-12</code>?</p>
+<p><strong>Check your answer.</strong> Start with <strong><code>shop-12</code></strong>, the node in the instance row. You'd investigate <code>server2</code> if you were concerned about how Qraft answered the lookup.</p>
+</section>
+</section>
+<section id="check-whether-it-responds" class="level2">
+<h2>Check whether it responds</h2>
+<p>Select <strong>Health Checks</strong> beside <strong>Instances</strong>. Stay on the page headed <strong>Service: inventory</strong>. There's also a Health Checks link in the main navigation. We'll use that one later when we want to compare several services.</p>
+<p>A <strong>health check</strong> is a small test that someone has arranged to run regularly. The shop has given inventory a way to answer "Are you ready to accept requests?" without buying a pair of shoes. Look for the check called <code>ready</code> and follow it across to the <strong>Output</strong> column.</p>
+<p><img src="ui/first-check.png" alt="The required ready check for inventory-a is Passing. Its output reads GET /ready returned 200." /></p>
+<section id="translate-the-result" class="level3">
+<h3>Translate the result</h3>
+<p>Read <code>GET /ready returned 200</code> in three parts. <strong>GET</strong> is the kind of web request the check sent. <strong>/ready</strong> is the path the shop set up for that question. <strong>200</strong> is the success code inventory sent back. Your own service may use a different path or a different kind of test, so read its output before comparing results.</p>
+<p>The <strong>Required</strong> column tells you that this particular check contributes to the instance's health. If you see several checks, match the <strong>Instance</strong> column first, then read each check's name and whether it is required. Otherwise it's easy to read a passing result from one copy as reassurance about another.</p>
+</section>
+<section id="decide-how-recent-the-evidence-is" class="level3">
+<h3>Decide how recent the evidence is</h3>
+<p>The <strong>Result</strong> column gives you three times. These screenshots use <strong>UTC</strong>, a common time reference so that people in different places can compare the same event. The times below all refer to 2 January 2027 in the example.</p>
+<table>
+<thead>
+<tr>
+<th>Label</th>
+<th>Time in UTC</th>
+<th>What happened</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Observed</strong></td>
+<td>14:34:46</td>
+<td>The check ran and obtained the answer.</td>
+</tr>
+<tr>
+<td><strong>Accepted</strong></td>
+<td>14:34:46</td>
+<td>Qraft accepted the report in the same second.</td>
+</tr>
+<tr>
+<td><strong>Renew by</strong></td>
+<td>15:04:46</td>
+<td>Qraft needs a fresh report by this deadline.</td>
+</tr>
+</tbody>
+</table>
+<p>Suppose you read this result at 14:35. It was observed 14 seconds ago. If you read the same output at 15:05 with no later report, the deadline has passed. That old <code>200</code> still tells you what happened at 14:34:46. It can't tell you whether inventory is answering now. If you see <strong>Expired</strong>, check whether the client responsible for reporting results is still sending them. <strong>Renew by</strong> is a deadline, so you may see a new result well before that time.</p>
+<p>If there are no results, check whether the service has a check configured and whether your token can read it. You can still report the registered address. Leave the question of readiness open until you have evidence.</p>
+<blockquote>
+<p><strong>What you can tell your colleague so far</strong></p>
+<p>"I found one enabled copy of inventory on shop-12. Its required readiness check returned 200 at 14:34:46 UTC. I haven't seen a second registration yet."</p>
+<p>That's useful even before the move. It tells your colleague exactly what you saw and gives them a time to compare with their own records.</p>
+</blockquote>
+</section>
+</section>
+<section id="see-what-happens-when-inventory-moves" class="level2">
+<h2>See what happens when inventory moves</h2>
+<p>Go back to <strong>Instances</strong>. The shop team is about to replace <code>shop-12</code>. If they remove the only registration first, checkout could look up inventory in the middle of the move and get an empty list. Instead they start the replacement while the original is still available. Follow the two pictures here. There's no need to start or stop anything.</p>
+<section id="watch-the-overlap" class="level3">
+<h3>Watch the overlap</h3>
+<p>Find <strong>Live updates on</strong> near the top of the screen. While you read, the page can receive new results. <strong>Pause live updates</strong> holds the display for comparison. Other people and programs can carry on making changes. Select <strong>Resume live updates</strong> before deciding which records are current.</p>
+<p><img src="ui/two-instances.png" alt="During the move, inventory-a on shop-12 and inventory-b on shop-17 are both enabled and passing." /></p>
+<p>The heading still says <strong>Service: inventory</strong>. Now there are two rows. The new one, <code>inventory-b</code>, has a different IP address and the same port. That's fine because each computer has its own ports. Both copies are passing. If the second one were critical, the extra row alone would be poor evidence that the replacement was ready.</p>
+<p>To compare the two copies more closely, open <strong>Metadata</strong>. A tag such as <code>stock</code> is a label. A pair such as <code>version=2</code> gives a named piece of information if the service owner supplied it. Look for differences relevant to the move. The <strong>Events</strong> tab can also show recent activity. Each server keeps a limited record of recent events and loses it on restart, so a missing event doesn't establish that nothing happened.</p>
+</section>
+<section id="check-the-result-of-the-move" class="level3">
+<h3>Check the result of the move</h3>
+<p>After checking the replacement, the team removes the original registration. Look again at the instance ID, node and address.</p>
+<p><img src="ui/moved.png" alt="After the move, the only row is inventory-b on shop-17 at 10.24.0.17:8090." /></p>
+<p><strong>Try it yourself.</strong> If checkout looks up <code>inventory</code> using this view of the directory, which address will it find?</p>
+<p><strong>Check your answer.</strong> The remaining instance is <strong><code>inventory-b</code> at <code>10.24.0.17:8090</code></strong>. The computer changed from <code>shop-12</code> to <code>shop-17</code>. Checkout can keep asking for <code>inventory</code>. The service name was the one piece of information it needed to keep through the move.</p>
+</section>
+<section id="has-checkout-switched-yet" class="level3">
+<h3>Has checkout switched yet?</h3>
+<p>This is the question your colleague is likely to ask next. A program can keep a saved address for a while or reuse a connection it already opened. Qraft answers lookups. It doesn't move existing connections to a new computer.</p>
+<p>You can confirm the new address is in the directory and its check is passing. To confirm checkout has switched, look for a request from checkout in the new instance's logs or ask the shop team to verify a test order in their test environment. Those checks cover the last part of the journey, from checkout to inventory.</p>
+<p>Select <strong>Services</strong> above the service name to return to the catalog. If you have your own example open, try describing it in one sentence using the service name, the instance, its address and the time of its last check.</p>
+</section>
+</section>
+<section id="investigate-a-failing-checkout" class="level2">
+<h2>Investigate a failing checkout</h2>
+<p>A colleague sends a message. "Checkout is red. Is the whole shop down?" Your task is to find out how far the problem extends before anyone starts changing things.</p>
+<p>These pictures come from <strong>a separate training example</strong>, taken before the move. You'll see <code>inventory-a</code> back on <code>shop-12</code>, a different token and more tabs. Start again at <strong>Discover → Services</strong>.</p>
+<section id="how-many-copies-are-affected" class="level3">
+<h3>How many copies are affected?</h3>
+<p><img src="ui/services.png" alt="The catalog lists checkout, inventory, payments and shipping. Only checkout is Critical." /></p>
+<p>There are four services. Counting the <strong>Instances</strong> column gives five copies in total. <strong>Checkout</strong> is the reason the numbers differ. It has two copies.</p>
+<p>The <strong>Health</strong> column shows the worst reported health among a service's instances. That makes problems easy to spot, even when most copies are fine. Look one column past the instance count. <strong>By health</strong> says <strong>1 critical, 1 passing</strong>. We already know something useful. One copy still passes its check. We don't yet know whether customers are getting through to it.</p>
+</section>
+<section id="which-copy-needs-attention" class="level3">
+<h3>Which copy needs attention?</h3>
+<p>Select <strong>checkout → Instances</strong>. Compare what the copies have in common and what differs between them.</p>
+<p><img src="ui/instances.png" alt="Both checkout copies are enabled on healthy nodes. Checkout-b at 10.24.0.12:8081 is Critical." /></p>
+<p>Both are enabled and both computers report <strong>Healthy</strong>. The instance IDs and host addresses differ. Write down <code>checkout-b</code>, <code>shop-12</code> and <code>10.24.0.12:8081</code> together. This gives the shop team a specific place to look, even if someone adds more copies while you're investigating.</p>
+<p>Now choose the <strong>Health Checks</strong> tab on the checkout page. Compare the check name, the time it ran and the output on the two rows.</p>
+<p><img src="ui/service-checks.png" alt="At 14:13:46 UTC the same ready check returned 200 on checkout-a and 503 on checkout-b." /></p>
+<p>This is a useful comparison because both checks asked the same question at the same time. <code>checkout-a</code> returned <code>200</code>. The request to <code>checkout-b</code> received <code>503</code>, the web response code for "Service Unavailable". Something answered the request. A timeout would be different evidence. A <code>503</code> alone can't tell you whether the application was starting up, waiting for another system or experiencing a different problem.</p>
+</section>
+<section id="is-anything-else-failing-on-that-computer" class="level3">
+<h3>Is anything else failing on that computer?</h3>
+<ol type="1">
+<li>Open <strong>Discover → Health Checks</strong> in the main navigation. You should now see a <strong>Service</strong> column and status filters including <strong>All</strong> and <strong>Critical</strong>.</li>
+<li>Choose <strong>All</strong>. Here we need successful checks as well as failed ones.</li>
+<li>Type <code>shop-12</code> in the search box alongside the filters. Read the <strong>Service</strong> and <strong>Instance</strong> columns together.</li>
+</ol>
+<p><img src="ui/checks.png" alt="With All selected and shop-12 in the search box, checkout-b is Critical and inventory-a is Passing." /></p>
+<p>The summary above the filters counts five checks across the scope. The search has narrowed the visible rows to two. One is the failing checkout copy. The other is inventory. Remember the building with several offices? Checkout on this computer uses port <code>8081</code>. Inventory uses <code>8090</code>. One answered <code>503</code> while the other returned <code>200</code>. If you'd selected <strong>Critical</strong>, you'd have hidden the comparison that helps you decide where to look next.</p>
+<p><strong>Try it yourself.</strong> Which would you investigate first, the entire computer or the checkout program on it?</p>
+<p><strong>Check your answer.</strong> Start with <strong><code>checkout-b</code></strong>. Another program on that computer answered successfully at the same time. A complete computer outage looks less likely. Ask the checkout team to examine what their readiness test checks and their logs around 14:13:46 UTC. If several services on the same computer were failing together, open <strong>Nodes and Clients</strong> and compare its <strong>Last heartbeat</strong> with the other nodes. A heartbeat is a regular message that lets Qraft know the client is still in touch.</p>
+</section>
+<section id="give-the-next-person-a-useful-starting-point" class="level3">
+<h3>Give the next person a useful starting point</h3>
+<blockquote>
+<p>"At 14:13:46 UTC on 2 January in default/default, checkout-b on shop-12 (10.24.0.12:8081) returned 503 to its required ready check. Checkout-a passed. Inventory on shop-12 also passed. Can you check the checkout-b logs for that time?"</p>
+</blockquote>
+<p>That message preserves the observation, the comparison and the outstanding question. Clear the search box and choose <strong>All</strong> when you're done so the next service you look for isn't hidden by the previous search.</p>
+</section>
+</section>
+<section id="read-a-shared-setting-and-follow-a-change" class="level2">
+<h2>Read a shared setting and follow a change</h2>
+<p>So far we've been looking up programs. What if two copies of the shop's website need to agree on the colour of a banner? The shop could store the colour in one place and have both copies read it. Qraft calls that place the <strong>Key/Value</strong> store.</p>
+<p>A <strong>key</strong> is the name you look up. Its <strong>value</strong> is the information you get back. The shop has set aside a practice area for Alex. We'll use the pictures to follow a change Alex made there. You won't need permission to edit anything.</p>
+<section id="find-the-current-value" class="level3">
+<h3>Find the current value</h3>
+<p>Under <strong>Coordinate</strong>, choose <strong>Key/Value</strong>. In the example, follow <code>practice/</code>, then <code>alex/</code> and open <code>colour</code>. The heading gives the full key, <code>practice/alex/colour</code>. The slashes let the browser group related names like folders. Check the scope as well, because the same name can appear in more than one namespace.</p>
+<p><img src="ui/key.png" alt="The key practice/alex/colour holds blue, occupies four bytes and was last modified at index 29." /></p>
+<p>Read the text above <strong>Scope</strong> first. The value is <code>blue</code>. <strong>Size</strong> is four bytes, the amount of space those four letters take here. <strong>Flags</strong> is an extra number an application can use. Alex left it at zero. <strong>Session</strong> says <strong>None holds it</strong>, so nobody holds a lock on this key.</p>
+<p><strong>Created at index</strong> and <strong>Modified at index</strong> both say 29. That's the starting version. If Alex edits the colour, creation stays at 29 while modification moves forward. It's the modification number you'd compare to answer "Am I still looking at the version I opened?"</p>
+</section>
+<section id="read-a-watch-from-the-bottom-up" class="level3">
+<h3>Read a watch from the bottom up</h3>
+<p>A <strong>watch</strong> lets you follow a result over time. To follow a readable practice key, open <strong>Coordinate → Watches</strong>, choose <strong>A key</strong>, enter the full name and select <strong>Start watching</strong>. Choose <strong>The keys under a prefix</strong> if you want to follow a group of names beginning with something like <code>practice/alex/</code>. For now, read Alex's example of a single key.</p>
+<p><img src="ui/watch.png" alt="The watch starts at the bottom, delivers four bytes at index 29 and then five bytes at index 30." /></p>
+<p>The newest row is at the top. Reading upwards from <strong>Started</strong> gives you the sequence.</p>
+<ol type="1">
+<li>At 14:14:10 the watch started on <code>practice/alex/colour</code>. Check the scope in <strong>Detail</strong> before comparing it with the key page.</li>
+<li>The first <strong>Delivered</strong> row shows four bytes at 29. That's the starting result. Simply starting a watch can produce a delivery even when nobody has edited the key.</li>
+<li>At 14:14:12 another delivery shows five bytes at 30. Alex changed <code>blue</code> to <code>green</code>. The watch shows the size and version. To see the actual word, reopen the key. Plenty of other words have five letters.</li>
+</ol>
+<p>Does this mean the banner turned green? Only if the website was written to read the new value and apply it. Your watch shows what reached this browser tab. Closing the tab or starting another watch ends this one. The saved value stays in Qraft.</p>
+</section>
+</section>
+<section id="find-out-who-is-updating-prices" class="level2">
+<h2>Find out who is updating prices</h2>
+<p>Every morning the shop imports a supplier's price list. Two computers can do that job so there's a spare if one fails. Running both imports at once could cause duplicate work. How can the two programs decide whose turn it is?</p>
+<p>The shop gives them a shared rule. Before importing, each must acquire a <strong>lock</strong> on the key <code>locks/prices</code>. Only one can hold that lock at a time. The other needs to wait or try later. This works because both programs follow the rule. Qraft doesn't reach into a program and stop it from writing prices.</p>
+<section id="follow-the-holder-from-locks-to-sessions" class="level3">
+<h3>Follow the holder from Locks to Sessions</h3>
+<p>Open <strong>Coordinate → Locks</strong>. Start with <strong>Held keys</strong> and look for <code>locks/prices</code>. Read <strong>Scope</strong> on that row. This screen spans the scopes you can read, even if the header selects just one.</p>
+<p><img src="ui/locks.png" alt="Held keys shows locks/prices in default/default with a session ID. No lock delay is running." /></p>
+<p>The long string under <strong>Session</strong> identifies the holder. A session here is a record a program uses to claim and maintain ownership. It's separate from your browser sign-in. Follow the ID, or open <strong>Coordinate → Sessions</strong> and match the full ID to the one in <strong>Locks</strong>. Sessions themselves sit outside tenants and namespaces.</p>
+<p><img src="ui/sessions.png" alt="The matching session is price-refresh on shop-11. It holds one key and has a 15-second lock delay." /></p>
+<p><strong>Try it yourself.</strong> A colleague wants to know which computer to check for progress on the import. Is it <code>shop-11</code> or the Qraft server <code>server3</code>?</p>
+<p><strong>Check your answer.</strong> The holder is the <strong><code>price-refresh</code> session on <code>shop-11</code></strong>. The <strong>Keys held</strong> count of one agrees with what we saw. Check the import's own progress there. The lock tells you who holds the right to work. It can't tell you how many prices have been updated or how many other programs are waiting.</p>
+</section>
+<section id="what-if-that-computer-stops-responding" class="level3">
+<h3>What if that computer stops responding?</h3>
+<p>The shop requires this session to be renewed. <strong>TTL</strong> stands for "time to live". You might wonder why <strong>TTL</strong> says 15 minutes while <strong>Time left</strong> is almost 30. Qraft allows twice the TTL for renewal. A fresh renewal moves the deadline forward. Opening the page doesn't renew the session.</p>
+<p>If the session lapses, <strong>Release its keys</strong> means the stored value remains while ownership ends. In this example a <strong>Lock delay</strong> of 15 seconds then gives the old worker time to stand down before another can acquire the key. This explains a brief interval when nobody holds the lock and a new worker still can't acquire it. Look under <strong>Lock delays</strong> for that interval. Check with the job owner before intervening. Ending someone else's session can let a second worker start while the first is still busy.</p>
+</section>
+</section>
+<section id="check-the-directory-itself" class="level2">
+<h2>Check the directory itself</h2>
+<p>You now know how to check on the programs that use Qraft. What if two colleagues open the same page and see different results? Before either person changes anything, check which Qraft server supplied the answer and how current the answer is.</p>
+<section id="read-the-strip-across-the-top" class="level3">
+<h3>Read the strip across the top</h3>
+<p>If you can see <strong>Operate</strong>, open <strong>Cluster Overview</strong>. A <strong>cluster</strong> is a group of Qraft servers working together. If the menu is missing, use the picture. The information in the strip above the page is a shorter version of the same story.</p>
+<p><img src="ui/overview.png" alt="Cluster Overview counts three reachable servers, four services, five instances and four client nodes." /></p>
+<p>Read <strong>Servers</strong> and <strong>Services</strong> as answers to two different questions. Three Qraft servers keep the directory available. Four names are listed in this part of the directory, representing five copies of shop programs. Adding another checkout instance would change the instance count. It wouldn't give Qraft another server.</p>
+<p>One server takes the <strong>leader</strong> role and coordinates changes. The others are <strong>followers</strong> that keep copies. <strong>Answering node</strong> tells you which server handled your request. <strong>Leader</strong> tells you which one currently leads. Those names can differ. <strong>Term</strong> numbers the election period. It's useful when comparing reports from before and after a leadership change.</p>
+</section>
+<section id="why-does-the-page-say-both-three-and-two" class="level3">
+<h3>Why does the page say both three and two?</h3>
+<p>Choose <strong>Raft Members</strong>. Raft is the method the servers use to agree on changes. Each server marked <strong>Voter</strong> has a say in that agreement. The minimum number of voters needed to reach agreement is called a <strong>quorum</strong>.</p>
+<p><img src="ui/members.png" alt="All three voters are reachable. Two form a quorum. Server3 leads and the two followers have zero lag." /></p>
+<p>In this picture <strong>3 of 3</strong> voters are reachable. A majority of three is <strong>2</strong>. If one voter becomes unreachable, the remaining two can still form a majority. That's why <strong>Failure tolerance</strong> is <strong>1</strong>. With only one voter left, the group couldn't agree on a new change. An older list might still be visible in a browser.</p>
+<p><strong>Match index</strong> tells you how far each member has caught up according to the leader. All three show 30, so the reported <strong>Lag</strong> is zero. A small gap during a change can close on the next update. A gap that keeps growing deserves investigation. These numbers describe copies of the directory. They can look fine even while <code>checkout-b</code> is returning <code>503</code>.</p>
+</section>
+<section id="compare-two-readings-fairly" class="level3">
+<h3>Compare two readings fairly</h3>
+<ol type="1">
+<li>Match the service name, tenant, namespace and filters. Check that both tokens can see the same records. A bookmark can select a scope but can't grant access.</li>
+<li>Resume live updates and look for a read error. If a read fails, earlier rows can remain on screen. A <strong>resynchronized</strong> notice means the interface read the data afresh after the index went backwards.</li>
+<li>Compare <strong>Answered by</strong>, <strong>Applied index</strong> and the consistency selector on the service pages. If one server has processed through 29 and the other through 30, a change at 30 could explain the difference. Check the record itself.</li>
+<li>For an important confirmation, open the leader's interface and select <strong>Consistent</strong>. This asks the leader to confirm it still leads and apply the required changes before answering. A follower can return <code>leader_unavailable</code> because it doesn't forward that read. <strong>Stale</strong> currently reads the same local data as <strong>Default</strong>, so choosing it won't force a fresher answer.</li>
+</ol>
+</section>
+</section>
+<section id="finish-your-first-visit" class="level2">
+<h2>Finish your first visit</h2>
+<p>Try one last exercise with a service you recognise, or use the checkout pictures. Imagine someone will pick up the investigation from your notes tomorrow. Can they find the same record, understand your evidence and see what's still uncertain?</p>
+<ul>
+<li>Name the <strong>tenant and namespace</strong>, the <strong>service</strong> and the <strong>instance</strong>.</li>
+<li>Give the <strong>node</strong> and the full <strong>address</strong>, including the port.</li>
+<li>Quote the check's <strong>output</strong> and <strong>observed time</strong> with its time zone.</li>
+<li>Compare one other instance or another program on the same node. Explain what that comparison suggests and what you'd check next.</li>
+</ul>
+<p>If you're signed in, open <strong>Token → Sign out</strong> when you're finished. This forgets the secret in that tab. Sign out in any other tabs you used, particularly on a shared computer. The shop's registrations and checks carry on.</p>
+<section id="where-to-go-next" class="level3">
+<h3>Where to go next</h3>
+<p>Use the <a href="UI_REFERENCE.html">interface reference</a> when you have a particular task. For your first hands-on change, the practice key exercise uses a disposable value in a test namespace and lets you see the result in a second tab.</p>
+<table>
+<thead>
+<tr>
+<th>When someone asks...</th>
+<th>Start here</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"Can I try changing a setting safely?"</td>
+<td><a href="UI_REFERENCE.html#practice-with-a-disposable-key">Create a practice key and watch it change</a></td>
+</tr>
+<tr>
+<td>"Is another worker holding this job?"</td>
+<td><a href="UI_REFERENCE.html#investigate-a-lock">Investigate a lock</a></td>
+</tr>
+<tr>
+<td>"Is a server falling behind?"</td>
+<td><a href="UI_REFERENCE.html#check-cluster-health">Check cluster health and storage</a></td>
+</tr>
+<tr>
+<td>"Which namespace should I be looking in?"</td>
+<td><a href="UI_REFERENCE.html#inspect-tenants-and-namespaces">Inspect tenants and namespaces under Govern</a></td>
+</tr>
+<tr>
+<td>"Why is a page missing for me?"</td>
+<td><a href="UI_REFERENCE.html#check-access-and-manage-tokens">Check permissions under Access</a></td>
+</tr>
+<tr>
+<td>"Who made this request?"</td>
+<td><a href="UI_REFERENCE.html#trace-a-request">Follow a request through Audit</a></td>
+</tr>
+<tr>
+<td>"Someone else edited this while I was working. What now?"</td>
+<td><a href="UI_REFERENCE.html#when-a-change-gets-an-unexpected-answer">Understand the outcome before trying again</a></td>
+</tr>
+</tbody>
+</table>
+</section>
 </section>
 </section>
 <!-- End guide -->
@@ -275,8 +538,8 @@ Qraft</a>
 <script>
 const $=id=>document.getElementById(id)
 const pages=Array.from(document.querySelectorAll('main section.level1,main section.level2'))
-const groups={0:'The basics',2:'Your first visit',6:'Putting it together'}
-const labels=['What is Qraft?','Why use it?','Open Qraft','Find a service','Find its address','Check its health','When a service moves','What else can Qraft do?']
+const groups={0:'The basics',2:'Your first visit',7:'More shop examples',10:'Checking your results'}
+const labels=['What is Qraft?','Why use it?','Open Qraft','Find a service','Find its address','Check its health','When a service moves','A failing checkout','A shared setting','Who holds the lock?','The Qraft servers','Finish your visit']
 function make(tag,words){
   const e=document.createElement(tag)
   e.textContent=words
@@ -339,37 +602,51 @@ for(const item of intro.querySelectorAll('li')){
   line.append(...item.childNodes)
   item.append(line)
 }
-const start=make('a','Start the tour →')
+const start=make('a','Open Qraft →')
 start.className='continue'
 start.href='#open-qraft'
 intro.append(start)
-const move=$('see-what-happens-when-inventory-moves')
-const question=Array.from(move.querySelectorAll('p')).find(p=>p.textContent.startsWith('Try it yourself.'))
-const answer=question.nextElementSibling
-const panel=make('div','')
-panel.className='practice'
-question.before(panel)
-panel.append(question)
-const reply=make('output','')
-reply.setAttribute('aria-live','polite')
-const options=['10.24.0.12:8090','10.24.0.17:8090'].map((address,index)=>{
-  const b=make('button',address)
-  b.type='button'
-  b.setAttribute('aria-pressed','false')
-  b.onclick=()=>{
-    options.forEach(o=>o.setAttribute('aria-pressed',String(o===b)))
-    answer.hidden=!index
-    reply.textContent=index?'Correct. Checkout can now reach inventory on shop-17.':'That was the old address on shop-12. Check the Address column for inventory-b and try again.'
-  }
-  panel.append(b)
-  return b
-})
-answer.hidden=true
-panel.append(make('br',''),reply,answer)
+const exercises=[
+  {id:'find-the-address',choices:['server2','shop-12'],correct:1,
+   hint:'Look in the Node column. Answered by identifies the server that supplied the directory entry.'},
+  {id:'see-what-happens-when-inventory-moves',choices:['10.24.0.12:8090','10.24.0.17:8090'],correct:1,
+   hint:'That was the address on shop-12. Check the Address column for inventory-b after the move.'},
+  {id:'investigate-a-failing-checkout',choices:['The entire computer','The checkout program'],correct:1,
+   hint:'Compare the inventory result on the same computer at the same time. Which program returned 503?'},
+  {id:'find-out-who-is-updating-prices',choices:['shop-11','server3'],correct:0,
+   hint:'Follow the holder session ID to the Node column in Sessions. The answering server supplied the list.'}
+]
+for(const {id,choices,correct,hint} of exercises){
+  const question=Array.from($(id).querySelectorAll('p')).find(p=>p.textContent.startsWith('Try it yourself.'))
+  const answer=question.nextElementSibling
+  const panel=make('div','')
+  panel.className='practice'
+  panel.setAttribute('role','group')
+  question.id=id+'-question'
+  panel.setAttribute('aria-labelledby',question.id)
+  question.before(panel)
+  panel.append(question)
+  const reply=make('output','')
+  reply.setAttribute('aria-live','polite')
+  const options=choices.map((choice,index)=>{
+    const b=make('button',choice)
+    b.type='button'
+    b.setAttribute('aria-pressed','false')
+    b.onclick=()=>{
+      options.forEach(o=>o.setAttribute('aria-pressed',String(o===b)))
+      answer.hidden=index!==correct
+      reply.textContent=index===correct?'Correct.':hint
+    }
+    panel.append(b)
+    return b
+  })
+  answer.hidden=true
+  panel.append(make('br',''),reply,answer)
+}
 const entries=Array.from(document.querySelectorAll('main h1, main h2, main h3')).map(h=>{
   const section=h.parentNode
   const words=Array.from(section.children).filter(el=>el.tagName!=='SECTION').map(el=>el.textContent).join(' ').replace(/\s+/g,' ')
-  return {name:h.innerText,id:section.id,words}
+  return {name:h.textContent,id:section.id,words}
 })
 function search(){
   const q=$('search').value.trim().toLowerCase()
