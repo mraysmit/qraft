@@ -34,7 +34,10 @@ public final class RuntimeLoggingProcessFixture {
     public static void main(String[] args) throws Exception {
         RuntimeLifecycle lifecycle = QraftRuntimeApplication.launch(args);
         try {
-            LoggerFactory.getLogger(RuntimeLoggingProcessFixture.class).info("PHASE3_STARTUP_MARKER");
+            var log = LoggerFactory.getLogger(RuntimeLoggingProcessFixture.class);
+            log.info("PHASE3_STARTUP_MARKER");
+            // Cross the OTEL startup queue's 1,000-event limit in a process without an exporter.
+            for (int i = 0; i < 1001; i++) log.info("RUNTIME_LOG_EVENT {}", i);
         } finally {
             lifecycle.closeAsync().get(15, TimeUnit.SECONDS);
             ((LoggerContext) LoggerFactory.getILoggerFactory()).stop();

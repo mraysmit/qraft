@@ -49,6 +49,8 @@ import dev.mars.qraft.client.service.LocalRegistrationRoutes;
 import dev.mars.qraft.client.service.HeartbeatService;
 import dev.mars.qraft.client.service.ReadinessPolicy;
 import dev.mars.qraft.client.service.ServiceTokens;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -527,6 +529,9 @@ public final class QraftClient implements AutoCloseable {
         ClientConfiguration configuration = ClientConfiguration.fromFile(configPath);
         System.setProperty("qraft.log.mode", "client");
         System.setProperty("qraft.log.dir", configuration.getLoggingDirectory());
+        // Client mode has no SDK startup step. Release the appender's startup queue after
+        // choosing the log directory, without registering a global provider.
+        OpenTelemetryAppender.install(GlobalOpenTelemetry.getOrNoop());
         Logging.LOGGER.info("Qraft {} starting in client mode", QraftVersion.current());
         T resource = resourceFactory.apply(configuration);
         try {

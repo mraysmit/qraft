@@ -17,6 +17,7 @@
 package dev.mars.qraft.server.observability;
 
 import dev.mars.qraft.server.config.AppConfig;
+import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.resources.Resource;
@@ -43,6 +44,9 @@ public class TelemetryConfig {
 
     public static AutoCloseable configure(AppConfig config) {
         if (!config.isTelemetryEnabled()) {
+            // No SDK will arrive to drain Logback's startup queue. Use the host's existing
+            // provider, if any, without opening exporters or initialising the global SDK.
+            OpenTelemetryAppender.install(GlobalOpenTelemetry.getOrNoop());
             logger.info("Telemetry is disabled");
             return () -> { };
         }

@@ -148,7 +148,14 @@ class RuntimeLoggingTest {
             assertTrue(Files.isRegularFile(jsonLog), "missing configured JSON mode log: " + jsonLog);
             String text = Files.readString(textLog);
             assertTrue(text.contains("PHASE3_STARTUP_MARKER"));
-            assertTrue(Files.readString(jsonLog).contains("PHASE3_STARTUP_MARKER"));
+            String json = Files.readString(jsonLog);
+            assertTrue(json.contains("PHASE3_STARTUP_MARKER"));
+            for (String events : java.util.List.of(output, text, json)) {
+                assertEquals(1001, events.lines().filter(line -> line.contains("RUNTIME_LOG_EVENT ")).count(),
+                        "all events must reach console, text and JSON logs");
+            }
+            assertFalse(output.contains("numLogsCapturedBeforeOtelInstall"),
+                    mode + " left the telemetry appender buffering after startup");
             assertFalse(Files.exists(retained.resolve("logs")), "startup must not initialize fallback log files");
             try (var files = Files.list(directory)) {
                 assertTrue(files.noneMatch(path -> path.getFileName().toString().contains("controller")));

@@ -284,7 +284,7 @@ metrics endpoint alone does not export these series.
 
 | Check | Required evidence |
 |---|---|
-| `DockerCapacityTest` | Successful writes, consistent reads, watches and session renewals during baseline, follower pause, compaction and rejoin. Check local receipts and snapshot advancement. |
+| `DockerCapacityTest` | Successful writes, consistent reads, watches and session renewals during baseline, follower pause, compaction and rejoin. Check local receipts and snapshot advancement. Verify the active node's session outlives a later idle registration. |
 | `DockerResourceLimitsTest` | Bounded CPU, memory and descriptors, admission refusal, compaction, restart and recovery. |
 | `DockerDiskFullTest` | A 96 MiB private tmpfs fills after an acknowledgement. Require an uncertain result, unready state and a persistent fence after space is freed. |
 | `DockerRollingDeploymentTest` | Offline copies, stable IDs, three voters, one client, policy rollout, graceful departure and expiry on server-first shutdown. |
@@ -329,7 +329,10 @@ Choose the number of closed-loop workers from the target workload (1 to 32). A s
 can use 60 seconds. Run 259200 seconds before 604800 seconds. A window completes all 512 cycles
 per worker before the duration check. Each cycle writes its own key, reads it consistently, observes
 it through an indexed read and renews its session. Changes to other keys may require additional
-indexed reads. No write with an uncertain result is replayed. The test fails on an unexpected
+indexed reads. Each worker also sends a sequenced catalog heartbeat every two seconds while
+it is running. A session renewal alone cannot keep a registered node reachable. The reported
+workload request count excludes these maintenance calls. Their time is included in the window.
+A rejected heartbeat or a lost session stops the run. No write with an uncertain result is replayed. The test fails on an unexpected
 response, lost receipt, readiness failure, changed leader that prevents work or missing snapshot
 progress. A worker continues to address the original leader. Plan a separate fault exercise for
 maintenance that changes the leader.

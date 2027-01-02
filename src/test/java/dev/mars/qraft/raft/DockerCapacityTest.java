@@ -106,9 +106,38 @@ class DockerCapacityTest {
         }
     }
 
+    @Test
+    @Timeout(value = 2, unit = TimeUnit.MINUTES)
+    void activeWorkloadOutlivesTheIdleNodesSession(@TempDir Path directory) throws Exception {
+        try (var cluster = new ReadinessClusterFixture(directory)) {
+            var config = JSON.readTree(Path.of("docker/config/single/server.json").toFile());
+            ((com.fasterxml.jackson.databind.node.ObjectNode) config.required("server"))
+                    .putObject("health").put("nodeTtlMs", 8000).put("expiryIntervalMs", 100);
+            cluster.add("server", "server", config.toString());
+            String server = cluster.startSingleServer();
+            var active = new WorkloadHelper(server, "active-worker");
+            var idle = new WorkloadHelper(server, "idle-worker");
+            String lookup = server + "/v1/session/info/";
+            assertEquals(1, JSON.readTree(request(lookup + idle.session, "GET", null).body()).size());
+            // The later registration is an independent clock for node expiry. Its lease is
+            // also five minutes, so a missing session proves the node timeout was reached.
+            int window = 0;
+            do {
+                active.measure("expiry-" + ++window, 16);
+            } while (!JSON.readTree(request(lookup + idle.session, "GET", null).body()).isEmpty());
+            active.measure("after-expiry", 1);
+            assertEquals(active.session, JSON.readTree(request(lookup + active.session, "GET", null).body())
+                    .required(0).required("ID").asText());
+        }
+    }
+
     /** Test helper retaining one last receipt and a bounded latency sample per operation. */
     static final class WorkloadHelper {
+        private static final long HEARTBEAT_NANOS = Duration.ofSeconds(2).toNanos();
         private final String primary;
+        private final String node;
+        private long lastHeartbeat;
+        private long sequence;
         private final String session;
         private final String key;
         private String value = "seed";
@@ -116,6 +145,8 @@ class DockerCapacityTest {
 
         WorkloadHelper(String primary, String name) throws Exception {
             this.primary = primary;
+            node = name;
+            lastHeartbeat = System.nanoTime();
             key = "/v1/kv/" + name;
             var registration = send(primary + "/v1/catalog/register", "PUT",
                     "{\"node\":{\"address\":\"10.0.0.9\"}}", Map.of("X-Qraft-Node", name));
@@ -140,6 +171,7 @@ class DockerCapacityTest {
             long before = System.nanoTime();
             try (var tasks = Executors.newVirtualThreadPerTaskExecutor()) {
                 for (int cycle = 0; cycle < cycles; cycle++) {
+                    heartbeatIfDue();
                     String next = phase + "-" + cycle;
                     long since = index;
                     var watch = tasks.submit(() -> watch(watches, since, next));
@@ -163,6 +195,18 @@ class DockerCapacityTest {
             report(phase, "watch", watches);
             report(phase, "renew", renewals);
             return requests;
+        }
+
+        // The session TTL and the catalog node TTL are independent. Keep the original
+        // registration alive across windows. A failed heartbeat must fail the exercise.
+        private void heartbeatIfDue() throws Exception {
+            long now = System.nanoTime();
+            if (now - lastHeartbeat < HEARTBEAT_NANOS) return;
+            var response = send(primary + "/v1/catalog/node/heartbeat", "PUT",
+                    JSON.writeValueAsString(Map.of("sequenceNumber", ++sequence)), Map.of("X-Qraft-Node", node));
+            assertEquals(200, response.statusCode(), response.body());
+            assertTrue(JSON.readTree(response.body()).required("accepted").asBoolean(), response.body());
+            lastHeartbeat = now;
         }
 
         // The index belongs to the entire KV store. A different writer can wake this watch
