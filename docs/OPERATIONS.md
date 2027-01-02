@@ -452,6 +452,7 @@ state itself again, then watch from the new cursor.
 ### Admin interface
 
 Each server serves the admin interface on its HTTP port at `/ui/` by default, and redirects `GET /` there.
+See the [user interface guide](USER_INTERFACE.md) for sign-in, service health, safe edits and request tracing.
 
 - `server.ui.enabled` (default `true`) turns it off. `server.ui.path` moves it. `server.ui.devAssetsDirectory` is for
   developing the interface only; leave it unset.

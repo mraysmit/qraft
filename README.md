@@ -32,7 +32,7 @@ command-line tools and an embedded administrative interface.
 - **Write forwarding.** A server that is not the leader forwards a write to the leader.
 - **Observability.** OpenTelemetry traces and metrics over OTLP, a Prometheus endpoint, and structured
   logs.
-- **Administrative interface.** A React interface served by each server at `/ui/`.
+- **Administrative interface.** Each server hosts the [React interface](docs/USER_INTERFACE.md) at `/ui/`.
 - **Operator and recovery tools.** Raft peer listing and removal, offline inspection of a data directory, and
   recovery of a cluster that lost its quorum.
 
@@ -133,6 +133,7 @@ A client's local API listens on `127.0.0.1` unless `client.bindAddress` says oth
 
 | Document | Contents |
 |---|---|
+| [docs/USER_INTERFACE.md](docs/USER_INTERFACE.md) | Sign in, investigate service health, edit keys, inspect locks and check access |
 | [docs/HTTP_API.md](docs/HTTP_API.md) | Every HTTP route of servers and clients |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting of the server and client files |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Running a cluster: storage, backup, recovery, ACLs, TLS, upgrades |
