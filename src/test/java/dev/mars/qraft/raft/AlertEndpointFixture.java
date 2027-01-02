@@ -16,6 +16,7 @@
 
 package dev.mars.qraft.raft;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -23,13 +24,12 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Test process run by DockerAlertRoutingTest. Serves measured samples to a private Prometheus
- * and records the notifications it sends to an Alertmanager v2 endpoint. All assertions
+ * and records every webhook sent by the private Alertmanager. All assertions
  * on the measurements and received alerts live in DockerAlertRoutingTest.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
@@ -38,7 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class AlertEndpointFixture {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final Map<String, String> RECEIPTS = new ConcurrentHashMap<>();
+    private static final List<JsonNode> RECEIPTS = new CopyOnWriteArrayList<>();
     private static volatile String samples = "";
 
     private AlertEndpointFixture() {}
@@ -51,17 +51,12 @@ public final class AlertEndpointFixture {
             }
             reply(exchange, samples);
         });
-        server.createContext("/api/v2/alerts", exchange -> {
-            for (var alert : JSON.readTree(exchange.getRequestBody())) {
-                var labels = alert.required("labels");
-                String name = labels.required("alertname").asText();
-                String state = Instant.parse(alert.required("endsAt").asText()).isAfter(Instant.now())
-                        ? "firing" : "resolved";
-                String value = String.join(" ", state, labels.required("route").asText(),
-                        labels.required("node").asText(), alert.required("annotations").required("summary").asText());
-                RECEIPTS.put(name, value);
-                System.out.println(name + " " + value);
-            }
+        server.createContext("/notify/", exchange -> {
+            var event = JSON.createObjectNode();
+            event.put("path", exchange.getRequestURI().getPath());
+            event.set("payload", JSON.readTree(exchange.getRequestBody()));
+            RECEIPTS.add(event);
+            System.out.println(event);
             reply(exchange, "ok");
         });
         server.createContext("/receipts", exchange -> reply(exchange, JSON.writeValueAsString(RECEIPTS)));

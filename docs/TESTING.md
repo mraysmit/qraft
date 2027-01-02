@@ -275,8 +275,10 @@ commands themselves are in [docker/README.md](../docker/README.md).
 
 The Docker suite runs the following bounded checks. They use loopback ports on a local Docker engine,
 an isolated network per test and disposable container storage. The resource tests need Linux cgroup v2.
-The alert test uses the same Prometheus version as the observability stack. It sends notifications only
-to a test receiver inside that network. The [rules](../src/test/resources/readiness/rules.yml) use
+The alert test uses the same Prometheus version as the observability stack. A private Alertmanager
+routes notifications to separate operations and security webhook paths inside the test network.
+Its [routing configuration](../src/test/resources/readiness/alertmanager.yml) also records unmatched
+notifications so that a missing label cannot silently pass. The [rules](../src/test/resources/readiness/rules.yml) use
 measurements that the test publishes under `qraft_probe_*`. They require that probe. The production
 metrics endpoint alone does not export these series.
 
@@ -287,7 +289,7 @@ metrics endpoint alone does not export these series.
 | `DockerDiskFullTest` | A 96 MiB private tmpfs fills after an acknowledgement. Require an uncertain result, unready state and a persistent fence after space is freed. |
 | `DockerRollingDeploymentTest` | Offline copies, stable IDs, three voters, one client, policy rollout, graceful departure and expiry on server-first shutdown. |
 | `DockerRuntimeImageTest` | Inspect the immutable ID behind the test tag and match the packaged JAR. See [release inventory](JENKINS.md#stages). |
-| `DockerAlertRoutingTest` | Require both firing and resolved notifications, with the expected route, node and diagnosis for each measured fault. |
+| `DockerAlertRoutingTest` | Check one firing and one matching resolution at the destination for each fault. Require at least two lag submissions and a single firing delivery. Check the receiver, path, node, fingerprint and diagnostic message. |
 | `DockerEnduranceTest` | Sample JVM and storage use before and after windows of one, two and four writers. Require independent local reads on all three voters. |
 
 For the optional historical rehearsal, supply `-Dqraft.previousJar=<path>` and
@@ -306,7 +308,9 @@ the full logs. Keep this workload outside the 60-minute Jenkins job. First run t
 Confirm the candidate image ID and the workload and abort criteria with the release owner. This
 example uses the [disposable Compose file](../src/test/resources/readiness/soak.yml). It publishes
 only loopback HTTP, uses the acceptance settings and has no persistent data volumes. Each repetition
-uses a fresh project. Use the same candidate for all windows.
+uses a fresh project. Use the same candidate for all windows. When attached to the supplied
+containers, the test verifies all three installed JARs against `target/qraft.jar` and skips
+building the shared runtime tag. The bounded Jenkins check still builds its own image.
 
 ```bash
 set -euo pipefail
@@ -334,8 +338,10 @@ Check every window. Compare active request rate and p50, p95 and p99 with the ag
 Track `jstat -gc` heap usage (S0U, S1U, EU and OU in KiB), full collections, threads, open
 descriptors, storage bytes, WAL and snapshot sizes, and applied and snapshot indexes. Compare
 equivalent points after collection and compaction. Sample collection and replica checks are outside
-the measured request interval. Monitor and preserve container output continuously on the dedicated
-host. External containers remain under the operator's control even on failure.
+the measured request interval. On the dedicated host, stream each container's stdout and stderr
+with `docker logs --follow` from startup through shutdown. Check the readers stay alive and retain
+application logs before removing the test containers. A final Compose log export alone can miss
+rotated Docker logs. External containers remain under the operator's control even on failure.
 
 After **every** run, including a failed Maven invocation, stop the isolated project and retain the
 logs and reports before deciding whether to remove its containers. Preserve a failed server's complete

@@ -53,7 +53,8 @@ their defaults.
 6. **Docker cluster tests**, `docker` and `slow` together (`GrpcRaftKeepaliveTest` is tagged `slow`), reports to
    `reports/docker/`.
 7. **Release inventory** runs after successful suites. The [verifier](../src/test/release/verify-candidate.mjs)
-   uses the build's Node runtime, both Maven logs, the checkout and the local image. It fails for a changed
+   uses the build's Node runtime, both Maven logs, the checkout and the local image. The stage first runs
+   [tests of the archive checks](../src/test/release/verify-archive.test.mjs). It fails for a changed
    image ID, JAR, entrypoint, licence, notice or Alpine inventory. The job archives `logs/candidate.json`
    with the revision, hashes, platform, layers, Java version, Maven shade inputs, runtime npm lock entries
    and Alpine source package versions. The Docker image ID identifies the local image configuration.
@@ -139,6 +140,23 @@ which runs a shell command on the Jenkins host through the script console; use t
 A green result and its test totals do not accept a build. Audit the console, every archived log, the container
 archives and the test reports under [TESTING.md, "Intentional error flags and log
 auditing"](TESTING.md#intentional-error-flags-and-log-auditing) before accepting it.
+
+### Checking a downloaded candidate
+
+After the log audit, run [the archive check](../src/test/release/verify-archive.mjs) from the repository root.
+Supply the build directory saved by the helper and the full revision you intended to build. For example, when
+the requested revision is the current checkout, run the following in PowerShell.
+
+```powershell
+$build = (Get-Content logs/jenkins/current-build.json -Raw | ConvertFrom-Json).directory
+node src/test/release/verify-archive.mjs $build (git rev-parse HEAD)
+```
+
+The check requires a successful console for that revision and matches the manifest digest printed by Jenkins.
+It hashes the downloaded JAR and the two Maven logs, checks the image and JAR against the Docker output
+and reads the release inputs directly from the specified Git commit to avoid working-tree line ending changes.
+Preserve the returned digests. The check assumes a trusted Jenkins console and Git object store. Registry
+publication and signature verification remain separate release steps.
 
 ## Troubleshooting
 

@@ -57,8 +57,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Drives Prometheus rules from independent observations of real Qraft failures and recovery.
- * The test receiver implements just the Alertmanager notification boundary. No notification
- * is sent to a deployment receiver.
+ * Checks Alertmanager routing, duplicate suppression and resolution at private webhook endpoints.
  *
  * @author Mark Andrew Ray-Smith Cityline Ltd
  * @since 2027-01-01
@@ -73,6 +72,8 @@ class DockerAlertRoutingTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String KEY = "/v1/kv/alert";
     private String receiver;
+    private int deliveries;
+    private String fingerprint;
 
     @Test
     void faultsReachTheExpectedRouteAndResolveAfterRepair(@TempDir Path directory) throws Exception {
@@ -91,7 +92,7 @@ class DockerAlertRoutingTest {
             storage(server, node);
             expiry(server, node);
             tls(cluster);
-            assertEquals(5, receipts().size());
+            assertEquals(10, receipts().size(), "exactly one firing and one resolution per alert");
         }
     }
 
@@ -108,6 +109,15 @@ class DockerAlertRoutingTest {
         await().atMost(Duration.ofSeconds(30)).until(() ->
                 DockerHealthApiHelper.status(receiver + "/receipts") == 200);
         assertTrue(receipts().isEmpty());
+        cluster.addTool("router", "--tmpfs=/alertmanager:rw,size=16m,uid=65534,gid=65534,mode=0700",
+                "prom/alertmanager:v0.26.0@sha256:361db356b33041437517f1cd298462055580585f26555c317df1a3caf2868552",
+                "--config.file=/tmp/alertmanager.yml",
+                "--storage.path=/alertmanager", "--cluster.listen-address=");
+        docker("cp", Path.of("src/test/resources/readiness/alertmanager.yml").toAbsolutePath().toString(),
+                cluster.name("router") + ":/tmp/alertmanager.yml");
+        cluster.start("router");
+        await().atMost(Duration.ofSeconds(30)).until(() -> docker("logs", cluster.name("router"))
+                .contains("Listening on"));
         cluster.addTool("monitor", "--tmpfs=/prometheus:rw,size=64m,uid=65534,gid=65534,mode=0700",
                 "prom/prometheus:v2.49.1", "--config.file=/tmp/prometheus.yml", "--storage.tsdb.path=/prometheus",
                 "--rules.alert.resend-delay=2s");
@@ -134,6 +144,13 @@ class DockerAlertRoutingTest {
             assertTrue(lag >= 8);
             sample("lag_entries", first, lag);
             delivered("Lag", "firing", first, start);
+            // Hold the fault until Alertmanager has seen a resend. The history must still
+            // contain one firing delivery followed by one resolution on the same receiver.
+            await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofSeconds(1)).until(() ->
+                    cluster.exec("router", "wget -qO- http://127.0.0.1:9093/metrics").lines()
+                            .filter(line -> line.startsWith("alertmanager_alerts_received_total{")
+                                    && line.contains("status=\"firing\"") && line.contains("version=\"v2\""))
+                            .anyMatch(line -> Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1)) >= 2));
         } finally {
             docker("unpause", cluster.name(first));
         }
@@ -268,13 +285,30 @@ class DockerAlertRoutingTest {
         assertEquals(line, response.body());
     }
 
-    private void delivered(String alert, String state, String node, long start) {
+    private void delivered(String alert, String state, String node, long start) throws Exception {
         String route = alert.equals("TLS") ? "security" : "operations";
-        String prefix = String.join(" ", state, route, node) + " ";
-        await().atMost(Duration.ofSeconds(45)).until(() -> {
-            String message = receipts().path(alert).asText();
-            return message.startsWith(prefix) && message.endsWith(" on " + node);
-        });
+        await().atMost(Duration.ofSeconds(45)).until(() -> receipts().size() > deliveries);
+        var history = receipts();
+        assertTrue(history.isArray(), "each webhook delivery must retain its destination and payload in order");
+        assertEquals(deliveries + 1, history.size(), "unexpected or duplicate webhook");
+        var record = history.required(deliveries++);
+        assertEquals("/notify/" + route, record.required("path").asText());
+        var message = record.required("payload");
+        assertEquals(route, message.required("receiver").asText());
+        assertEquals(state, message.required("status").asText());
+        assertEquals(1, message.required("alerts").size());
+        var notification = message.required("alerts").required(0);
+        assertEquals(state, notification.required("status").asText());
+        var labels = notification.required("labels");
+        assertEquals(alert, labels.required("alertname").asText());
+        assertEquals(route, labels.required("route").asText());
+        assertEquals(node, labels.required("node").asText());
+        String summary = notification.required("annotations").required("summary").asText();
+        assertTrue(summary.endsWith(" on " + node), summary);
+        String id = notification.required("fingerprint").asText();
+        assertTrue(id.matches("[0-9a-f]{16}"), id);
+        if ("firing".equals(state)) fingerprint = id;
+        else assertEquals(fingerprint, id, "resolution must refer to the firing alert");
         LOG.info("Notification {} {} route={} node={} elapsedMs={}", alert, state, route, node,
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
     }

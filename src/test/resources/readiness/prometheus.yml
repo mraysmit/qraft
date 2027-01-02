@@ -12,6 +12,6 @@ alerting:
   alertmanagers:
     - api_version: v2
       static_configs:
-        - targets: ['receiver:8080']
+        - targets: ['router:9093']
 
 rule_files: ['/tmp/rules.yml']

@@ -196,6 +196,7 @@ set -euo pipefail
 package_log=(logs/qraft-default-*-"$BUILD_NUMBER".log)
 docker_log=(logs/qraft-docker-*-"$BUILD_NUMBER".log)
 [[ ${#package_log[@]} == 1 && ${#docker_log[@]} == 1 ]]
+target/node/node/node --test src/test/release/verify-archive.test.mjs
 target/node/node/node src/test/release/verify-candidate.mjs "${package_log[0]}" "${docker_log[0]}" logs/candidate.json
 '''
                 archiveArtifacts artifacts: 'target/qraft.jar', fingerprint: true

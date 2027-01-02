@@ -1,0 +1,26 @@
+# Private Webhook routes for the five fault probes. The fallback records unexpected labels.
+route:
+  receiver: unmatched
+  group_by: [alertname, node]
+  group_wait: 100ms
+  group_interval: 1s
+  repeat_interval: 5m
+  routes:
+    - receiver: operations
+      matchers: ['route="operations"']
+    - receiver: security
+      matchers: ['route="security"']
+
+receivers:
+  - name: unmatched
+    webhook_configs:
+      - url: http://receiver:8080/notify/unmatched
+        send_resolved: true
+  - name: operations
+    webhook_configs:
+      - url: http://receiver:8080/notify/operations
+        send_resolved: true
+  - name: security
+    webhook_configs:
+      - url: http://receiver:8080/notify/security
+        send_resolved: true

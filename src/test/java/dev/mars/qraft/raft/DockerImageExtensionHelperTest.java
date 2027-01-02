@@ -20,6 +20,8 @@ import dev.mars.qraft.testing.fault.DockerLogExtensionHelper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.Extension;
 import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.lang.reflect.Proxy;
 import java.util.List;
@@ -51,6 +53,28 @@ class DockerImageExtensionHelperTest {
     }
 
     @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void anAttachedEnduranceRunLeavesTheSharedImageAlone() {
+        String property = "qraft.soak.containers";
+        String original = System.getProperty(property);
+        AtomicInteger builds = new AtomicInteger();
+        var extension = new DockerImageExtensionHelper(builds::incrementAndGet);
+        try {
+            System.setProperty(property, "server1,server2,server3");
+            extension.beforeAll(classContext(Set.of("docker"), DockerEnduranceTest.class));
+            assertEquals(0, builds.get(), "attached checks must not rebuild the shared runtime tag");
+            extension.beforeAll(classContext(Set.of("docker")));
+            assertEquals(1, builds.get(), "other Docker classes still need the shared image");
+            System.clearProperty(property);
+            extension.beforeAll(classContext(Set.of("docker"), DockerEnduranceTest.class));
+            assertEquals(2, builds.get(), "the bounded Jenkins run owns its test cluster");
+        } finally {
+            if (original == null) System.clearProperty(property);
+            else System.setProperty(property, original);
+        }
+    }
+
+    @Test
     void aClassNotTaggedDockerBuildsNothing() {
         AtomicInteger builds = new AtomicInteger();
 
@@ -71,11 +95,16 @@ class DockerImageExtensionHelperTest {
                 "a failed build is reported inside the class's log capture: " + registered);
     }
 
-    /** A class's context that answers only its tags, which is all the helper may read. */
     private static ExtensionContext classContext(Set<String> tags) {
+        return classContext(tags, DockerRuntimeImageTest.class);
+    }
+
+    /** A class context exposing only the tags and the class about to run. */
+    private static ExtensionContext classContext(Set<String> tags, Class<?> type) {
         return (ExtensionContext) Proxy.newProxyInstance(ExtensionContext.class.getClassLoader(),
                 new Class<?>[]{ExtensionContext.class}, (proxy, method, arguments) -> switch (method.getName()) {
                     case "getTags" -> tags;
+                    case "getRequiredTestClass" -> type;
                     case "toString" -> "class context tagged " + tags;
                     default -> throw new UnsupportedOperationException(method.getName());
                 });

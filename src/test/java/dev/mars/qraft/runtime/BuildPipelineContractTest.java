@@ -38,6 +38,17 @@ class BuildPipelineContractTest {
     private static final Path REPOSITORY = Path.of("").toAbsolutePath();
 
     @Test
+    void releaseChecksRunBeforeTheCandidateIsArchived() throws Exception {
+        String pipeline = Files.readString(REPOSITORY.resolve("Jenkinsfile"));
+        String release = stage(pipeline, "Release inventory");
+        int checks = release.indexOf("node --test src/test/release/verify-archive.test.mjs");
+        int manifest = release.indexOf("node src/test/release/verify-candidate.mjs");
+        int archive = release.indexOf("archiveArtifacts artifacts: 'target/qraft.jar', fingerprint: true");
+        assertTrue(checks >= 0 && checks < manifest && manifest < archive,
+                "test the archive checks before generating the manifest and archiving the JAR");
+    }
+
+    @Test
     void theFrontendTestsRunInTheDefaultStageAndNotInTheTaggedStages() throws Exception {
         String pipeline = Files.readString(REPOSITORY.resolve("Jenkinsfile"));
 
