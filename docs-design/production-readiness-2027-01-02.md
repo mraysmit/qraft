@@ -4,8 +4,9 @@
 The deployment-specific acceptance criteria still apply. Report single-host results separately
 from independent failure domains and human response times.
 
-**The 72-hour exercise was interrupted at 20:15 on 2 January (UTC+8).** The seven-day stage
-did not start. See the [interruption record](#interruption-of-the-72-hour-run).
+**A fresh 72-hour exercise started on Jenkins at 20:41 on 2 January (UTC+8).**
+See the [qualification record](#jenkins-endurance-qualification) and the earlier
+[workstation interruption](#interruption-of-the-72-hour-run).
 
 ## Findings from sustained load
 
@@ -385,10 +386,52 @@ output. Every archived file matched its source. Archive SHA-256 is
 Preserve the stopped voters for inspection when Docker is available again. A fresh
 uninterrupted 72-hour run on an available host must pass before starting seven days.
 
+## Jenkins endurance qualification
+
+[Qraft-Endurance](../docs/JENKINS.md#extended-endurance-runs) uses the archived Qraft build 158
+JAR, original workload source and immutable image. Its separate workspace and timeout allow the
+standard Qraft job to continue. The workload uses the same two workers and disposable voter limits
+as the interrupted run. No time from that attempt counts toward the qualification.
+
+[Build 1](http://192.168.137.32:8080/job/Qraft-Endurance/1/) established the failing baseline.
+All four checks failed because the auditor was absent. Compilation passed. The checks cover
+incomplete Maven evidence, a stack frame in helper output, missing compressed log rolls and a
+duplicate operation in a latency window.
+
+[Build 2](http://192.168.137.32:8080/job/Qraft-Endurance/2/) ran pipeline revision
+`b9cce41d67c579220ea49a671a5e9a74b8ab8599`. The four audit checks passed. The 90-second rehearsal
+completed four windows, 4,096 cycles and 20,104 requests. Each voter applied entry 4,201 and
+advanced its snapshot. The audit read 20,346 lines in 34 files and found no errors. Console,
+text and JSON events agreed at 4,883, 656 and 655 respectively for servers 1 through 3.
+All three shut down gracefully. The build console, compilation, checks and cleanup were also
+reviewed. All three downloaded checksums matched.
+
+| Retained build 2 evidence | SHA-256 |
+|---|---|
+| [Stage archive](http://192.168.137.32:8080/job/Qraft-Endurance/2/artifact/evidence/smoke.tar.gz) | `8c9bbeefdf311983edf87e6096a155c41d45d4895781db863a28fa166a2706e4` |
+| [Audit and samples](http://192.168.137.32:8080/job/Qraft-Endurance/2/artifact/evidence/smoke.json) | `82c0da30886cbee04ac903ea9e0aedb09e1bf3144f17ccc163fc85e374091fd6` |
+| [Cleanup log](http://192.168.137.32:8080/job/Qraft-Endurance/2/artifact/evidence/smoke.cleanup.log) | `b93cdb5fb3c16fdc37957af760c7d93044530b1807a2c435e9ef60f7e9ddd7e8` |
+| [Console](http://192.168.137.32:8080/job/Qraft-Endurance/2/consoleText) | `ae469c5332cd092969e0813b42c2fd9b3f18176b0e65550e87a987f62ae0809b` |
+
+The downloaded evidence is in `logs/jenkins/Qraft-Endurance-2/` in the project workspace.
+Jenkins retention is pinned for Qraft 158 and Qraft-Endurance 2 and 3.
+
+[Build 3](http://192.168.137.32:8080/job/Qraft-Endurance/3/) checked out the same pipeline
+revision with `RUN_KIND=qualification`. All four checks passed and Jenkins entered the
+259,200-second stage at 20:41:07 on 2 January (UTC+8). The seven-day stage requires a
+successful first audit and archived evidence. Both intervals remain open at this checkpoint.
+The earliest completion dates are 5 and 12 January, respectively, allowing additional
+time for the last workload window, shutdown, log audits and archival.
+
+At 20:41:53 the first window completed 1,024 cycles and 4,888 requests. All three voters
+reported server1 as leader in term 1 and had applied entry 1,062. The launch console
+snapshot in `logs/jenkins/Qraft-Endurance-3/launch.log` has SHA-256
+`5dedbb8e400e8885853c2d2e29d2780c0e7577fb0dc1df504b7322c6b9a24d5c`.
+
 ## Release decision
 
-**Hold promotion.** Build 158 passed the bounded regression and log review. The interrupted
-run leaves endurance open. The following [acceptance work](production-readiness-2027-01-01.md#verification-still-needed-for-a-release-decision)
+**Hold promotion.** Build 158 passed the bounded regression and log review. The Jenkins
+qualification is still in progress. The following [acceptance work](production-readiness-2027-01-01.md#verification-still-needed-for-a-release-decision)
 requires evidence outside that build.
 
 | Phase | Evidence still needed |

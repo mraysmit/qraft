@@ -42,7 +42,8 @@ default build runs none of the tagged tests. A tagged suite needs both `-Dgroups
 ## Run every suite on Jenkins
 
 Use Jenkins whenever available. Check the job and worker status first. Queue busy workers or use a separate
-job for extended readiness and endurance runs that exceed the standard timeout. Retain and audit all logs.
+job for extended readiness and endurance runs that exceed the standard timeout. See the
+[dedicated endurance job](JENKINS.md#extended-endurance-runs). Retain and audit all logs.
 
 The standard suites run on the [Qraft job](http://192.168.137.32:8080/job/Qraft/), which builds the pushed `main`
 branch, not a working tree. The job loads the root [`Jenkinsfile`](../Jenkinsfile) and runs these commands, in this

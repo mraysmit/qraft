@@ -12,6 +12,35 @@ branch. This page describes the job and how to use it. The record of builds 1 to
 for builds is archived in
 [`JENKINS_BUILD_HISTORY_2026-10-03_to_2026-11-20.md`](archive/JENKINS_BUILD_HISTORY_2026-10-03_to_2026-11-20.md).
 
+## Extended endurance runs
+
+Use [Qraft-Endurance](http://192.168.137.32:8080/job/Qraft-Endurance/) for the build 158 exercise.
+The job uses [Jenkinsfile.endurance](../Jenkinsfile.endurance) from `main`, full Git history, a separate
+workspace and Maven cache, and the same Linux host and JDK cache as Qraft. The ordinary job remains
+available. Allow one executor for up to 264 hours. Concurrent endurance builds are disabled.
+
+1. Check worker capacity, free disk space (at least 45 GiB), Docker and the retained Qraft build 158
+   artifacts. The runner verifies the manifest, JAR and immutable Docker image against the reviewed
+   candidate. It compiles the workload from the candidate revision printed in the readiness report.
+2. Select **Build with Parameters** and run `RUN_KIND=smoke` first. Confirm the audit tests, complete
+   workload, graceful shutdown of all three voters and artifact checksums. Smoke runs use 90 seconds
+   and never count toward either qualification interval.
+3. Run `RUN_KIND=qualification` for 259,200 seconds followed by 604,800 seconds. Each interval uses
+   a fresh disposable three-voter network, loopback ports and two workload workers. The first interval
+   must finish, pass its audit and publish its archive before the next one starts. A failed or interrupted
+   run earns no partial credit. Inspect stopped containers and preserved logs before another run.
+4. Check the build console and download `evidence/`. Verify each digest list with `sha256sum -c`
+   from that directory. The compressed archives include Maven, application, helper and Docker output,
+   the test reports, resource samples and shutdown records. Inspect the audit JSON, memory and storage
+   growth, latency, and every logged error before recording a result. Retain the archive and console
+   under the project's `logs/jenkins/` and record the build link, candidate and checksums in
+   [the readiness report](../docs-design/production-readiness-2027-01-02.md) before Jenkins retention expires.
+
+The runner checks free space and saves closed log rolls every ten minutes. It requires 32 GiB of free
+space during the run. It stops the dedicated project on exit and removes its containers and network
+after a successful audit. It never requests volume removal. A different candidate requires updating
+the source revision and the reviewed hashes together and running a new rehearsal.
+
 ## Job configuration
 
 - **Type:** Pipeline, script from SCM: Git, `https://github.com/mraysmit/qraft.git`, branch `*/main`, script path
@@ -220,6 +249,7 @@ build 158 reported an OCI index on Jenkins and a configuration digest on Docker 
   version, storage driver and image store, and investigate. The tests do not retry a failed image build.
 - **Native crashes (`SIGSEGV`) in unrelated JVMs or the Docker CLI** point at the host, not at Qraft.
   Once they were the host's faulty memory, which `memtester` confirmed.
-- **When Jenkins cannot be reached**, run the three suites locally with the commands above. On Windows, `mvn.cmd` runs
+- **When Jenkins cannot be reached**, record the outage and any local fallback. Repeat the suites on Jenkins
+  when it returns. For a local run on Windows, `mvn.cmd` runs
   through `cmd.exe`, which reads `|` as a pipe, so pass `-Dgroups=docker,slow`; keep `-DskipVitest=true` on the
   end-to-end and Docker suites.
