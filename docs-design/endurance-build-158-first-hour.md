@@ -75,6 +75,11 @@ heap. Median descriptor counts fell on all three voters between the first and la
 
 ## Evidence audit
 
+The [evidence directory](evidence/build-158/first-hour/README.md) contains the per-window
+measurements, resource samples, audit results, source hashes and replay instructions.
+The [manifest](evidence/build-158/first-hour/manifest.json) identifies the local archive
+and the exact candidate tested.
+
 A read-only capture saved 20 files and their SHA-256 digests under
 `logs/duration-f4194bf/checkpoint/hour1/` on the exercise host, separately from the
 running workload. The saved streams extend a few seconds beyond the cutoff. The event

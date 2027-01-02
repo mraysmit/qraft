@@ -1,0 +1,147 @@
+{
+  "cutoff": "2027-01-02T11:31:12.000Z",
+  "saved": "2027-01-02T11:31:31.814Z",
+  "nodes": [
+    {
+      "node": "server1",
+      "serverId": "11a0bede-89dd-4352-bb54-10adea7e4ad7",
+      "role": "FOLLOWER",
+      "leader": "server2",
+      "term": 1,
+      "applied": 365070,
+      "snapshot": 365041,
+      "receipt": 9,
+      "health": "healthy",
+      "restarts": 0,
+      "clock": "2027-01-02T11:31:27.704Z"
+    },
+    {
+      "node": "server3",
+      "serverId": "695f160b-b0b8-41b9-9a84-3f080b1012df",
+      "role": "FOLLOWER",
+      "leader": "server2",
+      "term": 1,
+      "applied": 365069,
+      "snapshot": 365023,
+      "receipt": 9,
+      "health": "healthy",
+      "restarts": 0,
+      "clock": "2027-01-02T11:31:27.707Z"
+    },
+    {
+      "node": "server2",
+      "serverId": "b55bbb5c-ead0-4d7f-aff8-3273aa11cd6d",
+      "role": "LEADER",
+      "leader": "server2",
+      "term": 1,
+      "applied": 365070,
+      "snapshot": 364991,
+      "receipt": 9,
+      "health": "healthy",
+      "restarts": 0,
+      "clock": "2027-01-02T11:31:27.708Z"
+    }
+  ],
+  "inventory": [
+    {
+      "file": "hour1/files-server1/qraft-server.log",
+      "bytes": 3663477,
+      "sha256": "4dfc16befd358bb2342e6385d70677566db22d1e0dcb780f34b3e76f19a83e28"
+    },
+    {
+      "file": "hour1/files-server1/qraft-server.json",
+      "bytes": 6033808,
+      "sha256": "a6371129d5c7b481285a6f4010522b553e686d3e2eeb289fb6c84de0c6364190"
+    },
+    {
+      "file": "hour1/files-server2/qraft-server.log",
+      "bytes": 61959970,
+      "sha256": "ec8bd9804917da5d45328a35b68bc507f6e882b3b0c17cf5bdee4fdc3eeacbc0"
+    },
+    {
+      "file": "hour1/files-server2/qraft-server.json",
+      "bytes": 83298298,
+      "sha256": "d21134b96da2eba89f0a86e4ced3114ab1946d7e597049dc0a403c71e0331fc3"
+    },
+    {
+      "file": "hour1/files-server3/qraft-server.log",
+      "bytes": 3670814,
+      "sha256": "54f2d19662a24baace755915bfc7659e4a7e3ce77697201286c8f547a4f8c6d8"
+    },
+    {
+      "file": "hour1/files-server3/qraft-server.json",
+      "bytes": 6047608,
+      "sha256": "a2078bc757de4fcff55d7751b7571e17ebd8673bee03120c1899c471a31002ec"
+    },
+    {
+      "file": "hour1/server1.log",
+      "bytes": 3678723,
+      "sha256": "51f2381dfb5d32c29858af5218dcc046a2feb0668dcd2e087df7de9ae70c6ae8"
+    },
+    {
+      "file": "hour1/server1.err",
+      "bytes": 390,
+      "sha256": "7f440e899ef09ec568105e728f9e6ca5cd936de011ffd578b7924accd783e206"
+    },
+    {
+      "file": "hour1/server2.log",
+      "bytes": 62014581,
+      "sha256": "2d102691eb13d9002f1560f19cfa997ccba05e83b1a3946d4110527a4767c781"
+    },
+    {
+      "file": "hour1/server2.err",
+      "bytes": 390,
+      "sha256": "7f440e899ef09ec568105e728f9e6ca5cd936de011ffd578b7924accd783e206"
+    },
+    {
+      "file": "hour1/server3.log",
+      "bytes": 3682790,
+      "sha256": "e5ade446fb126927e339b73e6ea1090f81c986649856f1503679b4f877a573aa"
+    },
+    {
+      "file": "hour1/server3.err",
+      "bytes": 390,
+      "sha256": "7f440e899ef09ec568105e728f9e6ca5cd936de011ffd578b7924accd783e206"
+    },
+    {
+      "file": "hour1/maven.log",
+      "bytes": 1872669,
+      "sha256": "dfd179ed780ab201b54ea6e51f70c6645344600b498ea38528f2ffa9ee984974"
+    },
+    {
+      "file": "hour1/start.log",
+      "bytes": 1179,
+      "sha256": "83c1bcdb7249bfe298220b26f71625f34b23cfb2c5c393adf806906e3d72ae0e"
+    },
+    {
+      "file": "hour1/stage.json",
+      "bytes": 460,
+      "sha256": "8894baf26d465b470e5dc907b642fefed81e0a3c2473f486ecd2502b8635ac74"
+    },
+    {
+      "file": "hour1/driver.out",
+      "bytes": 1873848,
+      "sha256": "05b2adfe69bbe7a44ec5cd2cf529fb70de44642e3dbe7f5c4edef71b1ef0c1dd"
+    },
+    {
+      "file": "hour1/watch.out",
+      "bytes": 4075,
+      "sha256": "7bc693c26173c2402cadb88f97bbade6e02eca0b46ad0cbd9fc43c5dbdab2013"
+    },
+    {
+      "file": "hour1/driver.err",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "file": "hour1/watch.err",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "file": "hour1/application.log",
+      "bytes": 1914829,
+      "sha256": "b2a68837f21e6928ce695fcfd8445315f9ddfe98c3ec22cca56c0ec0e8a48c3a"
+    }
+  ]
+}

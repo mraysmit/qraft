@@ -1,0 +1,93 @@
+{
+  "diagnostics": {
+    "server1": 69,
+    "server2": 69,
+    "server3": 69,
+    "server1.err": 4,
+    "server2.err": 4,
+    "server3.err": 4,
+    "maven.log": 9253,
+    "start.log": 20,
+    "driver.out": 9273,
+    "driver.err": 0,
+    "watch.out": 56,
+    "watch.err": 0,
+    "application.log": 9193
+  },
+  "voters": {
+    "server1": {
+      "events": 20138,
+      "counts": {
+        "console": 20138,
+        "text": 20138,
+        "JSON": 20138
+      },
+      "lines": {
+        "console": 20315,
+        "text": 20222,
+        "JSON": 20222
+      }
+    },
+    "server2": {
+      "events": 383788,
+      "counts": {
+        "console": 383788,
+        "text": 383788,
+        "JSON": 383788
+      },
+      "lines": {
+        "console": 385749,
+        "text": 385409,
+        "JSON": 385497
+      }
+    },
+    "server3": {
+      "events": 20162,
+      "counts": {
+        "console": 20162,
+        "text": 20162,
+        "JSON": 20162
+      },
+      "lines": {
+        "console": 20339,
+        "text": 20264,
+        "JSON": 20270
+      }
+    }
+  },
+  "backoffs": [
+    {
+      "id": "9694d577-288c-46cf-afc6-4a8860132cdd",
+      "time": "2027-01-02 10:50:09.986",
+      "name": "server2",
+      "target": "server1",
+      "index": 114601,
+      "protectedIndex": 114602
+    },
+    {
+      "id": "d7de92ee-1c0e-43c8-b1ac-14aac842e7f6",
+      "time": "2027-01-02 10:50:15.982",
+      "name": "server2",
+      "target": "server1",
+      "index": 114906,
+      "protectedIndex": 114907
+    },
+    {
+      "id": "69ac528b-26b3-4cdd-b4c2-20587491e897",
+      "time": "2027-01-02 10:53:15.958",
+      "name": "server2",
+      "target": "server3",
+      "index": 132554,
+      "protectedIndex": 132554
+    },
+    {
+      "id": "862992c9-8943-4a0b-9c54-50c9e649ef04",
+      "time": "2027-01-02 11:04:26.949",
+      "name": "server2",
+      "target": "server3",
+      "index": 201009,
+      "protectedIndex": 201009
+    }
+  ],
+  "settings": 6
+}

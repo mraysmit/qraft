@@ -1,0 +1,93 @@
+{
+  "scope": "First hour of the 72-hour single-host run",
+  "cutoff": "2027-01-02T11:31:12.000Z",
+  "driverTimeZone": "Asia/Shanghai",
+  "started": "2027-01-02T18:30:56.1400742+08:00",
+  "workers": 2,
+  "checkpointWindow": 351,
+  "cycles": 359424,
+  "requests": 1791130,
+  "jenkins": {
+    "build": "158",
+    "revision": "f4194bf0fcb401aa7894cd7782542915b3f9abb6",
+    "jar": "25b83e36faea98fea2456175510f8660d70529c541aa2bada039f144709c328b",
+    "imageId": "sha256:cf51aa941c31b41bc0c44885df188232f8f9f6495eae28952efc19f69ae6e9ad",
+    "imageArchiveSha256": "2b791087bdaf5b39e75d1baee2a69d356786706ec6aa452f93de63593bf15243",
+    "manifestSha256": "dba4a2fe5d4f84834e55a9173823c0e3c8f39459fff967859947becb047b1946"
+  },
+  "oci": {
+    "image": "sha256:cf51aa941c31b41bc0c44885df188232f8f9f6495eae28952efc19f69ae6e9ad",
+    "platform": "sha256:ca10e7c96d51b187d30225fa1d483118e010f1b8945a87ff0434fa699c084db6",
+    "config": "sha256:0f8fab62d2abb963d0bbcbef50b296223cdaf39fde2c957f16231ddb73c93fb6",
+    "layers": 8,
+    "attestation": "https://slsa.dev/provenance/v0.2"
+  },
+  "guardedWriteChecks": [
+    {
+      "time": "2027-01-02T10:31:11.8494133Z",
+      "version": 9,
+      "duplicateAccepted": false,
+      "duplicateRequestId": "4798c85a-bb43-4e01-833e-69a33b8b69ba",
+      "voters": [
+        {
+          "node": "server1",
+          "role": "FOLLOWER",
+          "leader": "server2",
+          "term": 1,
+          "applied": 2
+        },
+        {
+          "node": "server2",
+          "role": "LEADER",
+          "leader": "server2",
+          "term": 1,
+          "applied": 6
+        },
+        {
+          "node": "server3",
+          "role": "FOLLOWER",
+          "leader": "server2",
+          "term": 1,
+          "applied": 8
+        }
+      ]
+    },
+    {
+      "time": "2027-01-02T10:32:44.8890623Z",
+      "version": 9,
+      "duplicateAccepted": false,
+      "duplicateRequestId": "9e909976-0a44-4365-9aa8-144cd6f38bd7",
+      "voters": [
+        {
+          "node": "server1",
+          "role": "FOLLOWER",
+          "leader": "server2",
+          "term": 1,
+          "applied": 7412
+        },
+        {
+          "node": "server2",
+          "role": "LEADER",
+          "leader": "server2",
+          "term": 1,
+          "applied": 7436
+        },
+        {
+          "node": "server3",
+          "role": "FOLLOWER",
+          "leader": "server2",
+          "term": 1,
+          "applied": 7458
+        }
+      ]
+    }
+  ],
+  "localArchive": {
+    "path": "logs/evidence/build-158/first-hour.tar.gz",
+    "files": 33,
+    "bytes": 38418360,
+    "sha256": "267a361bb9d72af4efabd717a0a0e278a7c903e822b477d974dfba6187c76104"
+  },
+  "sourceFiles": 20,
+  "sourceBytes": 239718299
+}

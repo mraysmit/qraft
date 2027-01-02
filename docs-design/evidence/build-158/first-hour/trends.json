@@ -1,0 +1,175 @@
+{
+  "server1": {
+    "compacted": 206,
+    "epochs": [
+      {
+        "from": 1,
+        "to": 97,
+        "n": 51,
+        "old": 11305.9,
+        "fd": 25,
+        "threads": 42
+      },
+      {
+        "from": 98,
+        "to": 192,
+        "n": 52,
+        "old": 11536.5,
+        "fd": 25,
+        "threads": 42
+      },
+      {
+        "from": 193,
+        "to": 256,
+        "n": 51,
+        "old": 11682.5,
+        "fd": 22,
+        "threads": 42
+      },
+      {
+        "from": 257,
+        "to": 351,
+        "n": 52,
+        "old": 11838.8,
+        "fd": 22,
+        "threads": 42
+      }
+    ],
+    "drops": [],
+    "young": 675,
+    "full": 0,
+    "concurrent": 0
+  },
+  "server2": {
+    "compacted": 337,
+    "epochs": [
+      {
+        "from": 1,
+        "to": 84,
+        "n": 84,
+        "old": 29237.3,
+        "fd": 33,
+        "threads": 58
+      },
+      {
+        "from": 85,
+        "to": 175,
+        "n": 84,
+        "old": 35359.9,
+        "fd": 33,
+        "threads": 58
+      },
+      {
+        "from": 176,
+        "to": 264,
+        "n": 84,
+        "old": 32673.9,
+        "fd": 31,
+        "threads": 59
+      },
+      {
+        "from": 265,
+        "to": 351,
+        "n": 85,
+        "old": 28813.1,
+        "fd": 31,
+        "threads": 58
+      }
+    ],
+    "drops": [
+      {
+        "window": 109,
+        "before": 58152.8,
+        "after": 48359.7,
+        "compacted": true,
+        "concurrentGCDelta": 2
+      },
+      {
+        "window": 110,
+        "before": 48359.7,
+        "after": 17056.4,
+        "compacted": true,
+        "concurrentGCDelta": 0
+      },
+      {
+        "window": 205,
+        "before": 58203.2,
+        "after": 36122.9,
+        "compacted": true,
+        "concurrentGCDelta": 2
+      },
+      {
+        "window": 206,
+        "before": 36122.9,
+        "after": 17062.3,
+        "compacted": true,
+        "concurrentGCDelta": 0
+      },
+      {
+        "window": 255,
+        "before": 38040.7,
+        "after": 17014,
+        "compacted": true,
+        "concurrentGCDelta": 2
+      },
+      {
+        "window": 310,
+        "before": 40724,
+        "after": 33981.7,
+        "compacted": true,
+        "concurrentGCDelta": 2
+      },
+      {
+        "window": 311,
+        "before": 33981.7,
+        "after": 17514.8,
+        "compacted": true,
+        "concurrentGCDelta": 0
+      }
+    ],
+    "young": 2636,
+    "full": 0,
+    "concurrent": 8
+  },
+  "server3": {
+    "compacted": 344,
+    "epochs": [
+      {
+        "from": 1,
+        "to": 86,
+        "n": 86,
+        "old": 11383.1,
+        "fd": 25,
+        "threads": 51
+      },
+      {
+        "from": 87,
+        "to": 175,
+        "n": 86,
+        "old": 11621.6,
+        "fd": 25,
+        "threads": 50
+      },
+      {
+        "from": 176,
+        "to": 263,
+        "n": 86,
+        "old": 11818.8,
+        "fd": 22,
+        "threads": 50
+      },
+      {
+        "from": 264,
+        "to": 350,
+        "n": 86,
+        "old": 11995.9,
+        "fd": 22,
+        "threads": 50
+      }
+    ],
+    "drops": [],
+    "young": 716,
+    "full": 0,
+    "concurrent": 0
+  }
+}
