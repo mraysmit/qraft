@@ -136,6 +136,27 @@ If it stops early, the build keeps running on Jenkins; nothing is cancelled. It 
 `.env/jenkins-tools.ps1`, which also provides `Invoke-QraftJenkins` for single API calls and `Invoke-QraftJenkinsShell`,
 which runs a shell command on the Jenkins host through the script console; use that one for read-only checks.
 
+### Recovering a large archive
+
+Use `Invoke-WebRequest -OutFile` for the archive. Buffering the response and then copying the
+whole stream into a second byte array can exhaust 32-bit PowerShell even after Jenkins succeeds.
+If only the download failed, use the same numbered build. Confirm the result and revision on
+Jenkins, retain the full console, then stream the ZIP into a fresh location and extract it.
+For local helpers that forward `-OutFile` to `Invoke-WebRequest`, the request is
+
+```powershell
+. .\.env\jenkins-tools.ps1
+$number = 158  # replace with the intended build
+$dir = (New-Item -ItemType Directory -Path "logs/jenkins/Qraft-$number-recovery").FullName
+$zip = Join-Path $dir 'archive.zip'
+Invoke-QraftJenkins -Path "job/Qraft/$number/artifact/*zip*/archive.zip" -TimeoutSec 900 -OutFile $zip
+Expand-Archive -LiteralPath $zip -DestinationPath $dir
+Copy-Item -LiteralPath "logs/jenkins/Qraft-$number/console.log" -Destination $dir
+```
+
+Audit and verify that directory as usual. A partial ZIP or partial console cannot establish
+the candidate's identity.
+
 ## Auditing a build
 
 A green result and its test totals do not accept a build. Audit the console, every archived log, the container
@@ -161,12 +182,23 @@ JAR and image ID. It cannot supply the runtime for the release rehearsal. The ch
 Jenkins console and Git object store. Registry publication and signature verification remain separate
 release steps.
 
-For a build with a verified image archive, load it on the isolated test host with
-`docker image load --input <build>/archive/target/qraft-runtime.tar`. Match the loaded ID and
-`docker image inspect` output to `imageId` before running the package. The archive contains the
-runtime image without its mutable test tag. Set `QRAFT_SOAK_IMAGE` to the verified ID for the
-[extended endurance run](TESTING.md#extended-endurance-run) and use the matching downloaded
-JAR in a dedicated test checkout.
+Load the verified, untagged archive on the isolated test host with
+`docker image load --input <build>/archive/target/qraft-runtime.tar`. Compare the local
+`docker image inspect` result with the candidate inventory before running the package.
+Two stores can report different identifiers for the same exported platform. For instance,
+build 158 reported an OCI index on Jenkins and a configuration digest on Docker Desktop.
+
+1. Require the expected OS, architecture and complete ordered list of layer IDs.
+2. If the loaded ID differs, require the archive's `index.json` to reference the recorded
+   `imageId`. Follow that descriptor to the unique manifest for the target platform and
+   then its configuration. Verify descriptor sizes and SHA-256 hashes from the original
+   bytes of the referenced blobs, including every layer. Require the configuration digest
+   to equal the loaded ID and its ordered `rootfs.diff_ids` to match the inventory. Stop if
+   any part of the chain is missing or ambiguous.
+3. Check the JAR, entrypoint, licence and notice digests in the loaded image against
+   `candidate.json`. Use the verified **local** ID for `QRAFT_SOAK_IMAGE` in the
+   [extended endurance run](TESTING.md#extended-endurance-run) and the matching downloaded
+   JAR in a dedicated test checkout.
 
 ## Troubleshooting
 

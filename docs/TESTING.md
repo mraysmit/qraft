@@ -350,6 +350,21 @@ with `docker logs --follow` from startup through shutdown. Check the readers sta
 application logs before removing the test containers. A final Compose log export alone can miss
 rotated Docker logs. External containers remain under the operator's control even on failure.
 
+Check the [application retention limits](../src/main/resources/logback.xml) against observed log
+growth. Each rolling policy caps its archive at 1 GiB. A long run can exceed that before shutdown.
+For the supplied deployment, list each voter's `/app/logs/archive` every 15 minutes. Copy compressed
+files whose nonzero size has stayed the same across two observations into a separate directory per
+voter. Keep the file name, byte count and SHA-256. Merge the stopped server's final log export into
+the saved directory, preserving earlier rolls, and compare the hashes again. Shorten the interval
+if the observed growth could reach the cap before two observations.
+
+Check that each day's sequence for each format starts at zero with no missing number. Decompress
+and audit every roll along with the active files. For this workload the count of timestamped
+application events in the container output must agree with the event count in both the text and
+JSON logs on each voter. Count an exception header and its continuation as one event. Separately
+audit startup diagnostics, stack traces, standard error, wrapper output and shutdown records. Keep
+any incomplete run for investigation.
+
 After **every** run, including a failed Maven invocation, stop the isolated project and retain the
 logs and reports before deciding whether to remove its containers. Preserve a failed server's complete
 stopped directory for investigation. Run the [log audit](#intentional-error-flags-and-log-auditing)
