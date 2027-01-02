@@ -296,9 +296,11 @@ For the optional historical rehearsal, supply `-Dqraft.previousJar=<path>` and
 `-Dqraft.previousSha256=<lower-case-digest>` together to the focused Docker run. Use a trusted Qraft
 package from before precise lock times that supports the three-voter acceptance configuration. The test
 runs that binary, including its client, in disposable containers. Verify its provenance before supplying
-it. The test upgrades the servers together, checks the old HTTP client, and deliberately tries the old
-reader on a stopped voter's newer WAL. A live but fenced server is required in that exercise. Only the
-candidate may reopen the directory afterwards. The normal Docker suite uses the current package alone.
+it. The test upgrades the servers together and checks the old HTTP client. It stops the client,
+waits for removal and catch-up, and stops all voters. It verifies that both peers and the client are
+offline before starting the old reader on one voter's newer WAL. The reader must fence on field 11
+and refuse readiness. The test restores the candidate before restarting the other voters, checks the
+original membership and receipt, and rejoins the client. The normal Docker suite uses the current package alone.
 See [the upgrade procedure](OPERATIONS.md#rolling-upgrade).
 
 ### Extended endurance run

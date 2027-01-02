@@ -179,7 +179,17 @@ class DockerRollingDeploymentTest {
         cluster.start("client");
         awaitClient(live);
         String id = status(live.getFirst()).required("serverId").asText();
-        cluster.stop("server1");
+        cluster.stop("client");
+        awaitRemoval(live);
+        long applied = status(live.get(DockerHealthApiHelper.leaderIndex(live))).required("lastApplied").asLong();
+        String probe = live.getFirst();
+        await().atMost(Duration.ofSeconds(30)).until(() -> status(probe).required("lastApplied").asLong() >= applied);
+        // A fenced voter can still receive RPCs. Take every peer offline before reopening its WAL.
+        docker("stop", "--timeout", "45", cluster.name("server1"), cluster.name("server2"), cluster.name("server3"));
+        for (String other : List.of("server2", "server3", "client")) {
+            assertEquals("false", docker("inspect", "--format", "{{.State.Running}}", cluster.name(other)),
+                    "Downgrade probe must be isolated from " + other);
+        }
         install(cluster, "server1", previous);
         cluster.start("server1");
         String old = cluster.endpoint("server1");
@@ -190,10 +200,12 @@ class DockerRollingDeploymentTest {
         LOG.info("Refused downgrade of {} at the precise lock time command", id);
         cluster.stop("server1");
         install(cluster, "server1", CANDIDATE);
-        cluster.start("server1");
+        for (String node : NODES) cluster.start(node);
         live = cluster.awaitCluster();
         assertEquals(id, status(live.getFirst()).required("serverId").asText());
+        for (String server : live) assertEquals(voters, DockerClusterApiHelper.configuration(server));
         replicated(live, receipt);
+        cluster.start("client");
         awaitClient(live);
         return live;
     }

@@ -160,6 +160,18 @@ class GrpcRaftServerTest {
     // ========== SERVER LIFECYCLE TESTS ==========
 
     @Test
+    void voteDuringNodeShutdownIsUnavailableWhileTransportStillAcceptsCalls() throws Exception {
+        startServerAndConnect();
+        raftNode.stop().get(10, TimeUnit.SECONDS);
+
+        StatusRuntimeException refusal = assertThrows(StatusRuntimeException.class,
+                () -> blockingStub.requestVote(vote(1, "candidate1")));
+        assertEquals(Status.Code.UNAVAILABLE, refusal.getStatus().getCode());
+        assertEquals("RequestVote refused during shutdown", refusal.getStatus().getDescription());
+        assertEquals(0, raftNode.getCurrentTerm(), "a vote refused at admission cannot advance the term");
+    }
+
+    @Test
     @DisplayName("Server should fail to start on occupied port")
     void startOnAPortAnotherServerHasBoundFails() throws Exception {
         // Start first server

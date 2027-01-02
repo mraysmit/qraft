@@ -280,6 +280,17 @@ public class GrpcRaftServer {
                                 responseObserver.onCompleted();
                             },
                             e -> {
+                                if (e instanceof RaftTransitionSequencer.DrainingException) {
+                                    // The listener can outlive admission. No vote transition ran on this node.
+                                    String reason = "RequestVote refused during shutdown";
+                                    span.setStatus(StatusCode.ERROR, reason);
+                                    span.recordException(e);
+                                    span.end();
+                                    logger.info("{}: {}", reason, e.getMessage());
+                                    responseObserver.onError(Status.UNAVAILABLE.withDescription(reason)
+                                            .withCause(e).asRuntimeException());
+                                    return;
+                                }
                                 failRpc("RequestVote", span, e, responseObserver);
                             }));
             } catch (Throwable error) {
