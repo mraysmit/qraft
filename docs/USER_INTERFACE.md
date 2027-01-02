@@ -10,6 +10,18 @@ computer this afternoon. Can you check that checkout will be able to find it?" T
 walks you through that conversation, including what you can tell your colleague with
 confidence and what still needs checking.
 
+**About this tutorial.** For first-time users of the web interface. Allow about
+30 minutes for the full shop story. The examples use Qraft build 158 and were
+reviewed on 2 January 2027. This is a guided selection of screens. For individual
+tasks, go straight to the [interface reference](UI_REFERENCE.md).
+
+> **Investigating an incident?** Open the affected service under **Discover →
+> Services** and select **Instances**. Record the instance ID and node. On **Discover →
+> Health Checks**, choose **All** and search for the ID. Read **Result** even
+> if **Status** says **Passing**. The **Critical** filter can hide an
+> [expired check](#why-can-a-passing-check-be-expired).
+> Then [check which callers can still find the instance](#is-traffic-still-going-there).
+
 **Your first visit** starts with [why the shop needs Qraft](#what-problem-does-qraft-solve).
 You'll [open the interface](#open-qraft), [find a service](#find-a-service),
 [locate its address](#find-the-address), [read its health check](#check-whether-it-responds)
@@ -77,6 +89,18 @@ to look at is as important as knowing its name.
 "this computer". Opening that link on a colleague's laptop would look for Qraft on
 their laptop. The `8080` selects the port the example server listens on, and `/ui/`
 asks for the web interface.
+
+**Want an example you can inspect locally?** The server above starts with an empty
+directory. For a populated example, use the [Docker demo](../docker/README.md)
+instead. With Docker running, open PowerShell in the repository's `docker` directory
+and run `.\start.ps1 cluster`. It builds the example if needed and starts one server
+and one client. Use the printed server address with `/ui/` appended. Check that the
+default port 8080 is free before starting it.
+
+Look for **web** in `default/default`. Its node is `client-example` and its port is
+`8000`. The demo registers the service without a check, so **Unknown** is expected.
+Use this row to practise finding an address, then use the shop pictures for the check
+and the move.
 
 If the browser can't connect, check where Qraft is running and whether you have the
 server's web address. If you reach a server but the page is missing, check the path
@@ -158,8 +182,9 @@ The other columns give you context.
   gives the location labels supplied for it, here `dc1 / east`.
 - **Last change** says **Changed at index 7**. Think of an index as a numbered place
   in Qraft's record of changes. The line above the table says **Applied index 9**.
-  The server has processed changes through 9. This row last changed at 7. Other
-  activity can advance the first number while the row stays exactly the same.
+  The server has processed changes through 9. The latest registration change among
+  the listed instances was at 7. **Health changes leave this number alone.** A row
+  can turn **Critical** while still saying 7. Use the check times to investigate when.
 
 ### What if the list is empty?
 
@@ -180,8 +205,9 @@ This explains how an empty directory can be perfectly healthy. If you're using t
 local example, follow the shop pictures from here. If you expected records, first
 check the tenant and namespace. Next, compare your token's access with the service
 you expected. Finally, ask the service owner whether the instance has registered.
-An error banner means the page couldn't complete a read. Resolve that before drawing
-conclusions from any rows still visible.
+If a read fails, **Services**, **Health Checks** and the **Clients** list under
+**Nodes and Clients** hide the affected rows. An error banner with no rows is different from the empty catalog
+pictured above. Retry the read before concluding that a registration disappeared.
 
 ## Find the address
 
@@ -226,10 +252,10 @@ open. The next tab will tell you what happened when a check actually contacted i
 Imagine the inventory program stops answering while the computer keeps running.
 The following labels can now tell different stories.
 
-- **Node status – Healthy** describes the computer as Qraft sees it. A working computer
-  can still have a broken program.
+- **Node status – Healthy** means Qraft has been receiving heartbeats from the
+  client on this computer. Inventory can fail while the client keeps reporting.
 - **Enabled** describes a choice about this registration. Someone has left it switched
-  on. The switch can stay on while a check fails.
+  on. It doesn't tell you whether [callers will use it](#is-traffic-still-going-there).
 - **Health – Passing** describes the instance's reported health. To understand the
   evidence behind it, open the checks.
 - **Readiness – Ready** in the strip across the top refers to Qraft itself. That label
@@ -260,10 +286,11 @@ the check sent. **/ready** is the path the shop set up for that question.
 **200** is the success code inventory sent back. Your own service may use a different
 path or a different kind of test, so read its output before comparing results.
 
-The **Required** column tells you that this particular check contributes to the
-instance's health. If you see several checks, match the **Instance** column first,
-then read each check's name and whether it is required. Otherwise it's easy to read
-a passing result from one copy as reassurance about another.
+Match the **Instance** first. Both required and optional checks affect its health.
+If this **Required** check fails or expires, the instance becomes **Critical**.
+If only an **Optional** check fails or expires, the instance becomes **Warning**.
+A check reporting **Warning** also gives a warning, even when required. Maintenance
+takes precedence on that instance.
 
 ### Decide how recent the evidence is
 
@@ -280,9 +307,26 @@ The times below all refer to 2 January 2027 in the example.
 Suppose you read this result at 14:35. It was observed 14 seconds ago. If you read
 the same output at 15:05 with no later report, the deadline has passed. That old
 `200` still tells you what happened at 14:34:46. It can't tell you whether inventory
-is answering now. If you see **Expired**, check whether the client responsible for
-reporting results is still sending them. **Renew by** is a deadline, so you may see
-a new result well before that time.
+is answering now.
+
+### Why can a passing check be expired?
+
+Suppose the Qraft client on `shop-12` stops reporting after that `200`. Once Qraft
+marks the required check expired, you can see all three of these at once.
+
+| Where you look | What you see | What it means |
+|---|---|---|
+| **Instances → Health** | **Critical** | The required check missed its deadline. |
+| **Health Checks → Status** | **Passing** | The last report was successful. |
+| **Health Checks → Result** | **Expired: no renewal by** followed by the deadline | That report is too old to rely on. |
+
+**How to find it.** Under **Discover → Health Checks**, choose **All**, clear the
+search box and enter `inventory-a`. This page counts and filters by the last reported
+status, so this check counts as passing and disappears under **Critical**. Look for
+**Expired** in **Result**. Compare **Last heartbeat** for `shop-12` under **Nodes
+and Clients** with the check times. If both stopped, investigate the client and its
+connection to Qraft. If heartbeats continue, investigate this check's reporting.
+Confirm a new **Observed** time and a current result before reporting recovery.
 
 If there are no results, check whether the service has a check configured and whether
 your token can read it. You can still report the registered address. Leave the question
@@ -295,6 +339,23 @@ of readiness open until you have evidence.
 >
 > That's useful even before the move. It tells your colleague exactly what you saw
 > and gives them a time to compare with their own records.
+
+### What do the other states mean?
+
+Read the instance and its node separately. The first describes the service checks.
+The second tells you whether the Qraft client is in touch.
+
+| Where | State | What to check next |
+|---|---|---|
+| Instance | **Passing** | Checks are passing. Look at the node as well. |
+| Instance | **Warning** | Look for a warning result or an optional check that failed or expired. |
+| Instance | **Critical** | Look for a required failure or expiry. Include passing rows in your search. |
+| Instance | **Maintenance** | A maintenance check takes priority. Confirm the planned work with the owner. |
+| Instance | **Unknown** | There may be no check or no result yet. Verify the check configuration. |
+| Node | **Registering** | The client registered. Look for its first heartbeat. |
+| Node | **Healthy** | The client has been sending heartbeats. Check the application separately. |
+| Node | **Unreachable** | The heartbeat deadline passed. Check the client, host and network path. |
+| Node | **Node not registered** | Qraft has no matching node record. Verify the node ID on the registration. |
 
 ## See what happens when inventory moves
 
@@ -398,6 +459,28 @@ request. A timeout would be different evidence. A `503` alone can't tell you
 whether the application was starting up, waiting for another system or experiencing
 a different problem.
 
+### Is traffic still going there?
+
+**Possibly.** Qraft supplies addresses. The caller decides which one to use.
+Ask the caller which lookup it uses to find `checkout`. Here's what a new lookup can
+return for a caller allowed to see both instances.
+
+| How the caller looks up checkout | Can it get the critical `checkout-b`? |
+|---|---|
+| `/v1/catalog/service/checkout` or `/v1/health/service/checkout` | **Yes.** Both list all visible registrations, including unhealthy ones. |
+| `/v1/health/service/checkout?passing` | **No.** The instance must be **Passing** and its node must not be **Unreachable**. A missing node record or a node still registering doesn't by itself exclude a passing instance. |
+| Qraft DNS, which answers name lookups | **No.** It skips **Critical** and **Maintenance** instances and those on **Unreachable** nodes. It includes **Unknown** and normally **Warning**. The DNS setting `onlyPassing` removes **Warning** but still allows **Unknown**. |
+
+**Disable** changes the registration's enabled flag. All three lookup methods
+ignore that flag. For planned work, the service owner can use
+[service maintenance](HTTP_API.md#53-services-checks-and-maintenance) on the Qraft
+client. Once the instance shows **Maintenance**, new `?passing` and DNS answers
+exclude it. Plain lookups can still list it.
+
+To answer the traffic question, check recent requests in `checkout-b`'s logs.
+A caller may still have a cached address or an open connection. Verify where
+requests actually arrive before taking the instance offline.
+
 ### Is anything else failing on that computer?
 
 1. Open **Discover → Health Checks** in the main navigation. You should now see a
@@ -466,11 +549,11 @@ at the version I opened?"
 
 ### Read a watch from the bottom up
 
-A **watch** lets you follow a result over time. To follow a readable practice key,
-open **Coordinate → Watches**, choose **A key**, enter the full name and select
-**Start watching**. Choose **The keys under a prefix** if you want to follow a group
-of names beginning with something like `practice/alex/`. For now, read Alex's
-example of a single key.
+A **watch** lets you follow a result over time. Keep the key open in one browser
+tab. In a second tab, open Qraft with the same scope and choose **Coordinate →
+Watches**. Select **A key**, enter `practice/alex/colour` and select **Start watching**.
+A prefix watch follows names added or removed under a prefix like `practice/alex/`.
+Use **A key** to follow a change to the colour itself.
 
 ![The watch starts at the bottom, delivers four bytes at index 29 and then five bytes at index 30.](ui/watch.png)
 
@@ -481,13 +564,15 @@ The newest row is at the top. Reading upwards from **Started** gives you the seq
 2. The first **Delivered** row shows four bytes at 29. That's the starting result.
    Simply starting a watch can produce a delivery even when nobody has edited the key.
 3. At 14:14:12 another delivery shows five bytes at 30. Alex changed `blue` to
-   `green`. The watch shows the size and version. To see the actual word, reopen
-   the key. Plenty of other words have five letters.
+   `green`. The watch shows the size and version. Check the word in the first tab.
+   Plenty of other words have five letters.
 
 Does this mean the banner turned green? Only if the website was written to read
 the new value and apply it. Your watch shows what reached this browser tab.
-Closing the tab or starting another watch ends this one. The saved value stays
-in Qraft.
+Leaving **Watches** in that tab, closing it or starting another watch ends this
+watch and loses its log. A hidden tab pauses live reads and can miss intermediate
+changes when it catches up. To compare both views, keep them visible side by side
+in separate windows. The watch can't provide a complete history.
 
 ## Find out who is updating prices
 
@@ -526,7 +611,9 @@ how many prices have been updated or how many other programs are waiting.
 ### What if that computer stops responding?
 
 The shop requires this session to be renewed. **TTL** stands for "time to live".
-You might wonder why **TTL** says 15 minutes while **Time left** is almost 30.
+On a follower, **Time left** can say **Known to the leader**. Open the leader's
+interface to check the countdown. In the picture, **TTL** says 15 minutes while
+**Time left** is almost 30.
 Qraft allows twice the TTL for renewal. A fresh renewal moves the deadline forward.
 Opening the page doesn't renew the session.
 
@@ -544,11 +631,12 @@ You now know how to check on the programs that use Qraft. What if two colleagues
 open the same page and see different results? Before either person changes anything,
 check which Qraft server supplied the answer and how current the answer is.
 
-### Read the strip across the top
+### Compare the status strip with Cluster Overview
 
-If you can see **Operate**, open **Cluster Overview**. A **cluster** is a group of
-Qraft servers working together. If the menu is missing, use the picture. The
-information in the strip above the page is a shorter version of the same story.
+Find **Answering node**, **Role** and **Leader** in the strip near the top of
+the [full Services screen](ui/services.png). If you can see **Operate**, open
+**Cluster Overview**. A **cluster** is a group of Qraft servers working together.
+The picture shows the overview with the strip cropped out.
 
 ![Cluster Overview counts three reachable servers, four services, five instances and four client nodes.](ui/overview.png)
 
@@ -562,6 +650,12 @@ One server takes the **leader** role and coordinates changes. The others are
 your request. **Leader** tells you which one currently leads. Those names can
 differ. **Term** numbers the election period. It's useful when comparing reports
 from before and after a leadership change.
+
+**Seeing "Known to the leader"?** In this example two of the three servers are
+followers. On either one, the strip and overview can direct you to the leader for
+quorum and replication figures. **Raft Members** also leaves progress details to
+the leader. Open the server named under **Leader** and check its **Role** before
+comparing the numbers below. Missing figures on a follower say nothing about lag.
 
 ### Why does the page say both three and two?
 
@@ -586,9 +680,10 @@ These numbers describe copies of the directory. They can look fine even while
 
 1. Match the service name, tenant, namespace and filters. Check that both tokens
    can see the same records. A bookmark can select a scope but can't grant access.
-2. Resume live updates and look for a read error. If a read fails, earlier rows
-   can remain on screen. A **resynchronized** notice means the interface read
-   the data afresh after the index went backwards.
+2. Resume live updates and look for a read error. Some detail pages keep earlier
+   data while the three **Discover** lists hide their rows on failure. Retry before
+   comparing. **Resynchronized** means the interface read the data afresh after
+   the index went backwards.
 3. Compare **Answered by**, **Applied index** and the consistency selector on
    the service pages. If one server has processed through 29 and the other through
    30, a change at 30 could explain the difference. Check the record itself.

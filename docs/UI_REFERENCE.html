@@ -116,7 +116,11 @@ Qraft</a>
 <p class="eyebrow">Qraft server &nbsp; / &nbsp; Build 158</p>
 <!-- Begin guide -->
 <section id="qraft-interface-reference" class="level1">
-<h1>Qraft interface reference</h1><p>New to Qraft? <a href="USER_INTERFACE.html">Start with the illustrated beginner guide</a>.</p>
+<h1>Qraft interface reference</h1>
+<p>New to Qraft? <a href="USER_INTERFACE.html">Start with the illustrated beginner guide</a>.</p>
+<blockquote>
+<p><strong>Critical instance but no critical checks?</strong> Select <strong>Discover → Health Checks → All</strong>, search for the instance ID and look for <strong>Expired</strong> under <strong>Result</strong>. <a href="#when-a-passing-check-expires">Read the expiry example</a> and <a href="#which-lookups-still-include-this-instance">check what callers can discover</a>.</p>
+</blockquote>
 <p>In the example below, <code>checkout</code> is critical. Can you tell from this screen whether both of its instances are down?</p>
 <p><img src="ui/services.png" alt="Services shows checkout with two instances, one critical and one passing. Three other services are passing." /></p>
 <p>Read across the <strong>checkout</strong> row. <strong>Health</strong> reports the worst result. <strong>Instances</strong> says there are two registrations. <strong>By health</strong> says <strong>1 critical, 1 passing</strong>. One instance needs attention. The <a href="#trace-a-failing-service">service walkthrough</a> shows how to find it and check whether the node is at fault.</p>
@@ -226,7 +230,7 @@ Qraft</a>
 </tr>
 </tbody>
 </table>
-<p>On pages that report <strong>Answered by</strong> and <strong>Applied index</strong>, check both when comparing results. An index is a position in the replicated log. If the index moves backwards, <strong>resynchronized</strong> means the interface read the data afresh. If a read fails, previously displayed rows may remain visible. Check the error and retry before relying on them.</p>
+<p>On pages that report <strong>Answered by</strong> and <strong>Applied index</strong>, check both when comparing results. An index is a position in the replicated log. If the index moves backwards, <strong>resynchronized</strong> means the interface read the data afresh. After a failed read, <strong>Services</strong>, <strong>Health Checks</strong> and the <strong>Clients</strong> table in <strong>Nodes and Clients</strong> hide their rows. Other views can retain previous data. Check the error and retry before interpreting empty tables or old results.</p>
 <p><strong>Missing a page?</strong> The header shows <strong>Operate</strong> and <strong>Govern</strong> with <code>operator:read</code>, and <strong>Access</strong> with <code>acl:read</code> when access control is enabled. Write actions depend on the resource and scope. A filtered list may omit items your token cannot read.</p>
 </section>
 </section>
@@ -238,18 +242,23 @@ Qraft</a>
 <h3>1. Identify the endpoint</h3>
 <p>Choose <strong>checkout</strong>. The <strong>Overview</strong> tab summarizes the service. Select <strong>Instances</strong> to see the two registrations side by side.</p>
 <p><img src="ui/instances.png" alt="Instances lists checkout-a on shop-11 and checkout-b on shop-12. The second instance is critical." /></p>
-<p>Write down the <strong>instance ID</strong>, <strong>node</strong> and <strong>address</strong> for the critical row. Here they are <code>checkout-b</code>, <code>shop-12</code> and <code>10.24.0.12:8081</code>. Both instances are enabled. <strong>Enabled</strong> tells you the registration is switched on. <strong>Health</strong> tells you what the checks say.</p>
+<p>Write down the <strong>instance ID</strong>, <strong>node</strong> and <strong>address</strong> for the critical row. Here they are <code>checkout-b</code>, <code>shop-12</code> and <code>10.24.0.12:8081</code>. Both instances are enabled. <strong>Enabled</strong> tells you the registration is switched on. <strong>Health</strong> tells you what the checks say. <strong>Healthy</strong> under <strong>Node status</strong> refers to the Qraft client's heartbeat. <strong>Last change</strong> on <strong>Services</strong> tracks registration changes. Health can change without advancing that index.</p>
 </section>
 <section id="2-read-the-failing-check" class="level3">
 <h3>2. Read the failing check</h3>
 <p>Stay on the service and choose <strong>Health Checks</strong>. Find the row for <code>checkout-b</code> and read across to <strong>Output</strong>. Compare it with <code>checkout-a</code>.</p>
 <p><img src="ui/service-checks.png" alt="The required ready check returns HTTP 503 on checkout-b and HTTP 200 on checkout-a." /></p>
 <ul>
-<li><strong>Required</strong> identifies a check that contributes to service health.</li>
+<li>A failed or expired <strong>Required</strong> check makes the instance <strong>Critical</strong>. An <strong>Optional</strong> failure or expiry alone makes it <strong>Warning</strong>. A warning result also counts as a warning. <strong>Maintenance</strong> takes precedence on that instance.</li>
 <li><strong>Observed</strong> is when the check ran. <strong>Accepted</strong> is when Qraft accepted the result.</li>
 <li><strong>Renew by</strong> gives the deadline for a fresh result. <strong>Expired</strong> means that deadline passed. Check the process reporting the result before treating an old response as current.</li>
 </ul>
 <p>Here the failing check received HTTP <code>503</code>. The endpoint answered, but reported it was unavailable. The response alone cannot explain why.</p>
+</section>
+<section id="when-a-passing-check-expires" class="level3">
+<h3>When a passing check expires</h3>
+<p>Suppose <code>checkout-a</code> reported <code>200</code> at 14:13:46 UTC and then its client stopped reporting. After Qraft marks the required check expired, <strong>Instances</strong> shows <strong>Critical</strong>. <strong>Health Checks</strong> still shows <strong>Passing</strong> for the last report and <strong>Expired</strong> alongside the missed 14:43:46 UTC deadline.</p>
+<p>In build 158, <strong>Discover → Health Checks</strong> uses the reported status for both totals and filters. This check still counts as passing. Select <strong>All</strong>, search for <code>checkout-a</code> and read <strong>Result</strong>. <strong>Critical</strong> hides it. Check <strong>Last heartbeat</strong> under <strong>Nodes and Clients</strong>, then confirm a fresh observation and the instance's current health. See the <a href="USER_INTERFACE.html#what-do-the-other-states-mean">health and node states</a>.</p>
 </section>
 <section id="3-test-the-node-hypothesis" class="level3">
 <h3>3. Test the node hypothesis</h3>
@@ -261,6 +270,32 @@ Qraft</a>
 <p><strong>Example incident note</strong></p>
 <p>In <code>default/default</code>, the required <code>ready</code> check on <code>checkout-b</code> at <code>10.24.0.12:8081</code> returned HTTP 503. On <code>shop-12</code>, inventory passed. On <code>shop-11</code>, checkout passed. Check the checkout application on <code>shop-12</code> before changing the registration.</p>
 </blockquote>
+</section>
+<section id="which-lookups-still-include-this-instance" class="level3">
+<h3>Which lookups still include this instance?</h3>
+<table>
+<thead>
+<tr>
+<th>Lookup</th>
+<th>Eligibility of a visible registration</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/v1/catalog/service/{name}</code> or <code>/v1/health/service/{name}</code></td>
+<td>All registrations, including <strong>Critical</strong> and <strong>Maintenance</strong>.</td>
+</tr>
+<tr>
+<td><code>/v1/health/service/{name}?passing</code></td>
+<td><strong>Passing</strong> only. <strong>Unreachable</strong> excludes the node. A missing node record or <strong>Registering</strong> status alone doesn't.</td>
+</tr>
+<tr>
+<td>Qraft DNS</td>
+<td><strong>Passing</strong>, <strong>Unknown</strong> and, by default, <strong>Warning</strong>. The <code>onlyPassing</code> setting excludes <strong>Warning</strong> but keeps <strong>Unknown</strong>. <strong>Unreachable</strong> nodes are excluded.</td>
+</tr>
+</tbody>
+</table>
+<p>None of these lookups filters on <strong>Enabled</strong>. For planned work, use the owning client's <a href="HTTP_API.md#53-services-checks-and-maintenance">service maintenance route</a>. Verify <strong>Maintenance</strong> on the instance and check fresh lookups. Cached results and existing connections can still deliver traffic. Confirm with the application's request logs.</p>
 </section>
 </section>
 <section id="change-a-service-instance" class="level2">
@@ -285,7 +320,7 @@ Qraft</a>
 </section>
 <section id="other-actions-on-the-changes-tab" class="level3">
 <h3>Other actions on the Changes tab</h3>
-<p><strong>Register an instance</strong> adds an instance of the selected service on an existing catalog node. Choose the node and a new instance ID, enter the address and port, then select <strong>Review → Register</strong>. If the ID is already taken, use <strong>Choose another instance ID</strong> after checking the existing registration. <strong>Disable</strong> keeps its registration, <strong>Enable</strong> turns it back on, and <strong>Deregister</strong> removes it. If the row has no modification index, the interface cannot safely offer these edits.</p>
+<p><strong>Register an instance</strong> adds an instance of the selected service on an existing catalog node. Choose the node and a new instance ID, enter the address and port, then select <strong>Review → Register</strong>. If the ID is already taken, use <strong>Choose another instance ID</strong> after checking the existing registration. <strong>Disable</strong> clears the enabled flag and keeps the registration. It does <strong>not</strong> take the address out of <a href="#which-lookups-still-include-this-instance">service lookups or DNS</a>. <strong>Enable</strong> sets the flag again. <strong>Deregister</strong> removes the registration. If the row has no modification index, the interface cannot safely offer these edits.</p>
 </section>
 <section id="another-operator-saved-first" class="level3">
 <h3>Another operator saved first</h3>
@@ -370,7 +405,7 @@ Qraft</a>
 </section>
 <section id="2-start-the-watch-in-tab-b" class="level3">
 <h3>2. Start the watch in tab B</h3>
-<p>Open the interface in a second tab and sign in if prompted. Match the server, tenant and namespace in tab A. Open <strong>Coordinate → Watches</strong>. Choose <strong>A key</strong>, enter the full name <code>practice/alex/colour</code> and select <strong>Start watching</strong>. Wait for <strong>Delivered</strong> and <strong>4 bytes</strong>. Keep this page open with live updates on.</p>
+<p>Open the interface in a second tab and sign in if prompted. Match the server, tenant and namespace in tab A. Open <strong>Coordinate → Watches</strong>. Choose <strong>A key</strong>, enter the full name <code>practice/alex/colour</code> and select <strong>Start watching</strong>. Wait for <strong>Delivered</strong> and <strong>4 bytes</strong>. Keep tab B on <strong>Watches</strong> with live updates on. Navigating away in tab B loses the watch and its log. A hidden tab suspends live reads and may skip intermediate versions when it resumes. Keep both windows visible side by side to follow each step.</p>
 </section>
 <section id="3-make-one-change-in-tab-a" class="level3">
 <h3>3. Make one change in tab A</h3>
@@ -403,7 +438,7 @@ Qraft</a>
 <ul>
 <li><strong>Text and JSON.</strong> The editor accepts up to 512 KiB of UTF-8 text. JSON is formatted for reading. Qraft keeps the text as supplied.</li>
 <li><strong>Binary data.</strong> The page displays base64. The editor cannot change binary values or values whose flags it cannot preserve exactly.</li>
-<li><strong>Other watches.</strong> You can also watch a service's health, sessions or the answering server's event stream. Each tab runs one watch and keeps the newest 500 rows. Starting another replaces it. Closing the tab ends it.</li>
+<li><strong>Other watches.</strong> You can also watch a service's health, sessions or the answering server's event stream. Each tab runs one watch and keeps the newest 500 rows. Starting another replaces it. Leaving the page or closing the tab ends it and discards the log.</li>
 </ul>
 </section>
 </section>
@@ -419,6 +454,7 @@ Qraft</a>
 <p>In this example, <strong>Locks → Held keys</strong> shows <code>locks/prices</code> in <code>default/default</code>. The <strong>Session</strong> column gives you the holder's ID. Follow that ID, or match it in <strong>Sessions</strong>.</p>
 <p><img src="ui/locks.png" alt="Locks shows the session holding locks/prices and an empty Lock delays table." /></p>
 <p><img src="ui/sessions.png" alt="Sessions identifies the same holder as price-refresh on shop-11. It holds one key." /></p>
+<p>A follower can show <strong>Known to the leader</strong> for <strong>Time left</strong>. Use the leader's interface to check the remaining time.</p>
 <p>The holder is <code>price-refresh</code> on <code>shop-11</code>. <strong>Behaviour</strong> is <strong>Release its keys</strong>. If this session expires, the value stays and the lock delay is 15 seconds. The owner can also release the key directly. Confirm with the owner before intervening.</p>
 </section>
 <section id="work-with-a-session" class="level3">

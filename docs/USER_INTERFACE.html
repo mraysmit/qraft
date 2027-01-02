@@ -138,6 +138,10 @@ Qraft</a>
 <h1>Getting started with Qraft</h1>
 <p><strong>Qraft helps programs find each other and agree on who should do a job.</strong> Its web interface shows you the information they share through Qraft. You can answer questions like "Where is the stock system running?", "Did it answer its last check?" and "Which worker holds the right to update prices right now?"</p>
 <p>Imagine you look after an online shop. A colleague says, "We're moving inventory to a new computer this afternoon. Can you check that checkout will be able to find it?" This guide walks you through that conversation, including what you can tell your colleague with confidence and what still needs checking.</p>
+<p><strong>About this tutorial.</strong> For first-time users of the web interface. Allow about 30 minutes for the full shop story. The examples use Qraft build 158 and were reviewed on 2 January 2027. This is a guided selection of screens. For individual tasks, go straight to the <a href="UI_REFERENCE.html">interface reference</a>.</p>
+<blockquote>
+<p><strong>Investigating an incident?</strong> Open the affected service under <strong>Discover → Services</strong> and select <strong>Instances</strong>. Record the instance ID and node. On <strong>Discover → Health Checks</strong>, choose <strong>All</strong> and search for the ID. Read <strong>Result</strong> even if <strong>Status</strong> says <strong>Passing</strong>. The <strong>Critical</strong> filter can hide an <a href="#why-can-a-passing-check-be-expired">expired check</a>. Then <a href="#is-traffic-still-going-there">check which callers can still find the instance</a>.</p>
+</blockquote>
 <p><strong>Your first visit</strong> starts with <a href="#what-problem-does-qraft-solve">why the shop needs Qraft</a>. You'll <a href="#open-qraft">open the interface</a>, <a href="#find-a-service">find a service</a>, <a href="#find-the-address">locate its address</a>, <a href="#check-whether-it-responds">read its health check</a> and <a href="#see-what-happens-when-inventory-moves">follow it to a new computer</a>.</p>
 <p><strong>After that</strong>, choose a question that interests you. <a href="#investigate-a-failing-checkout">Why is checkout red?</a> <a href="#read-a-shared-setting-and-follow-a-change">Did our setting change?</a> <a href="#find-out-who-is-updating-prices">Who has the price list?</a> <a href="#check-the-directory-itself">Can I trust the directory?</a></p>
 <section id="what-problem-does-qraft-solve" class="level2">
@@ -165,6 +169,8 @@ Qraft</a>
 <p><strong>If you're here to learn</strong>, start with the pictures below. They show a training shop. Read the question above each picture, find the answer on the screen and compare it with the explanation underneath. In the browser edition of this guide you can select a picture to enlarge it and press <strong>Esc</strong> to return to the text.</p>
 <p><strong>If your team already uses Qraft</strong>, open the HTTPS link they gave you. Find out the name of one service you expect to see and which environment it belongs to. A test environment and a live shop can both have a service called <code>inventory</code>. Knowing which one you intend to look at is as important as knowing its name.</p>
 <p><strong>If you've started the <a href="../README.md#run">local example</a></strong>, open <a href="http://127.0.0.1:8080/ui/"><span>http://127.0.0.1:8080/ui/</span></a>. The address <code>127.0.0.1</code> means "this computer". Opening that link on a colleague's laptop would look for Qraft on their laptop. The <code>8080</code> selects the port the example server listens on, and <code>/ui/</code> asks for the web interface.</p>
+<p><strong>Want an example you can inspect locally?</strong> The server above starts with an empty directory. For a populated example, use the <a href="../docker/README.md">Docker demo</a> instead. With Docker running, open PowerShell in the repository's <code>docker</code> directory and run <code>.\start.ps1 cluster</code>. It builds the example if needed and starts one server and one client. Use the printed server address with <code>/ui/</code> appended. Check that the default port 8080 is free before starting it.</p>
+<p>Look for <strong>web</strong> in <code>default/default</code>. Its node is <code>client-example</code> and its port is <code>8000</code>. The demo registers the service without a check, so <strong>Unknown</strong> is expected. Use this row to practise finding an address, then use the shop pictures for the check and the move.</p>
 <p>If the browser can't connect, check where Qraft is running and whether you have the server's web address. If you reach a server but the page is missing, check the path with the person who runs it. Teams can change the path or turn the interface off. You can carry on here while you sort out access.</p>
 </section>
 <section id="sign-in-if-prompted" class="level3">
@@ -225,7 +231,7 @@ Qraft</a>
 <li><strong>Health</strong> gives a quick summary. When copies disagree, read <strong>By health</strong> to see how many are affected. We'll work through a mixed result later.</li>
 <li><strong>Tags</strong> are short labels supplied with the registration. The shop chose <code>stock</code> to help people recognise what inventory does.</li>
 <li><strong>Tenant / namespace</strong> confirms the scope of this entry. <strong>Datacenter / region</strong> gives the location labels supplied for it, here <code>dc1 / east</code>.</li>
-<li><strong>Last change</strong> says <strong>Changed at index 7</strong>. Think of an index as a numbered place in Qraft's record of changes. The line above the table says <strong>Applied index 9</strong>. The server has processed changes through 9. This row last changed at 7. Other activity can advance the first number while the row stays exactly the same.</li>
+<li><strong>Last change</strong> says <strong>Changed at index 7</strong>. Think of an index as a numbered place in Qraft's record of changes. The line above the table says <strong>Applied index 9</strong>. The server has processed changes through 9. The latest registration change among the listed instances was at 7. <strong>Health changes leave this number alone.</strong> A row can turn <strong>Critical</strong> while still saying 7. Use the check times to investigate when.</li>
 </ul>
 </section>
 <section id="what-if-the-list-is-empty" class="level3">
@@ -237,7 +243,7 @@ Qraft</a>
 <li>On the computer running inventory, Qraft in <strong>client mode</strong> registers the service and reports the results of checks. You'll hear people call this a Qraft client.</li>
 <li>Qraft in <strong>server mode</strong> keeps the records, answers lookups and serves the web interface. Several servers can work together to keep copies of the same directory.</li>
 </ul>
-<p>This explains how an empty directory can be perfectly healthy. If you're using the local example, follow the shop pictures from here. If you expected records, first check the tenant and namespace. Next, compare your token's access with the service you expected. Finally, ask the service owner whether the instance has registered. An error banner means the page couldn't complete a read. Resolve that before drawing conclusions from any rows still visible.</p>
+<p>This explains how an empty directory can be perfectly healthy. If you're using the local example, follow the shop pictures from here. If you expected records, first check the tenant and namespace. Next, compare your token's access with the service you expected. Finally, ask the service owner whether the instance has registered. If a read fails, <strong>Services</strong>, <strong>Health Checks</strong> and the <strong>Clients</strong> list under <strong>Nodes and Clients</strong> hide the affected rows. An error banner with no rows is different from the empty catalog pictured above. Retry the read before concluding that a registration disappeared.</p>
 </section>
 </section>
 <section id="find-the-address" class="level2">
@@ -286,8 +292,8 @@ Qraft</a>
 <h3>Why are there so many positive status labels?</h3>
 <p>Imagine the inventory program stops answering while the computer keeps running. The following labels can now tell different stories.</p>
 <ul>
-<li><strong>Node status – Healthy</strong> describes the computer as Qraft sees it. A working computer can still have a broken program.</li>
-<li><strong>Enabled</strong> describes a choice about this registration. Someone has left it switched on. The switch can stay on while a check fails.</li>
+<li><strong>Node status – Healthy</strong> means Qraft has been receiving heartbeats from the client on this computer. Inventory can fail while the client keeps reporting.</li>
+<li><strong>Enabled</strong> describes a choice about this registration. Someone has left it switched on. It doesn't tell you whether <a href="#is-traffic-still-going-there">callers will use it</a>.</li>
 <li><strong>Health – Passing</strong> describes the instance's reported health. To understand the evidence behind it, open the checks.</li>
 <li><strong>Readiness – Ready</strong> in the strip across the top refers to Qraft itself. That label can stay green throughout a shop outage.</li>
 </ul>
@@ -303,7 +309,7 @@ Qraft</a>
 <section id="translate-the-result" class="level3">
 <h3>Translate the result</h3>
 <p>Read <code>GET /ready returned 200</code> in three parts. <strong>GET</strong> is the kind of web request the check sent. <strong>/ready</strong> is the path the shop set up for that question. <strong>200</strong> is the success code inventory sent back. Your own service may use a different path or a different kind of test, so read its output before comparing results.</p>
-<p>The <strong>Required</strong> column tells you that this particular check contributes to the instance's health. If you see several checks, match the <strong>Instance</strong> column first, then read each check's name and whether it is required. Otherwise it's easy to read a passing result from one copy as reassurance about another.</p>
+<p>Match the <strong>Instance</strong> first. Both required and optional checks affect its health. If this <strong>Required</strong> check fails or expires, the instance becomes <strong>Critical</strong>. If only an <strong>Optional</strong> check fails or expires, the instance becomes <strong>Warning</strong>. A check reporting <strong>Warning</strong> also gives a warning, even when required. Maintenance takes precedence on that instance.</p>
 </section>
 <section id="decide-how-recent-the-evidence-is" class="level3">
 <h3>Decide how recent the evidence is</h3>
@@ -334,13 +340,104 @@ Qraft</a>
 </tr>
 </tbody>
 </table>
-<p>Suppose you read this result at 14:35. It was observed 14 seconds ago. If you read the same output at 15:05 with no later report, the deadline has passed. That old <code>200</code> still tells you what happened at 14:34:46. It can't tell you whether inventory is answering now. If you see <strong>Expired</strong>, check whether the client responsible for reporting results is still sending them. <strong>Renew by</strong> is a deadline, so you may see a new result well before that time.</p>
+<p>Suppose you read this result at 14:35. It was observed 14 seconds ago. If you read the same output at 15:05 with no later report, the deadline has passed. That old <code>200</code> still tells you what happened at 14:34:46. It can't tell you whether inventory is answering now.</p>
+</section>
+<section id="why-can-a-passing-check-be-expired" class="level3">
+<h3>Why can a passing check be expired?</h3>
+<p>Suppose the Qraft client on <code>shop-12</code> stops reporting after that <code>200</code>. Once Qraft marks the required check expired, you can see all three of these at once.</p>
+<table>
+<thead>
+<tr>
+<th>Where you look</th>
+<th>What you see</th>
+<th>What it means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Instances → Health</strong></td>
+<td><strong>Critical</strong></td>
+<td>The required check missed its deadline.</td>
+</tr>
+<tr>
+<td><strong>Health Checks → Status</strong></td>
+<td><strong>Passing</strong></td>
+<td>The last report was successful.</td>
+</tr>
+<tr>
+<td><strong>Health Checks → Result</strong></td>
+<td><strong>Expired: no renewal by</strong> followed by the deadline</td>
+<td>That report is too old to rely on.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>How to find it.</strong> Under <strong>Discover → Health Checks</strong>, choose <strong>All</strong>, clear the search box and enter <code>inventory-a</code>. This page counts and filters by the last reported status, so this check counts as passing and disappears under <strong>Critical</strong>. Look for <strong>Expired</strong> in <strong>Result</strong>. Compare <strong>Last heartbeat</strong> for <code>shop-12</code> under <strong>Nodes and Clients</strong> with the check times. If both stopped, investigate the client and its connection to Qraft. If heartbeats continue, investigate this check's reporting. Confirm a new <strong>Observed</strong> time and a current result before reporting recovery.</p>
 <p>If there are no results, check whether the service has a check configured and whether your token can read it. You can still report the registered address. Leave the question of readiness open until you have evidence.</p>
 <blockquote>
 <p><strong>What you can tell your colleague so far</strong></p>
 <p>"I found one enabled copy of inventory on shop-12. Its required readiness check returned 200 at 14:34:46 UTC. I haven't seen a second registration yet."</p>
 <p>That's useful even before the move. It tells your colleague exactly what you saw and gives them a time to compare with their own records.</p>
 </blockquote>
+</section>
+<section id="what-do-the-other-states-mean" class="level3">
+<h3>What do the other states mean?</h3>
+<p>Read the instance and its node separately. The first describes the service checks. The second tells you whether the Qraft client is in touch.</p>
+<table>
+<thead>
+<tr>
+<th>Where</th>
+<th>State</th>
+<th>What to check next</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Instance</td>
+<td><strong>Passing</strong></td>
+<td>Checks are passing. Look at the node as well.</td>
+</tr>
+<tr>
+<td>Instance</td>
+<td><strong>Warning</strong></td>
+<td>Look for a warning result or an optional check that failed or expired.</td>
+</tr>
+<tr>
+<td>Instance</td>
+<td><strong>Critical</strong></td>
+<td>Look for a required failure or expiry. Include passing rows in your search.</td>
+</tr>
+<tr>
+<td>Instance</td>
+<td><strong>Maintenance</strong></td>
+<td>A maintenance check takes priority. Confirm the planned work with the owner.</td>
+</tr>
+<tr>
+<td>Instance</td>
+<td><strong>Unknown</strong></td>
+<td>There may be no check or no result yet. Verify the check configuration.</td>
+</tr>
+<tr>
+<td>Node</td>
+<td><strong>Registering</strong></td>
+<td>The client registered. Look for its first heartbeat.</td>
+</tr>
+<tr>
+<td>Node</td>
+<td><strong>Healthy</strong></td>
+<td>The client has been sending heartbeats. Check the application separately.</td>
+</tr>
+<tr>
+<td>Node</td>
+<td><strong>Unreachable</strong></td>
+<td>The heartbeat deadline passed. Check the client, host and network path.</td>
+</tr>
+<tr>
+<td>Node</td>
+<td><strong>Node not registered</strong></td>
+<td>Qraft has no matching node record. Verify the node ID on the registration.</td>
+</tr>
+</tbody>
+</table>
 </section>
 </section>
 <section id="see-what-happens-when-inventory-moves" class="level2">
@@ -386,6 +483,34 @@ Qraft</a>
 <p><img src="ui/service-checks.png" alt="At 14:13:46 UTC the same ready check returned 200 on checkout-a and 503 on checkout-b." /></p>
 <p>This is a useful comparison because both checks asked the same question at the same time. <code>checkout-a</code> returned <code>200</code>. The request to <code>checkout-b</code> received <code>503</code>, the web response code for "Service Unavailable". Something answered the request. A timeout would be different evidence. A <code>503</code> alone can't tell you whether the application was starting up, waiting for another system or experiencing a different problem.</p>
 </section>
+<section id="is-traffic-still-going-there" class="level3">
+<h3>Is traffic still going there?</h3>
+<p><strong>Possibly.</strong> Qraft supplies addresses. The caller decides which one to use. Ask the caller which lookup it uses to find <code>checkout</code>. Here's what a new lookup can return for a caller allowed to see both instances.</p>
+<table>
+<thead>
+<tr>
+<th>How the caller looks up checkout</th>
+<th>Can it get the critical <code>checkout-b</code>?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/v1/catalog/service/checkout</code> or <code>/v1/health/service/checkout</code></td>
+<td><strong>Yes.</strong> Both list all visible registrations, including unhealthy ones.</td>
+</tr>
+<tr>
+<td><code>/v1/health/service/checkout?passing</code></td>
+<td><strong>No.</strong> The instance must be <strong>Passing</strong> and its node must not be <strong>Unreachable</strong>. A missing node record or a node still registering doesn't by itself exclude a passing instance.</td>
+</tr>
+<tr>
+<td>Qraft DNS, which answers name lookups</td>
+<td><strong>No.</strong> It skips <strong>Critical</strong> and <strong>Maintenance</strong> instances and those on <strong>Unreachable</strong> nodes. It includes <strong>Unknown</strong> and normally <strong>Warning</strong>. The DNS setting <code>onlyPassing</code> removes <strong>Warning</strong> but still allows <strong>Unknown</strong>.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Disable</strong> changes the registration's enabled flag. All three lookup methods ignore that flag. For planned work, the service owner can use <a href="HTTP_API.md#53-services-checks-and-maintenance">service maintenance</a> on the Qraft client. Once the instance shows <strong>Maintenance</strong>, new <code>?passing</code> and DNS answers exclude it. Plain lookups can still list it.</p>
+<p>To answer the traffic question, check recent requests in <code>checkout-b</code>'s logs. A caller may still have a cached address or an open connection. Verify where requests actually arrive before taking the instance offline.</p>
+</section>
 <section id="is-anything-else-failing-on-that-computer" class="level3">
 <h3>Is anything else failing on that computer?</h3>
 <ol type="1">
@@ -419,15 +544,15 @@ Qraft</a>
 </section>
 <section id="read-a-watch-from-the-bottom-up" class="level3">
 <h3>Read a watch from the bottom up</h3>
-<p>A <strong>watch</strong> lets you follow a result over time. To follow a readable practice key, open <strong>Coordinate → Watches</strong>, choose <strong>A key</strong>, enter the full name and select <strong>Start watching</strong>. Choose <strong>The keys under a prefix</strong> if you want to follow a group of names beginning with something like <code>practice/alex/</code>. For now, read Alex's example of a single key.</p>
+<p>A <strong>watch</strong> lets you follow a result over time. Keep the key open in one browser tab. In a second tab, open Qraft with the same scope and choose <strong>Coordinate → Watches</strong>. Select <strong>A key</strong>, enter <code>practice/alex/colour</code> and select <strong>Start watching</strong>. A prefix watch follows names added or removed under a prefix like <code>practice/alex/</code>. Use <strong>A key</strong> to follow a change to the colour itself.</p>
 <p><img src="ui/watch.png" alt="The watch starts at the bottom, delivers four bytes at index 29 and then five bytes at index 30." /></p>
 <p>The newest row is at the top. Reading upwards from <strong>Started</strong> gives you the sequence.</p>
 <ol type="1">
 <li>At 14:14:10 the watch started on <code>practice/alex/colour</code>. Check the scope in <strong>Detail</strong> before comparing it with the key page.</li>
 <li>The first <strong>Delivered</strong> row shows four bytes at 29. That's the starting result. Simply starting a watch can produce a delivery even when nobody has edited the key.</li>
-<li>At 14:14:12 another delivery shows five bytes at 30. Alex changed <code>blue</code> to <code>green</code>. The watch shows the size and version. To see the actual word, reopen the key. Plenty of other words have five letters.</li>
+<li>At 14:14:12 another delivery shows five bytes at 30. Alex changed <code>blue</code> to <code>green</code>. The watch shows the size and version. Check the word in the first tab. Plenty of other words have five letters.</li>
 </ol>
-<p>Does this mean the banner turned green? Only if the website was written to read the new value and apply it. Your watch shows what reached this browser tab. Closing the tab or starting another watch ends this one. The saved value stays in Qraft.</p>
+<p>Does this mean the banner turned green? Only if the website was written to read the new value and apply it. Your watch shows what reached this browser tab. Leaving <strong>Watches</strong> in that tab, closing it or starting another watch ends this watch and loses its log. A hidden tab pauses live reads and can miss intermediate changes when it catches up. To compare both views, keep them visible side by side in separate windows. The watch can't provide a complete history.</p>
 </section>
 </section>
 <section id="find-out-who-is-updating-prices" class="level2">
@@ -445,19 +570,20 @@ Qraft</a>
 </section>
 <section id="what-if-that-computer-stops-responding" class="level3">
 <h3>What if that computer stops responding?</h3>
-<p>The shop requires this session to be renewed. <strong>TTL</strong> stands for "time to live". You might wonder why <strong>TTL</strong> says 15 minutes while <strong>Time left</strong> is almost 30. Qraft allows twice the TTL for renewal. A fresh renewal moves the deadline forward. Opening the page doesn't renew the session.</p>
+<p>The shop requires this session to be renewed. <strong>TTL</strong> stands for "time to live". On a follower, <strong>Time left</strong> can say <strong>Known to the leader</strong>. Open the leader's interface to check the countdown. In the picture, <strong>TTL</strong> says 15 minutes while <strong>Time left</strong> is almost 30. Qraft allows twice the TTL for renewal. A fresh renewal moves the deadline forward. Opening the page doesn't renew the session.</p>
 <p>If the session lapses, <strong>Release its keys</strong> means the stored value remains while ownership ends. In this example a <strong>Lock delay</strong> of 15 seconds then gives the old worker time to stand down before another can acquire the key. This explains a brief interval when nobody holds the lock and a new worker still can't acquire it. Look under <strong>Lock delays</strong> for that interval. Check with the job owner before intervening. Ending someone else's session can let a second worker start while the first is still busy.</p>
 </section>
 </section>
 <section id="check-the-directory-itself" class="level2">
 <h2>Check the directory itself</h2>
 <p>You now know how to check on the programs that use Qraft. What if two colleagues open the same page and see different results? Before either person changes anything, check which Qraft server supplied the answer and how current the answer is.</p>
-<section id="read-the-strip-across-the-top" class="level3">
-<h3>Read the strip across the top</h3>
-<p>If you can see <strong>Operate</strong>, open <strong>Cluster Overview</strong>. A <strong>cluster</strong> is a group of Qraft servers working together. If the menu is missing, use the picture. The information in the strip above the page is a shorter version of the same story.</p>
+<section id="compare-the-status-strip-with-cluster-overview" class="level3">
+<h3>Compare the status strip with Cluster Overview</h3>
+<p>Find <strong>Answering node</strong>, <strong>Role</strong> and <strong>Leader</strong> in the strip near the top of the <a href="ui/services.png">full Services screen</a>. If you can see <strong>Operate</strong>, open <strong>Cluster Overview</strong>. A <strong>cluster</strong> is a group of Qraft servers working together. The picture shows the overview with the strip cropped out.</p>
 <p><img src="ui/overview.png" alt="Cluster Overview counts three reachable servers, four services, five instances and four client nodes." /></p>
 <p>Read <strong>Servers</strong> and <strong>Services</strong> as answers to two different questions. Three Qraft servers keep the directory available. Four names are listed in this part of the directory, representing five copies of shop programs. Adding another checkout instance would change the instance count. It wouldn't give Qraft another server.</p>
 <p>One server takes the <strong>leader</strong> role and coordinates changes. The others are <strong>followers</strong> that keep copies. <strong>Answering node</strong> tells you which server handled your request. <strong>Leader</strong> tells you which one currently leads. Those names can differ. <strong>Term</strong> numbers the election period. It's useful when comparing reports from before and after a leadership change.</p>
+<p><strong>Seeing "Known to the leader"?</strong> In this example two of the three servers are followers. On either one, the strip and overview can direct you to the leader for quorum and replication figures. <strong>Raft Members</strong> also leaves progress details to the leader. Open the server named under <strong>Leader</strong> and check its <strong>Role</strong> before comparing the numbers below. Missing figures on a follower say nothing about lag.</p>
 </section>
 <section id="why-does-the-page-say-both-three-and-two" class="level3">
 <h3>Why does the page say both three and two?</h3>
@@ -470,7 +596,7 @@ Qraft</a>
 <h3>Compare two readings fairly</h3>
 <ol type="1">
 <li>Match the service name, tenant, namespace and filters. Check that both tokens can see the same records. A bookmark can select a scope but can't grant access.</li>
-<li>Resume live updates and look for a read error. If a read fails, earlier rows can remain on screen. A <strong>resynchronized</strong> notice means the interface read the data afresh after the index went backwards.</li>
+<li>Resume live updates and look for a read error. Some detail pages keep earlier data while the three <strong>Discover</strong> lists hide their rows on failure. Retry before comparing. <strong>Resynchronized</strong> means the interface read the data afresh after the index went backwards.</li>
 <li>Compare <strong>Answered by</strong>, <strong>Applied index</strong> and the consistency selector on the service pages. If one server has processed through 29 and the other through 30, a change at 30 could explain the difference. Check the record itself.</li>
 <li>For an important confirmation, open the leader's interface and select <strong>Consistent</strong>. This asks the leader to confirm it still leads and apply the required changes before answering. A follower can return <code>leader_unavailable</code> because it doesn't forward that read. <strong>Stale</strong> currently reads the same local data as <strong>Default</strong>, so choosing it won't force a fresher answer.</li>
 </ol>

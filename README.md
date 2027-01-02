@@ -146,6 +146,11 @@ A client's local API listens on `127.0.0.1` unless `client.bindAddress` says oth
 | [docs-design/QRAFT_DISTRIBUTED_SERVICE_PLATFORM_DESIGN.md](docs-design/QRAFT_DISTRIBUTED_SERVICE_PLATFORM_DESIGN.md) | The platform design |
 | [docs-design/QRAFT_ADMIN_UI_UX_DESIGN.md](docs-design/QRAFT_ADMIN_UI_UX_DESIGN.md) | The administrative interface's design |
 
+To update the two web guides, edit the Markdown and run
+[`./docs/update-ui-guides.ps1`](docs/update-ui-guides.ps1) from the repository root
+with PowerShell 7 and Pandoc 3.7.0.2. Add `-Check` to detect outdated HTML without
+writing files.
+
 ## Licence
 
 Qraft is licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).

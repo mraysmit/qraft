@@ -2,6 +2,11 @@
 
 New to Qraft? [Start with the illustrated beginner guide](USER_INTERFACE.md).
 
+> **Critical instance but no critical checks?** Select **Discover → Health Checks →
+> All**, search for the instance ID and look for **Expired** under **Result**.
+> [Read the expiry example](#when-a-passing-check-expires) and
+> [check what callers can discover](#which-lookups-still-include-this-instance).
+
 In the example below, `checkout` is critical.
 Can you tell from this screen whether both of its instances are down?
 
@@ -73,8 +78,9 @@ Use a link to a scope you are allowed to read. A link never grants permission.
 
 On pages that report **Answered by** and **Applied index**, check both when comparing results.
 An index is a position in the replicated log. If the index moves backwards, **resynchronized**
-means the interface read the data afresh. If a read fails, previously displayed rows may remain
-visible. Check the error and retry before relying on them.
+means the interface read the data afresh. After a failed read, **Services**, **Health Checks**
+and the **Clients** table in **Nodes and Clients** hide their rows. Other views can retain
+previous data. Check the error and retry before interpreting empty tables or old results.
 
 **Missing a page?** The header shows **Operate** and **Govern** with `operator:read`, and **Access**
 with `acl:read` when access control is enabled. Write actions depend on the resource and scope.
@@ -97,7 +103,9 @@ the two registrations side by side.
 
 Write down the **instance ID**, **node** and **address** for the critical row. Here they are
 `checkout-b`, `shop-12` and `10.24.0.12:8081`. Both instances are enabled. **Enabled** tells you
-the registration is switched on. **Health** tells you what the checks say.
+the registration is switched on. **Health** tells you what the checks say. **Healthy** under
+**Node status** refers to the Qraft client's heartbeat. **Last change** on **Services**
+tracks registration changes. Health can change without advancing that index.
 
 ### 2. Read the failing check
 
@@ -106,13 +114,28 @@ across to **Output**. Compare it with `checkout-a`.
 
 ![The required ready check returns HTTP 503 on checkout-b and HTTP 200 on checkout-a.](ui/service-checks.png)
 
-- **Required** identifies a check that contributes to service health.
+- A failed or expired **Required** check makes the instance **Critical**. An **Optional**
+  failure or expiry alone makes it **Warning**. A warning result also counts as a warning.
+  **Maintenance** takes precedence on that instance.
 - **Observed** is when the check ran. **Accepted** is when Qraft accepted the result.
 - **Renew by** gives the deadline for a fresh result. **Expired** means that deadline passed.
   Check the process reporting the result before treating an old response as current.
 
 Here the failing check received HTTP `503`. The endpoint answered, but reported it was
 unavailable. The response alone cannot explain why.
+
+### When a passing check expires
+
+Suppose `checkout-a` reported `200` at 14:13:46 UTC and then its client stopped reporting.
+After Qraft marks the required check expired, **Instances** shows **Critical**.
+**Health Checks** still shows **Passing** for the last report and **Expired** alongside
+the missed 14:43:46 UTC deadline.
+
+In build 158, **Discover → Health Checks** uses the reported status for both totals and
+filters. This check still counts as passing. Select **All**, search for `checkout-a`
+and read **Result**. **Critical** hides it. Check **Last heartbeat** under **Nodes and
+Clients**, then confirm a fresh observation and the instance's current health.
+See the [health and node states](USER_INTERFACE.md#what-do-the-other-states-mean).
 
 ### 3. Test the node hypothesis
 
@@ -136,6 +159,19 @@ you spot differences between instances and recent registration changes.
 > In `default/default`, the required `ready` check on `checkout-b` at `10.24.0.12:8081` returned
 > HTTP 503. On `shop-12`, inventory passed. On `shop-11`, checkout passed.
 > Check the checkout application on `shop-12` before changing the registration.
+
+### Which lookups still include this instance?
+
+| Lookup | Eligibility of a visible registration |
+|---|---|
+| `/v1/catalog/service/{name}` or `/v1/health/service/{name}` | All registrations, including **Critical** and **Maintenance**. |
+| `/v1/health/service/{name}?passing` | **Passing** only. **Unreachable** excludes the node. A missing node record or **Registering** status alone doesn't. |
+| Qraft DNS | **Passing**, **Unknown** and, by default, **Warning**. The `onlyPassing` setting excludes **Warning** but keeps **Unknown**. **Unreachable** nodes are excluded. |
+
+None of these lookups filters on **Enabled**. For planned work, use the owning client's
+[service maintenance route](HTTP_API.md#53-services-checks-and-maintenance). Verify
+**Maintenance** on the instance and check fresh lookups. Cached results and existing
+connections can still deliver traffic. Confirm with the application's request logs.
 
 ## Change a service instance
 
@@ -172,7 +208,9 @@ A successful registration alone does not establish that the application responds
 **Register an instance** adds an instance of the selected service on an existing catalog node.
 Choose the node and a new instance ID, enter the address and port, then select **Review → Register**.
 If the ID is already taken, use **Choose another instance ID** after checking the existing registration.
-**Disable** keeps its registration, **Enable** turns it back on, and **Deregister** removes it.
+**Disable** clears the enabled flag and keeps the registration. It does **not** take the
+address out of [service lookups or DNS](#which-lookups-still-include-this-instance).
+**Enable** sets the flag again. **Deregister** removes the registration.
 If the row has no modification index, the interface cannot safely offer these edits.
 
 ### Another operator saved first
@@ -237,7 +275,9 @@ the server without changing this key.
 Open the interface in a second tab and sign in if prompted. Match the server, tenant and
 namespace in tab A. Open **Coordinate → Watches**. Choose **A key**, enter the full name
 `practice/alex/colour` and select **Start watching**. Wait for **Delivered** and **4 bytes**.
-Keep this page open with live updates on.
+Keep tab B on **Watches** with live updates on. Navigating away in tab B loses the
+watch and its log. A hidden tab suspends live reads and may skip intermediate versions
+when it resumes. Keep both windows visible side by side to follow each step.
 
 ### 3. Make one change in tab A
 
@@ -293,7 +333,7 @@ then confirm **Delete** on the review. Verify its absence in tab B before closin
   whose flags it cannot preserve exactly.
 - **Other watches.** You can also watch a service's health, sessions or the answering server's
   event stream. Each tab runs one watch and keeps the newest 500 rows. Starting another replaces
-  it. Closing the tab ends it.
+  it. Leaving the page or closing the tab ends it and discards the log.
 
 ## Investigate a lock
 
@@ -314,6 +354,9 @@ The **Session** column gives you the holder's ID. Follow that ID, or match it in
 ![Locks shows the session holding locks/prices and an empty Lock delays table.](ui/locks.png)
 
 ![Sessions identifies the same holder as price-refresh on shop-11. It holds one key.](ui/sessions.png)
+
+A follower can show **Known to the leader** for **Time left**. Use the leader's
+interface to check the remaining time.
 
 The holder is `price-refresh` on `shop-11`. **Behaviour** is **Release its keys**. If this
 session expires, the value stays and the lock delay is 15 seconds. The owner can also release
