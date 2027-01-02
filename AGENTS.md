@@ -1,6 +1,6 @@
 # Working in Qraft: rules for an assistant
 
-**Last updated:** 2026-11-21
+**Last updated:** 2027-01-02
 
 These are the owner's rules for how an AI assistant works in this repository. The rules for the code and the tests
 are in [docs/PROJECT_STANDARDS.md](docs/PROJECT_STANDARDS.md); how to run and audit the tests is in
@@ -59,9 +59,13 @@ are in [docs/PROJECT_STANDARDS.md](docs/PROJECT_STANDARDS.md); how to run and au
 
 ## Running the suites
 
-- The suites run on Jenkins once the owner has pushed the work, and the assistant starts the job and audits its logs
-  ([docs/TESTING.md](docs/TESTING.md#run-every-suite-on-jenkins), [docs/JENKINS.md](docs/JENKINS.md)).
-- Small checks, such as one test class, may run locally in a visible console through `Tee-Object`
+- **Use Jenkins whenever available.** Check Jenkins and its workers first. Run regression, Docker, failure-injection,
+  readiness and endurance suites there against the pushed revision. Start the job, monitor it, retain the evidence
+  and audit all logs ([docs/TESTING.md](docs/TESTING.md#run-every-suite-on-jenkins), [docs/JENKINS.md](docs/JENKINS.md)).
+- A queue or a standard job timeout does not make Jenkins unavailable. Queue the work or use a dedicated Jenkins
+  job with an appropriate timeout. Never move an extended run onto the owner's workstation for convenience.
+- Reserve local execution for a small focused check, such as one test class, or a documented Jenkins outage.
+  Record the reason for a fallback and rerun the suite on Jenkins when restored. Use a visible console and `Tee-Object`
   ([docs/TESTING.md](docs/TESTING.md#run-builds-in-a-visible-terminal-through-tee-object)).
 
 ## Docker

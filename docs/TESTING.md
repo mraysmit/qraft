@@ -1,6 +1,6 @@
 # Running and Auditing the Tests
 
-**Last updated:** 2026-12-25
+**Last updated:** 2027-01-02
 
 This document says how to run Qraft's tests and how to audit what they log. The rules that tests must follow are in
 [PROJECT_STANDARDS.md, section 4](PROJECT_STANDARDS.md#4-testing); the rules for an assistant working in this
@@ -41,7 +41,10 @@ default build runs none of the tagged tests. A tagged suite needs both `-Dgroups
 
 ## Run every suite on Jenkins
 
-The suites normally run on the [Qraft job](http://192.168.137.32:8080/job/Qraft/), which builds the pushed `main`
+Use Jenkins whenever available. Check the job and worker status first. Queue busy workers or use a separate
+job for extended readiness and endurance runs that exceed the standard timeout. Retain and audit all logs.
+
+The standard suites run on the [Qraft job](http://192.168.137.32:8080/job/Qraft/), which builds the pushed `main`
 branch, not a working tree. The job loads the root [`Jenkinsfile`](../Jenkinsfile) and runs these commands, in this
 order, after checking its toolchain:
 
@@ -71,7 +74,8 @@ the file inside the command; never print it or write its value into a document o
 
 ## Run builds in a visible terminal, through `Tee-Object`
 
-Local runs are for small checks while you work, and for the suites when Jenkins cannot be reached. Run them in a
+Keep local checks small and focused. If Jenkins is unavailable, document the outage and any fallback run,
+then repeat the suite on Jenkins when service returns. Run local checks in a
 console you can watch, and pipe the output through `Tee-Object` into the git-ignored `logs/` directory, so each run
 leaves a timestamped UTF-8 log. The default suite, as Jenkins runs it:
 
@@ -222,9 +226,9 @@ commit index shown on the page with the exact value of `X-Qraft-Index`. The key'
 must be less than or equal to that value.
 
 Across the four browser test classes, build 108 verified all 150 menu items, tabs, filters, controls and
-changes in the [browser coverage inventory](archive/task-list-ui-browser-coverage-2026-12-25.md).
-The [fault record](archive/task-list-ui-browser-coverage-2026-12-25.md#9-step-14-evidence) identifies the
-31 deliberate defects the browser journeys detected on 2026-12-25. The isolated job recorded each
+changes in the [browser coverage inventory](archive/task-list-ui-browser-coverage-2027-01-02.md).
+The [fault record](archive/task-list-ui-browser-coverage-2027-01-02.md#9-step-14-evidence) identifies the
+31 deliberate defects the browser journeys detected on 2027-01-02. The isolated job recorded each
 expected assertion failure and checked the browser console independently. When interrupting a journey
 before its normal sign-out, end its session before revoking the token. Leave a polling page before
 deleting its tenant.

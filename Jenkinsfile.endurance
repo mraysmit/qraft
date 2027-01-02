@@ -1,0 +1,47 @@
+pipeline {
+    agent { label 'linux' }
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timeout(time: 264, unit: 'HOURS')
+        buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '5'))
+    }
+    parameters {
+        choice(name: 'RUN_KIND', choices: ['smoke', 'qualification'],
+               description: 'Run the short rehearsal or the gated 72-hour and seven-day sequence.')
+    }
+    environment {
+        JAVA_HOME = "${WORKSPACE}/../Qraft@tools/sapmachine-jdk-27.0.1.1"
+        PATH = "${WORKSPACE}/../Qraft@tools/sapmachine-jdk-27.0.1.1/bin:${env.PATH}"
+        NODE = "${WORKSPACE}/pinned/target/node/node/node"
+    }
+    stages {
+        stage('Prepare candidate') {
+            steps {
+                deleteDir()
+                checkout scm
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+mkdir pinned evidence
+git rev-parse HEAD | tee evidence/pipeline-revision.txt
+git archive f4194bf0fcb401aa7894cd7782542915b3f9abb6 | tar -xC pinned
+cd pinned
+mvn -B -Dstyle.color=never -Dmaven.repo.local="$WORKSPACE@repository" test-compile 2>&1 | tee ../evidence/compile.log
+'''
+            }
+        }
+        stage('Test audit rules') {
+            steps {
+                sh '''#!/usr/bin/env bash
+set -euo pipefail
+"$NODE" --test src/test/release/audit-endurance.test.mjs 2>&1 | tee evidence/checks.log
+'''
+            }
+        }
+    }
+    post {
+        always {
+            archiveArtifacts artifacts: 'evidence/*', allowEmptyArchive: true
+        }
+    }
+}

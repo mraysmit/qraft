@@ -1,8 +1,13 @@
 # Qraft on Jenkins
 
-**Last updated:** 2026-11-22
+**Last updated:** 2027-01-02
 
-The [Qraft job](http://192.168.137.32:8080/job/Qraft/) runs every test suite on Linux, against the pushed `main`
+**Use Jenkins whenever available**, including for failure injection and multi-day endurance tests.
+Check the queue and Linux workers before choosing where to run. A busy worker or the standard job's
+60-minute timeout calls for queuing or a dedicated job. Follow the [local fallback rules](TESTING.md#run-every-suite-on-jenkins)
+only for focused checks or a documented outage.
+
+The [Qraft job](http://192.168.137.32:8080/job/Qraft/) runs the standard suites on Linux against the pushed `main`
 branch. This page describes the job and how to use it. The record of builds 1 to 87 and of the local runs that stood in
 for builds is archived in
 [`JENKINS_BUILD_HISTORY_2026-10-03_to_2026-11-20.md`](archive/JENKINS_BUILD_HISTORY_2026-10-03_to_2026-11-20.md).
